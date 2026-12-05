@@ -1,24 +1,40 @@
 {
-    "versionCode": 13,
-    "versionName": "1.3.6",
+    "versionCode": 14,
+    "versionName": "1.4.0",
     "releaseDate": "2026-12-05",
-    "updatedAt": "2026-12-05 19:10:00",
+    "updatedAt": "2026-12-05 19:21:00",
     "packageName": "id.ilmuna.exambrowser",
     "minSdk": "Android 7.0 (Nougat, API 24)",
     "targetSdk": "Android 15 (API 37)",
-    "fileSize": "9.84 MB",
+    "fileSize": "5.77 MB",
     "fileName": "ilmuna-exam-browser-release.apk",
     "downloadUrl": "https://learn.ilmuna.my.id/assets/apk/ilmuna-exam-browser-release.apk",
-    "sha256": "4148CB2EC4F8F6B342B7E327495467861892009EB76ADF053C5A4B14F68CAD2D",
-    "changelog": "- Mesin sinkronisasi notifikasi ganda di latar belakang agar notifikasi gaya chat WhatsApp (pembaruan APK maupun pesan/pengumuman server lainnya) tetap muncul cepat walau APK ditutup penuh dan layar HP mati\n- Penambahan PARTIAL_WAKE_LOCK 25 detik pada BackgroundSyncRunner + AlarmManager berantai (30 detik setelah app ditutup lalu tiap 3 menit) digabung JobScheduler OS persisten lintas reboot (BackgroundSyncJobService)\n- Endpoint terpadu /api/exam-notifications.php dan NotificationHelper.showGeneralWaNotification untuk menerima notifikasi update maupun broadcast server bergaya chat WA dengan ikon Gunungan di status bar",
+    "sha256": "B71399FF4C67ACAABC145780E6C983FD717EF3F960AB19CE7DF1E279BFEB4D59",
+    "changelog": "- Peningkatan keamanan 10 lapis tingkat lanjut (Hardened Release v1.4.0): pengaburan kode & pemangkasan aset R8 (ukuran APK jauh lebih ramping menjadi 5.77 MB termasuk audio Adzan utuh)\n- Anti-MITM & HTTPS-Only: memblokir sertifikat User CA (Burp Suite / HTTP Canary / Packet Capture) dan deteksi aktif HTTP Proxy pada jaringan\n- Anti-Floating Window, Anti-Tapjacking & Anti-Split-Screen: HIDE_OVERLAY_WINDOWS (Android 12+), filterTouchesWhenObscured, resizeableActivity=false, dan excludeFromRecents saat ujian\n- Deteksi real-time Screenshot Android 14+, Screen Recording Android 15+, Layar Eksternal/Casting/Scrcpy/Miracast (DisplayListener), anti-Frida/Xposed/LSPosed/Debugger/App Cloner, blokir tombol hardware, pembersihan clipboard berkelanjutan, serta verifikasi PIN Pengawas berbasis SHA-256",
     "releases": [
+        {
+            "versionCode": 14,
+            "versionName": "1.4.0",
+            "date": "05 Desember 2026",
+            "type": "Major Security Release",
+            "badge": "Terbaru",
+            "isLatest": true,
+            "highlights": [
+                "R8 Code Obfuscation & Resource Shrinking aktif penuh pada build Release (menghapus debug log & melindungi kode dari reverse engineering, sekaligus merampingkan ukuran APK dari 9.84 MB menjadi 5.77 MB dengan audio Adzan 3m 57s tetap utuh)",
+                "Keamanan Jaringan Anti-MITM: menghapus kepercayaan User CA pada network_security_config.xml (blokir Burp/HTTP Canary), wajib HTTPS untuk domain publik, dan deteksi HTTP Proxy aktif",
+                "Blokir Floating Apps & Tapjacking tingkat OS: izin HIDE_OVERLAY_WINDOWS (setHideOverlayWindows di Android 12+), filterTouchesWhenObscured, resizeableActivity=false, dan excludeFromRecents pada sesi ujian",
+                "Deteksi kecurangan real-time (Gerbang Pra-Ujian + Watchdog 2 detik): Android 14+ ScreenCaptureCallback, Android 15+ ScreenRecordingCallback, DisplayManager monitor Layar Eksternal/Scrcpy/Miracast/Zoom, anti-Frida/Xposed/LSPosed/Debugger, serta anti-App Cloner/Virtual Space",
+                "Penguncian tombol hardware (App Switch, Assist, Search, Menu, PrintScreen), pembersihan clipboard otomatis berkelanjutan, penghapusan PIN plaintext menjadi verifikasi SHA-256, dan hardening WebView"
+            ],
+            "notes": "Rilis keamanan besar v1.4.0 (Build #14) dengan 10 lapisan pengamanan menyeluruh terhadap kecurangan ujian, penyadapan trafik MITM, floating overlay, screen mirroring, dan reverse engineering."
+        },
         {
             "versionCode": 13,
             "versionName": "1.3.6",
             "date": "05 Desember 2026",
             "type": "Minor Release",
-            "badge": "Terbaru",
-            "isLatest": true,
+            "badge": "Stabil",
+            "isLatest": false,
             "highlights": [
                 "Mesin latar belakang ganda agar notifikasi gaya chat WhatsApp (update APK maupun pengumuman/pesan server lainnya) selalu masuk meski APK tidak dibuka / ditutup penuh dan layar HP mati",
                 "BackgroundUpdateReceiver kini memegang PARTIAL_WAKE_LOCK singkat (25 detik) sehingga koneksi HTTP selesai utuh saat layar terkunci (cek pertama 30 detik setelah app ditutup, lalu berantai tiap 3 menit)",
