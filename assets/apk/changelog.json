@@ -1,24 +1,40 @@
 {
     "versionCode": 6,
     "versionName": "1.2.0",
-    "releaseDate": "2026-11-24",
-    "updatedAt": "2026-11-24 14:07:01",
+    "releaseDate": "2026-12-05",
+    "updatedAt": "2026-12-05 17:38:00",
     "packageName": "id.ilmuna.exambrowser",
     "minSdk": "Android 7.0 (Nougat, API 24)",
     "targetSdk": "Android 15 (API 37)",
-    "fileSize": "6.13 MB",
+    "fileSize": "6.14 MB",
     "fileName": "ilmuna-exam-browser-release.apk",
     "downloadUrl": "https://learn.ilmuna.my.id/assets/apk/ilmuna-exam-browser-release.apk",
-    "sha256": "4B85A0D7017C4EDF09E851CF5EE044E2C17D260C559EEC089E892B4EF327B9CE",
-    "changelog": "- Perombakan total antarmuka Lumina Gold x Nusantara (latar Royal Navy berlapis, aura cahaya sky/gold, watermark Gunungan Nusantara & ornamen sudut batik)\n- Penggantian 100% ikon bawaan Android lama dengan 20+ ikon vektor tajam bergaya Solar Icons di seluruh 5 layar & 8 dialog\n- Penambahan kartu Pre-Flight Readiness berkaca gelap di layar awal (status Jaringan Online/Offline, Proteksi Anti-Cheat & Host Server CBT)\n- Transformasi halaman Briefing menjadi Kartu Peserta Digital (Digital Exam Pass) serta perbaikan sudut membulat tombol Ragu, pil timer ujian & dialog Grid Soal\n- Pengecualian endpoint /api/check-update.php dari halaman HTML WAF agar deteksi OTA In-App Update selalu mulus",
+    "sha256": "629B3907FE9B958780F74B7EAD508F955AFD4D1142CE9DC5C9FA1F7113791B8A",
+    "changelog": "- Dukungan penuh modul Kuesioner, Angket & Survei Multi-Skala (19 skala lengkap: Likert 4/5/7, Frekuensi, CSAT, IPA, Guttman, Semantic Differential 5/7, Rating 1–10, NPS 0–10, Stapel -5/+5, Thurstone, Bogardus, Pilihan Tunggal, Checkbox Multi, Ranking Prioritas Borda, dan Isian Terbuka)\n- 1 instrumen mendukung lebih dari 1 skala pengukuran sekaligus dengan urutan pernyataan diacak otomatis sementara urutan opsi skala tetap terjaga\n- Penegakan kebijakan paten pengisian wajib melalui APK Ilmuna Exam Browser, wajib Token Sesi, Mode Anonim permanen, dan skor/interpretasi tidak pernah ditampilkan ke siswa\n- Integrasi API CBT Kuesioner (login kredensial + token, autosave lintas mode input, anti-cheat freeze, dan pengumpulan anonim) serta kalkulator N-Gain Score (Hake, 1999) di dashboard Admin",
     "releases": [
+        {
+            "versionCode": 6,
+            "versionName": "1.2.0 (Pembaruan Kuesioner & Survei)",
+            "date": "05 Desember 2026",
+            "type": "Feature Patch",
+            "badge": "Terbaru",
+            "isLatest": true,
+            "highlights": [
+                "Dukungan penuh Kuesioner, Angket & Survei per kelas dalam aplikasi Exam Browser untuk 19 skala lengkap (Likert 4/5/7, Frekuensi, CSAT, IPA, Guttman, Semantic Differential 5/7, Rating 1–10, NPS 0–10, Stapel -5/+5, Thurstone, Bogardus, Nominal, Checkbox Multi, Ranking Prioritas Borda, dan Isian Terbuka)",
+                "Mendukung lebih dari 1 skala pengukuran dalam 1 instrumen dengan sinkronisasi otomatis skala dan penskoran proporsional lintas skala",
+                "Kebijakan paten pengisian wajib APK Exam Browser: Wajib Token Sesi, Mode Anonim permanen di seluruh rekap & ekspor, acak urutan pernyataan (opsi skala tetap berurutan), dan skor tidak pernah ditampilkan kepada siswa",
+                "Pembaruan antarmuka interaktif Android Exam Browser (bipolar/NPS, checkbox multi-pilih, urutan prioritas ranking, teks terbuka) beserta proteksi kiosk & anti-cheat freeze",
+                "Penambahan menu mandiri Kuesioner, Angket & Survei di Admin (terpisah dari Asesmen), Template & Import DOCX/XLSX, Panduan Skor, Kalkulator & Ekspor Excel N-Gain Score (Hake, 1999)"
+            ],
+            "notes": "Pembaruan sistem Kuesioner, Angket & Survei Multi-Skala (19 skala lengkap) yang terintegrasi penuh dengan Ilmuna Exam Browser APK dan analisis N-Gain Score."
+        },
         {
             "versionCode": 6,
             "versionName": "1.2.0",
             "date": "24 November 2026",
             "type": "Minor Release",
-            "badge": "Terbaru",
-            "isLatest": true,
+            "badge": "Stabil",
+            "isLatest": false,
             "highlights": [
                 "Perombakan total antarmuka Lumina Gold x Nusantara (latar Royal Navy berlapis, aura cahaya sky/gold, watermark Gunungan Nusantara & ornamen sudut batik)",
                 "Penggantian 100% ikon bawaan Android lama dengan 20+ ikon vektor tajam bergaya Solar Icons di seluruh 5 layar & 8 dialog",

@@ -111,16 +111,20 @@ $cbtData = $isExamLoggedIn ? $_SESSION['cbt_session'] : null;
     <div class="portal-card">
         <img src="<?= BASE_URL ?>/assets/images/icon.png" alt="Logo" class="portal-logo">
         <div class="portal-title">ILMUNA EXAM CBT</div>
-        <div class="portal-sub">Aplikasi Khusus Ujian &amp; Asesmen Mandiri</div>
+        <div class="portal-sub">Aplikasi Khusus Ujian, Asesmen &amp; Kuesioner / Survei</div>
 
         <div class="portal-info">
-            <strong><i class="fas fa-shield-halved" style="color: #0D7A87;"></i> Mode Ujian Aman:</strong><br>
-            Sistem CBT saat ini telah ditingkatkan menjadi <strong>Aplikasi Native Android Murni (Ilmuna Exam Browser)</strong> dengan perlindungan anti-screenshot, anti-keluar aplikasi, dan freeze otomatis.
+            <strong><i class="fas fa-shield-halved" style="color: #0D7A87;"></i> Wajib Menggunakan APK Ilmuna Exam Browser:</strong><br>
+            Seluruh pelaksanaan <strong>Asesmen (Diagnostik, Formatif, Sumatif, Remedial)</strong> serta <strong>Kuesioner, Angket &amp; Survei Multi-Skala (19 Skala Lengkap)</strong> wajib dikerjakan melalui <strong>Aplikasi Native Android Ilmuna Exam Browser</strong> menggunakan Kredensial Peserta &amp; Token Sesi dari pengawas.
         </div>
 
         <a href="<?= BASE_URL ?>/download-exam" class="portal-btn">
             <iconify-icon icon="solar:download-square-bold" width="20"></iconify-icon>
-            <span>Unduh Aplikasi Ilmuna Exam Browser</span>
+            <span>Unduh Aplikasi Ilmuna Exam Browser (APK)</span>
+        </a>
+        <a href="<?= BASE_URL ?>/dashboard/siswa/kuesioner" class="portal-btn" style="margin-top: 10px; background: linear-gradient(135deg, #0D7A87 0%, #1D3B5E 100%); box-shadow: 0 8px 20px rgba(13, 122, 135, 0.25);">
+            <iconify-icon icon="solar:key-bold" width="20"></iconify-icon>
+            <span>Lihat Jadwal &amp; Kredensial Kuesioner Siswa</span>
         </a>
         <div style="margin-top: 14px; font-size: 13px;">
             <a href="<?= BASE_URL ?>/login.php" style="color: #64748B; text-decoration: none; font-weight: 600;">

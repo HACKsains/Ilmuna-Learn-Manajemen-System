@@ -41,7 +41,7 @@ $action = $_REQUEST['action'] ?? 'freeze';
 // ------------------------------------------------------------------------------
 if ($action === 'freeze') {
     $rawTipe     = $_REQUEST['tipe'] ?? $_REQUEST['tipe_asesmen'] ?? 'sumatif';
-    $tipeAsesmen = in_array($rawTipe, ['diagnostik', 'formatif', 'sumatif', 'remedial'], true) ? $rawTipe : 'sumatif';
+    $tipeAsesmen = in_array($rawTipe, ['diagnostik', 'formatif', 'sumatif', 'remedial', 'kuesioner'], true) ? $rawTipe : 'sumatif';
     $idSiswa     = (int)($_REQUEST['id_siswa'] ?? 0);
     $idAsesmen   = (int)($_REQUEST['id_asesmen'] ?? 0);
     $sisaDetik   = isset($_REQUEST['sisa_waktu_detik']) ? max(0, (int)$_REQUEST['sisa_waktu_detik']) : null;
@@ -137,9 +137,9 @@ if ($action === 'freeze') {
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Freeze & Logout Otomatis', ?, ?)");
         $logStmt->execute([$idSesi, $tipeAsesmen, $idAsesmen, $idSiswa, $jenisPelanggaran, $alasan, $sisaDetik, $pelanggaranKe, $ipAddress, $userAgent]);
 
-        // 1.3 Update tabel akses master (sumatif, formatif, diagnostik, atau remedial)
-        $tabelAkses = ($tipeAsesmen === 'sumatif') ? 'akses_asesmen_sumatif' : (($tipeAsesmen === 'diagnostik') ? 'akses_asesmen_diagnostik' : (($tipeAsesmen === 'remedial') ? 'akses_pengayaan_remedial' : 'akses_asesmen_formatif'));
-        $fkCol      = ($tipeAsesmen === 'sumatif') ? 'id_asesmen_sumatif' : (($tipeAsesmen === 'diagnostik') ? 'id_asesmen_diagnostik' : (($tipeAsesmen === 'remedial') ? 'id_pengayaan_remedial' : 'id_asesmen_formatif'));
+        // 1.3 Update tabel akses master (sumatif, formatif, diagnostik, remedial, atau kuesioner)
+        $tabelAkses = ($tipeAsesmen === 'sumatif') ? 'akses_asesmen_sumatif' : (($tipeAsesmen === 'diagnostik') ? 'akses_asesmen_diagnostik' : (($tipeAsesmen === 'remedial') ? 'akses_pengayaan_remedial' : (($tipeAsesmen === 'kuesioner') ? 'akses_kuesioner' : 'akses_asesmen_formatif')));
+        $fkCol      = ($tipeAsesmen === 'sumatif') ? 'id_asesmen_sumatif' : (($tipeAsesmen === 'diagnostik') ? 'id_asesmen_diagnostik' : (($tipeAsesmen === 'remedial') ? 'id_pengayaan_remedial' : (($tipeAsesmen === 'kuesioner') ? 'id_kuesioner' : 'id_asesmen_formatif')));
         $stmtAkses = $pdo->prepare("UPDATE `$tabelAkses` SET status_akses = 'Terkunci', sisa_waktu_detik = COALESCE(?, sisa_waktu_detik) WHERE id_siswa = ? AND `$fkCol` = ?");
         $stmtAkses->execute([$sisaDetik, $idSiswa, $idAsesmen]);
 
@@ -173,7 +173,7 @@ if ($action === 'unfreeze') {
     $idSiswa     = (int)($_POST['id_siswa'] ?? 0);
     $idAsesmen   = (int)($_POST['id_asesmen'] ?? 0);
     $rawTipe     = $_POST['tipe'] ?? $_POST['tipe_asesmen'] ?? 'sumatif';
-    $tipeAsesmen = in_array($rawTipe, ['diagnostik', 'formatif', 'sumatif', 'remedial'], true) ? $rawTipe : 'sumatif';
+    $tipeAsesmen = in_array($rawTipe, ['diagnostik', 'formatif', 'sumatif', 'remedial', 'kuesioner'], true) ? $rawTipe : 'sumatif';
     $idAdmin     = (int)($_POST['id_admin'] ?? 1); // ID User Admin
     $catatan     = trim($_POST['catatan'] ?? 'Dibuka kembali oleh pengawas/proktor ujian');
 
@@ -211,8 +211,8 @@ if ($action === 'unfreeze') {
 
         // Update juga tabel akses master beserta sisa_waktu_detik terbaru
         if ($idSiswa > 0 && $idAsesmen > 0) {
-            $tabelAkses = ($tipeAsesmen === 'sumatif') ? 'akses_asesmen_sumatif' : (($tipeAsesmen === 'diagnostik') ? 'akses_asesmen_diagnostik' : (($tipeAsesmen === 'remedial') ? 'akses_pengayaan_remedial' : 'akses_asesmen_formatif'));
-            $fkCol      = ($tipeAsesmen === 'sumatif') ? 'id_asesmen_sumatif' : (($tipeAsesmen === 'diagnostik') ? 'id_asesmen_diagnostik' : (($tipeAsesmen === 'remedial') ? 'id_pengayaan_remedial' : 'id_asesmen_formatif'));
+            $tabelAkses = ($tipeAsesmen === 'sumatif') ? 'akses_asesmen_sumatif' : (($tipeAsesmen === 'diagnostik') ? 'akses_asesmen_diagnostik' : (($tipeAsesmen === 'remedial') ? 'akses_pengayaan_remedial' : (($tipeAsesmen === 'kuesioner') ? 'akses_kuesioner' : 'akses_asesmen_formatif')));
+            $fkCol      = ($tipeAsesmen === 'sumatif') ? 'id_asesmen_sumatif' : (($tipeAsesmen === 'diagnostik') ? 'id_asesmen_diagnostik' : (($tipeAsesmen === 'remedial') ? 'id_pengayaan_remedial' : (($tipeAsesmen === 'kuesioner') ? 'id_kuesioner' : 'id_asesmen_formatif')));
             $stmtNewSec = $pdo->prepare("SELECT sisa_waktu_detik FROM cbt_sesi_ujian WHERE $where LIMIT 1");
             $stmtNewSec->execute();
             $newSec = $stmtNewSec->fetchColumn();
@@ -245,7 +245,7 @@ if ($action === 'unfreeze') {
 // ------------------------------------------------------------------------------
 if ($action === 'save_answer') {
     $rawTipe       = $_POST['tipe'] ?? $_POST['tipe_asesmen'] ?? 'sumatif';
-    $tipeAsesmen   = in_array($rawTipe, ['diagnostik', 'formatif', 'sumatif', 'remedial'], true) ? $rawTipe : 'sumatif';
+    $tipeAsesmen   = in_array($rawTipe, ['diagnostik', 'formatif', 'sumatif', 'remedial', 'kuesioner'], true) ? $rawTipe : 'sumatif';
     $idAsesmen     = (int)($_POST['id_asesmen'] ?? 0);
     $idSoal        = (int)($_POST['id_soal'] ?? 0);
     $idSiswa       = (int)($_POST['id_siswa'] ?? 0);
@@ -301,7 +301,7 @@ if ($action === 'check_access') {
     $idSiswa     = (int)($_REQUEST['id_siswa'] ?? 0);
     $idAsesmen   = (int)($_REQUEST['id_asesmen'] ?? 0);
     $rawTipe     = $_REQUEST['tipe'] ?? $_REQUEST['tipe_asesmen'] ?? 'sumatif';
-    $tipeAsesmen = in_array($rawTipe, ['diagnostik', 'formatif', 'sumatif', 'remedial'], true) ? $rawTipe : 'sumatif';
+    $tipeAsesmen = in_array($rawTipe, ['diagnostik', 'formatif', 'sumatif', 'remedial', 'kuesioner'], true) ? $rawTipe : 'sumatif';
 
     $stmt = $pdo->prepare("SELECT id, status_sesi, is_frozen, is_locked_admin, sisa_waktu_detik, total_pelanggaran, alasan_freeze 
                            FROM cbt_sesi_ujian 

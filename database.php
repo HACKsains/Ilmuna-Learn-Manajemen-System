@@ -56,7 +56,10 @@ function getOfficialTableList() {
         // 17. Asesmen Afektif (Observasi Langsung Sikap Siswa oleh Guru)
         'asesmen_afektif', 'asesmen_afektif_indikator', 'nilai_asesmen_afektif',
         // 18. Asesmen Psikomotorik (Penilaian Langsung Praktik Siswa oleh Guru)
-        'asesmen_psikomotorik', 'asesmen_psikomotorik_rubrik', 'nilai_asesmen_psikomotorik'
+        'asesmen_psikomotorik', 'asesmen_psikomotorik_rubrik', 'nilai_asesmen_psikomotorik',
+        // 19. Kuesioner, Angket & Survei Multi-Skala Per Kelas (Terpisah dari Asesmen)
+        'kuesioner', 'kuesioner_kelas', 'kuesioner_item', 'kuesioner_item_opsi',
+        'akses_kuesioner', 'kuesioner_respon', 'kuesioner_jawaban'
     ];
 }
 
@@ -82,7 +85,8 @@ function getDatabaseClusters() {
         'Klaster 15: Rekap Rapor Capaian & Proyek P5 PPRA' => ['rekap_nilai_siswa_mapel', 'proyek', 'proyek_kelompok', 'proyek_kelompok_anggota', 'pengumpulan_proyek', 'biaya_proyek'],
         'Klaster 16: Exam Browser CBT Engine, Jawaban Siswa & Keamanan Kiosk' => ['cbt_sesi_ujian', 'cbt_jawaban_siswa', 'cbt_log_pelanggaran_exambro', 'cbt_pengaturan_exambro'],
         'Klaster 17: Asesmen Afektif (Observasi Langsung Sikap Guru)' => ['asesmen_afektif', 'asesmen_afektif_indikator', 'nilai_asesmen_afektif'],
-        'Klaster 18: Asesmen Psikomotorik (Penilaian Langsung Praktik Guru)' => ['asesmen_psikomotorik', 'asesmen_psikomotorik_rubrik', 'nilai_asesmen_psikomotorik']
+        'Klaster 18: Asesmen Psikomotorik (Penilaian Langsung Praktik Guru)' => ['asesmen_psikomotorik', 'asesmen_psikomotorik_rubrik', 'nilai_asesmen_psikomotorik'],
+        'Klaster 19: Kuesioner, Angket & Survei Multi-Skala Per Kelas' => ['kuesioner', 'kuesioner_kelas', 'kuesioner_item', 'kuesioner_item_opsi', 'akses_kuesioner', 'kuesioner_respon', 'kuesioner_jawaban']
     ];
 }
 

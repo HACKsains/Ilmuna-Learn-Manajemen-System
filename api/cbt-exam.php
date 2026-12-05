@@ -21,17 +21,19 @@ header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-W
 
 date_default_timezone_set('Asia/Jakarta');
 
-if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') {
     exit(0);
 }
 
 require_once __DIR__ . '/../config.php';
 require_once __DIR__ . '/../database.php';
 require_once __DIR__ . '/../includes/essay_evaluator.php';
+require_once __DIR__ . '/../includes/kuesioner-schema.php';
 
 try {
     $pdo = getDBConnection();
     $pdo->exec("SET time_zone = '+07:00'");
+    ensureKuesionerSchema($pdo);
 
     // Pastikan kolom & ENUM pendukung Remedial/Pengayaan tersedia di tabel terkait (jalankan sekali saja via flag file agar tidak memicu metadata lock saat request paralel)
     $schemaFlagFile = sys_get_temp_dir() . '/ilmuna_cbt_remedial_schema_v2.flag';
@@ -49,11 +51,11 @@ try {
             if (!$colPrSoal) {
                 $pdo->exec("ALTER TABLE `pengayaan_remedial_soal` ADD COLUMN `link_video` VARCHAR(255) DEFAULT NULL AFTER `gambar_stimulus`");
             }
-            $pdo->exec("ALTER TABLE `cbt_sesi_ujian` MODIFY COLUMN `tipe_asesmen` ENUM('diagnostik', 'formatif', 'sumatif', 'remedial') NOT NULL DEFAULT 'sumatif'");
+            $pdo->exec("ALTER TABLE `cbt_sesi_ujian` MODIFY COLUMN `tipe_asesmen` ENUM('diagnostik', 'formatif', 'sumatif', 'remedial', 'kuesioner') NOT NULL DEFAULT 'sumatif'");
             $pdo->exec("ALTER TABLE `cbt_sesi_ujian` MODIFY COLUMN `status_sesi` ENUM('Belum Mulai', 'Sedang Mengerjakan', 'Terkunci / Freeze', 'Selesai', 'Izin Keluar', 'Dibuka Ulang') NOT NULL DEFAULT 'Sedang Mengerjakan'");
-            $pdo->exec("ALTER TABLE `cbt_jawaban_siswa` MODIFY COLUMN `tipe_asesmen` ENUM('diagnostik', 'formatif', 'sumatif', 'remedial') NOT NULL DEFAULT 'sumatif'");
-            $pdo->exec("ALTER TABLE `cbt_jawaban_siswa` MODIFY COLUMN `tipe_soal` ENUM('Pilihan Ganda', 'Pilihan Ganda Kompleks', 'Essay / Uraian', 'Benar Salah', 'Menjodohkan', 'Tugas Terbimbing', 'Studi Kasus Khusus') NOT NULL DEFAULT 'Pilihan Ganda'");
-            $pdo->exec("ALTER TABLE `cbt_log_pelanggaran_exambro` MODIFY COLUMN `tipe_asesmen` ENUM('diagnostik', 'formatif', 'sumatif', 'remedial') NOT NULL DEFAULT 'sumatif'");
+            $pdo->exec("ALTER TABLE `cbt_jawaban_siswa` MODIFY COLUMN `tipe_asesmen` ENUM('diagnostik', 'formatif', 'sumatif', 'remedial', 'kuesioner') NOT NULL DEFAULT 'sumatif'");
+            $pdo->exec("ALTER TABLE `cbt_jawaban_siswa` MODIFY COLUMN `tipe_soal` ENUM('Pilihan Ganda', 'Pilihan Ganda Kompleks', 'Essay / Uraian', 'Benar Salah', 'Menjodohkan', 'Tugas Terbimbing', 'Studi Kasus Khusus', 'Skala Kuesioner', 'Checkbox Multi', 'Ranking Prioritas', 'Isian Terbuka') NOT NULL DEFAULT 'Pilihan Ganda'");
+            $pdo->exec("ALTER TABLE `cbt_log_pelanggaran_exambro` MODIFY COLUMN `tipe_asesmen` ENUM('diagnostik', 'formatif', 'sumatif', 'remedial', 'kuesioner') NOT NULL DEFAULT 'sumatif'");
             @file_put_contents($schemaFlagFile, date('c'));
         } catch (Throwable $ignore) {}
     }
@@ -319,6 +321,71 @@ if ($action === 'login') {
     }
 
     if (!$tiket) {
+        // 1.5 Cek Kuesioner, Angket & Survei Multi-Skala Per Kelas (Klaster 19)
+        $sqlKuesioner = "
+            SELECT
+                ak.id AS id_akses, 'kuesioner' AS tipe_asesmen,
+                ak.id_kuesioner AS id_asesmen,
+                ak.id_siswa,
+                COALESCE(
+                    (SELECT kmp2.id FROM kelas_mata_pelajaran kmp2 WHERE kmp2.id_kelas = s.id_kelas LIMIT 1),
+                    (SELECT kmp3.id FROM kelas_mata_pelajaran kmp3 LIMIT 1),
+                    1
+                ) AS id_kelas_mata_pelajaran,
+                ak.nomor_peserta, ak.username_ujian, ak.password_ujian,
+                COALESCE(NULLIF(ak.token_sesi, ''), NULLIF(q.token_sesi, '')) AS token_sesi,
+                ak.status_akses, ak.sisa_waktu_detik,
+                s.nama_lengkap AS nama_siswa, s.nis, s.nisn, s.foto, s.id_kelas,
+                k.nama_kelas,
+                COALESCE(mp.nama_mata_pelajaran, CONCAT(q.jenis_instrumen, ' Kelas')) AS nama_pelajaran,
+                q.judul AS judul_asesmen,
+                q.jenis_instrumen AS subtipe,
+                CASE WHEN q.durasi_menit > 0 THEN q.durasi_menit ELSE 180 END AS durasi_menit,
+                0.00 AS kktp,
+                q.petunjuk_pengisian AS petunjuk_pengerjaan,
+                q.tanggal_mulai AS tanggal_pelaksanaan,
+                q.tanggal_selesai AS tanggal_selesai_kuesioner,
+                q.jam_mulai, q.jam_selesai,
+                q.skala_default, q.skala_pengukuran_json, q.status AS status_kuesioner
+            FROM akses_kuesioner ak
+            JOIN siswa s ON ak.id_siswa = s.id
+            JOIN kelas k ON s.id_kelas = k.id
+            JOIN kuesioner q ON ak.id_kuesioner = q.id
+            LEFT JOIN mata_pelajaran mp ON q.id_mata_pelajaran = mp.id
+            WHERE (ak.username_ujian = ? OR ak.nomor_peserta = ?)
+            ORDER BY ak.id DESC
+            LIMIT 10
+        ";
+        $stmtKue = $pdo->prepare($sqlKuesioner);
+        $stmtKue->execute([$identifier, $identifier]);
+        $candidatesKue = $stmtKue->fetchAll(PDO::FETCH_ASSOC);
+
+        foreach ($candidatesKue as $c) {
+            $pMatch = ($c['password_ujian'] === $password || password_verify($password, $c['password_ujian']));
+            $tMatch = (empty($tokenInput) || empty($c['token_sesi']) || strtoupper($tokenInput) === strtoupper($c['token_sesi']));
+            if ($pMatch && $tMatch) {
+                $tiket = $c;
+                $tipeAsesmen = 'kuesioner';
+                break;
+            }
+        }
+        if (!$tiket) {
+            foreach ($candidatesKue as $c) {
+                $pMatch = ($c['password_ujian'] === $password || password_verify($password, $c['password_ujian']));
+                if ($pMatch) {
+                    $tiket = $c;
+                    $tipeAsesmen = 'kuesioner';
+                    break;
+                }
+            }
+        }
+        if (!$tiket && !empty($candidatesKue)) {
+            $tiket = $candidatesKue[0];
+            $tipeAsesmen = 'kuesioner';
+        }
+    }
+
+    if (!$tiket) {
         echo json_encode([
             'success' => false,
             'message' => 'Kredensial tidak ditemukan. Pastikan Nomor Peserta / Username Ujian Anda benar.'
@@ -336,8 +403,27 @@ if ($action === 'login') {
         exit;
     }
 
-    // Validasi Jadwal Pelaksanaan Ujian (Hari/Tanggal & Jam Mulai - Selesai WIB)
-    if (!empty($tiket['tanggal_pelaksanaan'])) {
+    // Validasi Jadwal Pelaksanaan Ujian / Rentang Kuesioner (WIB)
+    if ($tipeAsesmen === 'kuesioner') {
+        if (($tiket['status_kuesioner'] ?? 'Aktif') !== 'Aktif') {
+            echo json_encode([
+                'success' => false,
+                'message' => 'Instrumen kuesioner/survei ini saat ini berstatus ' . ($tiket['status_kuesioner'] ?? 'Ditutup') . ' dan belum/tidak terbuka untuk pengisian.'
+            ]);
+            exit;
+        }
+        $today = date('Y-m-d');
+        if (!empty($tiket['tanggal_pelaksanaan']) && $today < $tiket['tanggal_pelaksanaan']) {
+            $tglIndo = date('d-m-Y', strtotime($tiket['tanggal_pelaksanaan']));
+            echo json_encode(['success' => false, 'message' => "Pengisian kuesioner/survei ini baru dibuka mulai tanggal {$tglIndo}."]);
+            exit;
+        }
+        if (!empty($tiket['tanggal_selesai_kuesioner']) && $today > $tiket['tanggal_selesai_kuesioner']) {
+            $tglIndo = date('d-m-Y', strtotime($tiket['tanggal_selesai_kuesioner']));
+            echo json_encode(['success' => false, 'message' => "Periode pengisian kuesioner/survei telah berakhir pada {$tglIndo}."]);
+            exit;
+        }
+    } elseif (!empty($tiket['tanggal_pelaksanaan'])) {
         $today = date('Y-m-d');
         $nowTime = date('H:i:s');
         $tglPelaksanaan = $tiket['tanggal_pelaksanaan'];
@@ -378,8 +464,26 @@ if ($action === 'login') {
         }
     }
 
-    // Validasi Token Sesi jika diperlukan
-    if (!empty($tiket['token_sesi'])) {
+    // Validasi Token Sesi — untuk Kuesioner/Angket/Survei: WAJIB TOKEN SESI (kebijakan paten, tidak dapat ditawar)
+    if ($tipeAsesmen === 'kuesioner') {
+        $expectedToken = strtoupper(trim((string)($tiket['token_sesi'] ?? '')));
+        if ($expectedToken === '') {
+            echo json_encode([
+                'success'        => false,
+                'is_token_error' => true,
+                'message'        => 'Token sesi kuesioner belum diterbitkan oleh Guru / Admin. Hubungi pengawas sesi.'
+            ]);
+            exit;
+        }
+        if (empty($tokenInput) || strtoupper($tokenInput) !== $expectedToken) {
+            echo json_encode([
+                'success'        => false,
+                'is_token_error' => true,
+                'message'        => 'Token sesi wajib diisi dengan benar! Silakan minta token aktif kepada Pengawas / Proktor.'
+            ]);
+            exit;
+        }
+    } elseif (!empty($tiket['token_sesi'])) {
         if (empty($tokenInput) || strtoupper($tokenInput) !== strtoupper($tiket['token_sesi'])) {
             echo json_encode([
                 'success' => false,
@@ -577,9 +681,18 @@ if ($action === 'login') {
     }
 
     // Update status di tabel akses master
-    $tabelAkses = ($tipeAsesmen === 'sumatif') ? 'akses_asesmen_sumatif' : (($tipeAsesmen === 'diagnostik') ? 'akses_asesmen_diagnostik' : (($tipeAsesmen === 'remedial') ? 'akses_pengayaan_remedial' : 'akses_asesmen_formatif'));
-    $pdo->prepare("UPDATE `$tabelAkses` SET status_akses = 'Sedang Mengerjakan', sisa_waktu_detik = ?, waktu_mulai = IFNULL(waktu_mulai, NOW()), ip_address = ?, user_agent = ? WHERE id = ?")
-        ->execute([$sisaDetik, $ip, $ua, $tiket['id_akses']]);
+    $tabelAkses = ($tipeAsesmen === 'sumatif') ? 'akses_asesmen_sumatif'
+        : (($tipeAsesmen === 'diagnostik') ? 'akses_asesmen_diagnostik'
+        : (($tipeAsesmen === 'remedial') ? 'akses_pengayaan_remedial'
+        : (($tipeAsesmen === 'kuesioner') ? 'akses_kuesioner' : 'akses_asesmen_formatif')));
+    if ($tipeAsesmen === 'kuesioner') {
+        $pdo->prepare("UPDATE `akses_kuesioner` SET status_akses = 'Sedang Mengerjakan', sumber_pengisian = 'Exam Browser', sisa_waktu_detik = ?, waktu_mulai = IFNULL(waktu_mulai, NOW()), ip_address = ?, user_agent = ? WHERE id = ?")
+            ->execute([$sisaDetik, $ip, $ua, $tiket['id_akses']]);
+        ensureKuesionerResponRow($pdo, (int)$tiket['id_asesmen'], (int)$tiket['id_siswa'], (int)$tiket['id_kelas'], (int)$tiket['id_akses'], 'Exam Browser');
+    } else {
+        $pdo->prepare("UPDATE `$tabelAkses` SET status_akses = 'Sedang Mengerjakan', sisa_waktu_detik = ?, waktu_mulai = IFNULL(waktu_mulai, NOW()), ip_address = ?, user_agent = ? WHERE id = ?")
+            ->execute([$sisaDetik, $ip, $ua, $tiket['id_akses']]);
+    }
 
     recordCbtEvent();
 
@@ -599,8 +712,16 @@ if ($action === 'login') {
     }
 
     $isPan = isAssessmentPAN($tipeAsesmen, $tiket['subtipe'] ?? '');
-    $metodePenilaian = $isPan ? 'PAN' : 'PAP';
-    $labelAcuan = $isPan ? 'Norma Rata-rata Kelas' : 'KKTP: ' . number_format((float)$tiket['kktp'], 0);
+    $metodePenilaian = ($tipeAsesmen === 'kuesioner') ? 'SKALA' : ($isPan ? 'PAN' : 'PAP');
+    if ($tipeAsesmen === 'kuesioner') {
+        $kueScaleKeys = parseKuesionerScales($tiket);
+        $firstScName  = getKuesionerScaleByKey($kueScaleKeys[0] ?? 'likert_5')['short_name'];
+        $labelAcuan   = count($kueScaleKeys) > 1
+            ? "Multi-Skala ({$firstScName} +" . (count($kueScaleKeys) - 1) . ")"
+            : "Skala {$firstScName}";
+    } else {
+        $labelAcuan = $isPan ? 'Norma Rata-rata Kelas' : 'KKTP: ' . number_format((float)$tiket['kktp'], 0);
+    }
 
     echo json_encode([
         'success' => true,
@@ -609,6 +730,7 @@ if ($action === 'login') {
             'id_cbt_sesi'             => $idSesiCbt,
             'id_akses'                => (int)$tiket['id_akses'],
             'tipe_asesmen'            => $tipeAsesmen,
+            'is_kuesioner'            => ($tipeAsesmen === 'kuesioner'),
             'id_asesmen'              => (int)$tiket['id_asesmen'],
             'id_siswa'                => (int)$tiket['id_siswa'],
             'id_kelas_mata_pelajaran' => (int)$tiket['id_kelas_mata_pelajaran'],
@@ -622,6 +744,11 @@ if ($action === 'login') {
             'nama_pelajaran'          => $tiket['nama_pelajaran'],
             'judul_asesmen'           => $tiket['judul_asesmen'],
             'subtipe'                 => $tiket['subtipe'],
+            'skala_default'           => $tiket['skala_default'] ?? null,
+            'acak_pernyataan'         => ($tipeAsesmen === 'kuesioner') ? true : true,
+            'wajib_isi_semua'         => ($tipeAsesmen === 'kuesioner') ? true : false,
+            'tampilkan_hasil_siswa'   => false,
+            'mode_anonim'             => ($tipeAsesmen === 'kuesioner') ? true : false,
             'durasi_menit'            => $durasiMenit,
             'kktp'                    => (float)$tiket['kktp'],
             'metode_penilaian'        => $metodePenilaian,
@@ -641,12 +768,96 @@ if ($action === 'login') {
 // ------------------------------------------------------------------------------
 if ($action === 'get_questions') {
     $idSesiUjian = (int)($_REQUEST['id_cbt_sesi'] ?? 0);
-    $tipeAsesmen = in_array($_REQUEST['tipe_asesmen'] ?? '', ['sumatif', 'formatif', 'diagnostik', 'remedial'], true) ? $_REQUEST['tipe_asesmen'] : 'sumatif';
+    $tipeAsesmen = in_array($_REQUEST['tipe_asesmen'] ?? '', ['sumatif', 'formatif', 'diagnostik', 'remedial', 'kuesioner'], true) ? $_REQUEST['tipe_asesmen'] : 'sumatif';
     $idAsesmen   = (int)($_REQUEST['id_asesmen'] ?? 0);
     $idSiswa     = (int)($_REQUEST['id_siswa'] ?? 0);
 
     if (!$idAsesmen || !$idSiswa) {
         echo json_encode(['success' => false, 'message' => 'Parameter tidak lengkap.']);
+        exit;
+    }
+
+    // Handler khusus Kuesioner / Angket / Survei Multi-Skala (Opsi skala TIDAK pernah diacak!)
+    if ($tipeAsesmen === 'kuesioner') {
+        $stmtItems = $pdo->prepare("SELECT * FROM kuesioner_item WHERE id_kuesioner = ? ORDER BY nomor_urut ASC, id ASC");
+        $stmtItems->execute([$idAsesmen]);
+        $rawItems = $stmtItems->fetchAll(PDO::FETCH_ASSOC);
+
+        $stmtOpts = $pdo->prepare("
+            SELECT o.id, o.id_item, o.urutan, o.kode_opsi, o.label_opsi, o.nilai_skor
+            FROM kuesioner_item_opsi o
+            JOIN kuesioner_item i ON o.id_item = i.id
+            WHERE i.id_kuesioner = ?
+            ORDER BY o.urutan ASC, o.id ASC
+        ");
+        $stmtOpts->execute([$idAsesmen]);
+        $opsiByItem = [];
+        foreach ($stmtOpts->fetchAll(PDO::FETCH_ASSOC) as $op) {
+            $opsiByItem[(int)$op['id_item']][] = [
+                'id'          => (int)$op['id'],
+                'id_soal'     => (int)$op['id_item'],
+                'urutan'      => (int)$op['urutan'],
+                'kode_opsi'   => (string)$op['kode_opsi'],
+                'teks_opsi'   => (string)$op['label_opsi'],
+                'nilai_skor'  => (float)$op['nilai_skor'],
+                'gambar_opsi' => null
+            ];
+        }
+
+        $stmtJwbK = $pdo->prepare("SELECT id_item, id_opsi, kode_opsi, jawaban_teks, jawaban_json, is_ragu FROM kuesioner_jawaban WHERE id_kuesioner = ? AND id_siswa = ?");
+        $stmtJwbK->execute([$idAsesmen, $idSiswa]);
+        $jwbMapK = [];
+        foreach ($stmtJwbK->fetchAll(PDO::FETCH_ASSOC) as $jw) {
+            $jwbMapK[(int)$jw['id_item']] = [
+                'id_opsi_dipilih'   => $jw['id_opsi'] ? (int)$jw['id_opsi'] : null,
+                'kode_opsi_dipilih' => $jw['kode_opsi'],
+                'jawaban_teks'      => $jw['jawaban_teks'],
+                'jawaban_json'      => $jw['jawaban_json'],
+                'is_ragu'           => (int)$jw['is_ragu']
+            ];
+        }
+
+        $formatted = [];
+        foreach ($rawItems as $idx => $it) {
+            $itId = (int)$it['id'];
+            $scaleDef = getKuesionerScaleByKey($it['tipe_skala']);
+            $imgStim = $it['gambar_stimulus'] ?? '';
+            $imgUrl = null;
+            if (!empty($imgStim)) {
+                $rootUrl = preg_replace('#/api/?$#', '', rtrim(BASE_URL, '/'));
+                $imgUrl = preg_match('/^https?:\/\//i', $imgStim) ? $imgStim : ($rootUrl . '/' . ltrim($imgStim, '/'));
+            }
+            $formatted[] = [
+                'id'                  => $itId,
+                'nomor_urut'          => $idx + 1,
+                'nomor_soal'          => (int)$it['nomor_urut'],
+                'tipe_soal'           => $scaleDef['short_name'],
+                'tipe_skala'          => $scaleDef['key'],
+                'input_mode'          => $scaleDef['input_mode'],
+                'aspek_dimensi'       => $it['aspek_dimensi'] ?: 'Umum',
+                'arah_pernyataan'     => $it['arah_pernyataan'],
+                'label_kiri'          => $it['label_kiri'],
+                'label_kanan'         => $it['label_kanan'],
+                'wajib_diisi'         => (int)$it['wajib_diisi'],
+                'skor_min'            => (float)$it['skor_min'],
+                'skor_max'            => (float)$it['skor_max'],
+                'acak_opsi'           => false,
+                'pertanyaan'          => $it['teks_pernyataan'],
+                'gambar_stimulus'     => $imgStim ?: null,
+                'gambar_stimulus_url' => $imgUrl,
+                'link_video'          => !empty($it['link_video']) ? trim($it['link_video']) : null,
+                'bobot_skor'          => (float)$it['bobot_item'],
+                'opsi'                => $opsiByItem[$itId] ?? [],
+                'jawaban_tersimpan'   => $jwbMapK[$itId] ?? null
+            ];
+        }
+
+        echo json_encode([
+            'success'      => true,
+            'is_kuesioner' => true,
+            'total_soal'   => count($formatted),
+            'soal'         => $formatted
+        ]);
         exit;
     }
 
@@ -805,7 +1016,7 @@ if ($action === 'get_questions') {
  */
 function saveSingleCbtAnswer($pdo, array $p) {
     $idSesiUjian = (int)($p['id_cbt_sesi'] ?? 0);
-    $tipeAsesmen = in_array($p['tipe_asesmen'] ?? '', ['sumatif', 'formatif', 'diagnostik', 'remedial'], true) ? $p['tipe_asesmen'] : 'sumatif';
+    $tipeAsesmen = in_array($p['tipe_asesmen'] ?? '', ['sumatif', 'formatif', 'diagnostik', 'remedial', 'kuesioner'], true) ? $p['tipe_asesmen'] : 'sumatif';
     $idAsesmen   = (int)($p['id_asesmen'] ?? 0);
     $idSiswa     = (int)($p['id_siswa'] ?? 0);
     $idSoal      = (int)($p['id_soal'] ?? 0);
@@ -814,10 +1025,65 @@ function saveSingleCbtAnswer($pdo, array $p) {
     $idOpsi      = isset($p['id_opsi']) && $p['id_opsi'] !== '' && $p['id_opsi'] !== null ? (int)$p['id_opsi'] : null;
     $kodeOpsi    = trim($p['kode_opsi'] ?? '');
     $jawabanTeks = isset($p['jawaban_teks']) ? trim((string)$p['jawaban_teks']) : null;
+    $jawabanJson = isset($p['jawaban_json']) ? trim((string)$p['jawaban_json']) : null;
     $isRagu      = (int)($p['is_ragu'] ?? 0);
 
     if (!$idSoal || !$idAsesmen || !$idSiswa) {
         return false;
+    }
+
+    // Jalur khusus Kuesioner / Angket / Survei
+    if ($tipeAsesmen === 'kuesioner') {
+        $validSesiId = null;
+        if ($idSesiUjian > 0) {
+            $stS = $pdo->prepare("SELECT id FROM cbt_sesi_ujian WHERE id = ? LIMIT 1");
+            $stS->execute([$idSesiUjian]);
+            $validSesiId = (int)$stS->fetchColumn() ?: null;
+        }
+        if ($validSesiId === null) {
+            $stS2 = $pdo->prepare("SELECT id FROM cbt_sesi_ujian WHERE tipe_asesmen = 'kuesioner' AND id_asesmen = ? AND id_siswa = ? ORDER BY id DESC LIMIT 1");
+            $stS2->execute([$idAsesmen, $idSiswa]);
+            $validSesiId = (int)$stS2->fetchColumn() ?: null;
+        }
+
+        saveKuesionerSingleAnswer($pdo, [
+            'id_kuesioner'     => $idAsesmen,
+            'id_item'          => $idSoal,
+            'id_siswa'         => $idSiswa,
+            'id_opsi'          => $idOpsi,
+            'kode_opsi'        => $kodeOpsi,
+            'jawaban_teks'     => $jawabanTeks,
+            'jawaban_json'     => $jawabanJson,
+            'is_ragu'          => $isRagu,
+            'sumber_pengisian' => 'Exam Browser'
+        ]);
+
+        // Mirror ringan ke cbt_jawaban_siswa untuk konsistensi monitoring sesi CBT
+        try {
+            $stKj = $pdo->prepare("SELECT id_opsi, kode_opsi, nilai_skor, jawaban_teks, jawaban_json FROM kuesioner_jawaban WHERE id_kuesioner = ? AND id_item = ? AND id_siswa = ? LIMIT 1");
+            $stKj->execute([$idAsesmen, $idSoal, $idSiswa]);
+            $kj = $stKj->fetch(PDO::FETCH_ASSOC) ?: [];
+            $kodeMirror = !empty($kj['kode_opsi']) ? substr((string)$kj['kode_opsi'], 0, 10) : null;
+            $pdo->prepare("
+                INSERT INTO cbt_jawaban_siswa
+                (id_sesi_ujian, tipe_asesmen, id_asesmen, id_soal, id_siswa, nomor_urut_tampil, tipe_soal, id_opsi_dipilih, kode_opsi_dipilih, jawaban_teks, is_ragu, skor_bobot_maks, skor_diperoleh, waktu_simpan)
+                VALUES (?, 'kuesioner', ?, ?, ?, ?, 'Skala Kuesioner', ?, ?, ?, ?, 10.00, ?, NOW())
+                ON DUPLICATE KEY UPDATE
+                    id_sesi_ujian = COALESCE(VALUES(id_sesi_ujian), id_sesi_ujian),
+                    id_opsi_dipilih = VALUES(id_opsi_dipilih),
+                    kode_opsi_dipilih = VALUES(kode_opsi_dipilih),
+                    jawaban_teks = VALUES(jawaban_teks),
+                    is_ragu = VALUES(is_ragu),
+                    skor_diperoleh = VALUES(skor_diperoleh),
+                    waktu_simpan = NOW()
+            ")->execute([
+                $validSesiId, $idAsesmen, $idSoal, $idSiswa, $nomorUrut,
+                $kj['id_opsi'] ?? null, $kodeMirror, $kj['jawaban_teks'] ?? $kj['jawaban_json'] ?? $jawabanTeks,
+                $isRagu, $kj['nilai_skor'] ?? null
+            ]);
+        } catch (Throwable $ignoreMirror) {}
+
+        return $validSesiId;
     }
 
     // Pastikan id_sesi_ujian valid di tabel cbt_sesi_ujian agar tidak terkena Foreign Key Error 1452 (fk_cj_sesi)
@@ -981,6 +1247,21 @@ function saveSingleCbtAnswer($pdo, array $p) {
  */
 function recalculateAndSaveExamScore($pdo, $tipeAsesmen, $idAsesmen, $idSiswa, $kmpId = 0) {
     if (!$idAsesmen || !$idSiswa) return false;
+
+    if ($tipeAsesmen === 'kuesioner') {
+        $kRes = recalculateKuesionerRespon($pdo, (int)$idAsesmen, (int)$idSiswa, false, 'Exam Browser');
+        if ($kRes === false) return false;
+        return [
+            'nilai_angka'           => $kRes['skor_persen'],
+            'predikat'              => $kRes['kategori_interpretasi'],
+            'status_tuntas'         => $kRes['kategori_interpretasi'],
+            'skor_total'            => $kRes['skor_total'],
+            'skor_maksimal'         => $kRes['skor_maksimal'],
+            'skor_persen'           => $kRes['skor_persen'],
+            'kategori_interpretasi' => $kRes['kategori_interpretasi'],
+            'catatan_kesimpulan'    => $kRes['catatan_kesimpulan'],
+        ];
+    }
 
     $prMeta = null;
     if ($tipeAsesmen === 'sumatif') {
@@ -1360,7 +1641,7 @@ function recalculateAndSaveExamScore($pdo, $tipeAsesmen, $idAsesmen, $idSiswa, $
 // ------------------------------------------------------------------------------
 if ($action === 'save_answer') {
     $idSesiUjian = (int)($_REQUEST['id_cbt_sesi'] ?? 0);
-    $tipeAsesmen = in_array($_REQUEST['tipe_asesmen'] ?? '', ['sumatif', 'formatif', 'diagnostik', 'remedial'], true) ? $_REQUEST['tipe_asesmen'] : 'sumatif';
+    $tipeAsesmen = in_array($_REQUEST['tipe_asesmen'] ?? '', ['sumatif', 'formatif', 'diagnostik', 'remedial', 'kuesioner'], true) ? $_REQUEST['tipe_asesmen'] : 'sumatif';
     $idAsesmen   = (int)($_REQUEST['id_asesmen'] ?? 0);
     $idSiswa     = (int)($_REQUEST['id_siswa'] ?? 0);
     $idSoal      = (int)($_REQUEST['id_soal'] ?? 0);
@@ -1374,15 +1655,14 @@ if ($action === 'save_answer') {
     try {
         $validSesiId = saveSingleCbtAnswer($pdo, $_REQUEST);
 
-        // Langsung kalkulasi & simpan nilai secara real-time ke tabel nilai (termasuk nilai_pengayaan_remedial)
-        // sehingga meskipun request autosave datang beriringan/setelah finish_exam, nilai di tabel nilai selalu akurat
+        // Langsung kalkulasi & simpan nilai secara real-time ke tabel nilai (termasuk nilai_pengayaan_remedial & kuesioner_respon)
         $liveGrade = recalculateAndSaveExamScore($pdo, $tipeAsesmen, $idAsesmen, $idSiswa);
 
         $targetSesiId = $validSesiId ?: $idSesiUjian;
         if ($sisaDetik !== null && $targetSesiId) {
             $pdo->prepare("UPDATE cbt_sesi_ujian SET sisa_waktu_detik = ?, updated_at = NOW() WHERE id = ?")->execute([$sisaDetik, $targetSesiId]);
-            $tbAkses = ($tipeAsesmen === 'sumatif') ? 'akses_asesmen_sumatif' : (($tipeAsesmen === 'diagnostik') ? 'akses_asesmen_diagnostik' : (($tipeAsesmen === 'remedial') ? 'akses_pengayaan_remedial' : 'akses_asesmen_formatif'));
-            $colFk   = ($tipeAsesmen === 'sumatif') ? 'id_asesmen_sumatif' : (($tipeAsesmen === 'diagnostik') ? 'id_asesmen_diagnostik' : (($tipeAsesmen === 'remedial') ? 'id_pengayaan_remedial' : 'id_asesmen_formatif'));
+            $tbAkses = ($tipeAsesmen === 'sumatif') ? 'akses_asesmen_sumatif' : (($tipeAsesmen === 'diagnostik') ? 'akses_asesmen_diagnostik' : (($tipeAsesmen === 'remedial') ? 'akses_pengayaan_remedial' : (($tipeAsesmen === 'kuesioner') ? 'akses_kuesioner' : 'akses_asesmen_formatif')));
+            $colFk   = ($tipeAsesmen === 'sumatif') ? 'id_asesmen_sumatif' : (($tipeAsesmen === 'diagnostik') ? 'id_asesmen_diagnostik' : (($tipeAsesmen === 'remedial') ? 'id_pengayaan_remedial' : (($tipeAsesmen === 'kuesioner') ? 'id_kuesioner' : 'id_asesmen_formatif')));
             $pdo->prepare("UPDATE `$tbAkses` SET sisa_waktu_detik = ?, updated_at = NOW() WHERE `$colFk` = ? AND id_siswa = ?")->execute([$sisaDetik, $idAsesmen, $idSiswa]);
         }
 
@@ -1390,8 +1670,8 @@ if ($action === 'save_answer') {
             'success'       => true,
             'message'       => 'Jawaban berhasil disimpan.',
             'id_soal'       => $idSoal,
-            'nilai_angka'   => $liveGrade['nilai_angka'] ?? null,
-            'status_tuntas' => $liveGrade['status_tuntas'] ?? null
+            'nilai_angka'   => ($tipeAsesmen === 'kuesioner') ? null : ($liveGrade['nilai_angka'] ?? null),
+            'status_tuntas' => ($tipeAsesmen === 'kuesioner') ? null : ($liveGrade['status_tuntas'] ?? null)
         ]);
         exit;
     } catch (Exception $e) {
@@ -1407,7 +1687,21 @@ function autoProcessFinishAndGrade($pdo, $idSesiUjian, $tipeAsesmen, $idAsesmen,
     try {
         if (!$idAsesmen || !$idSiswa) return false;
 
-        $resGrade = recalculateAndSaveExamScore($pdo, $tipeAsesmen, $idAsesmen, $idSiswa, $kmpId);
+        if ($tipeAsesmen === 'kuesioner') {
+            $kRes = recalculateKuesionerRespon($pdo, (int)$idAsesmen, (int)$idSiswa, true, 'Exam Browser');
+            $resGrade = ($kRes !== false) ? [
+                'nilai_angka'           => $kRes['skor_persen'],
+                'predikat'              => $kRes['kategori_interpretasi'],
+                'status_tuntas'         => $kRes['kategori_interpretasi'],
+                'skor_total'            => $kRes['skor_total'],
+                'skor_maksimal'         => $kRes['skor_maksimal'],
+                'skor_persen'           => $kRes['skor_persen'],
+                'kategori_interpretasi' => $kRes['kategori_interpretasi'],
+                'catatan_kesimpulan'    => $kRes['catatan_kesimpulan'],
+            ] : false;
+        } else {
+            $resGrade = recalculateAndSaveExamScore($pdo, $tipeAsesmen, $idAsesmen, $idSiswa, $kmpId);
+        }
         if ($resGrade === false) {
             return false;
         }
@@ -1433,6 +1727,9 @@ function autoProcessFinishAndGrade($pdo, $idSesiUjian, $tipeAsesmen, $idAsesmen,
         } elseif ($tipeAsesmen === 'remedial') {
             $tabelAkses = 'akses_pengayaan_remedial';
             $fkAsesmen  = 'id_pengayaan_remedial';
+        } elseif ($tipeAsesmen === 'kuesioner') {
+            $tabelAkses = 'akses_kuesioner';
+            $fkAsesmen  = 'id_kuesioner';
         } else {
             $tabelAkses = 'akses_asesmen_formatif';
             $fkAsesmen  = 'id_asesmen_formatif';
@@ -1467,13 +1764,14 @@ if ($action === 'sync_timer') {
     if ($idSesiUjian) {
         $stmtSesi = $pdo->prepare("
             SELECT s.id, s.tipe_asesmen, s.id_asesmen, s.id_siswa, s.status_sesi, s.is_frozen, s.is_locked_admin,
-                   COALESCE(asum.jam_selesai, af.jam_selesai, ad.jam_selesai, pr.jam_selesai) AS jam_selesai,
-                   COALESCE(asum.tanggal_pelaksanaan, af.tanggal_pelaksanaan, ad.tanggal_pelaksanaan, pr.tanggal_pelaksanaan) AS tanggal_pelaksanaan
+                   COALESCE(asum.jam_selesai, af.jam_selesai, ad.jam_selesai, pr.jam_selesai, kue.jam_selesai) AS jam_selesai,
+                   COALESCE(asum.tanggal_pelaksanaan, af.tanggal_pelaksanaan, ad.tanggal_pelaksanaan, pr.tanggal_pelaksanaan, kue.tanggal_selesai) AS tanggal_pelaksanaan
             FROM cbt_sesi_ujian s
             LEFT JOIN asesmen_sumatif asum ON (s.tipe_asesmen = 'sumatif' AND s.id_asesmen = asum.id)
             LEFT JOIN asesmen_formatif af ON (s.tipe_asesmen = 'formatif' AND s.id_asesmen = af.id)
             LEFT JOIN asesmen_diagnostik ad ON (s.tipe_asesmen = 'diagnostik' AND s.id_asesmen = ad.id)
             LEFT JOIN pengayaan_remedial pr ON (s.tipe_asesmen = 'remedial' AND s.id_asesmen = pr.id)
+            LEFT JOIN kuesioner kue ON (s.tipe_asesmen = 'kuesioner' AND s.id_asesmen = kue.id)
             WHERE s.id = ? LIMIT 1
         ");
         $stmtSesi->execute([$idSesiUjian]);
@@ -1499,22 +1797,27 @@ if ($action === 'sync_timer') {
                 if (function_exists('recordCbtEvent')) {
                     recordCbtEvent();
                 }
+                $isKueTimer = ($sesi['tipe_asesmen'] === 'kuesioner');
                 echo json_encode([
-                    'success'          => true,
-                    'sisa_waktu_detik' => 0,
-                    'status_sesi'      => 'Selesai',
-                    'is_completed'     => true,
-                    'nilai_angka'      => $resGrade['nilai_angka'] ?? 0.00,
-                    'predikat'         => $resGrade['predikat'] ?? 'C',
-                    'message'          => 'Waktu pengerjaan telah berakhir. Ujian otomatis dikumpulkan & dinilai.'
+                    'success'               => true,
+                    'sisa_waktu_detik'      => 0,
+                    'status_sesi'           => 'Selesai',
+                    'is_completed'          => true,
+                    'is_kuesioner'          => $isKueTimer,
+                    'tampilkan_hasil_siswa' => $isKueTimer ? false : true,
+                    'nilai_angka'           => $isKueTimer ? null : ($resGrade['nilai_angka'] ?? 0.00),
+                    'predikat'              => $isKueTimer ? null : ($resGrade['predikat'] ?? 'C'),
+                    'message'               => $isKueTimer
+                        ? 'Waktu pengisian telah berakhir. Jawaban Anda telah dikumpulkan secara anonim.'
+                        : 'Waktu pengerjaan telah berakhir. Ujian otomatis dikumpulkan & dinilai.'
                 ]);
                 exit;
             }
 
             // Tetap perbarui sisa_waktu_detik di database meskipun status sedang Terkunci / Freeze agar timer terus berjalan
             $pdo->prepare("UPDATE cbt_sesi_ujian SET sisa_waktu_detik = ?, updated_at = NOW() WHERE id = ?")->execute([$sisaDetik, $idSesiUjian]);
-            $tbAkses = ($sesi['tipe_asesmen'] === 'sumatif') ? 'akses_asesmen_sumatif' : (($sesi['tipe_asesmen'] === 'diagnostik') ? 'akses_asesmen_diagnostik' : (($sesi['tipe_asesmen'] === 'remedial') ? 'akses_pengayaan_remedial' : 'akses_asesmen_formatif'));
-            $colFk   = ($sesi['tipe_asesmen'] === 'sumatif') ? 'id_asesmen_sumatif' : (($sesi['tipe_asesmen'] === 'diagnostik') ? 'id_asesmen_diagnostik' : (($sesi['tipe_asesmen'] === 'remedial') ? 'id_pengayaan_remedial' : 'id_asesmen_formatif'));
+            $tbAkses = ($sesi['tipe_asesmen'] === 'sumatif') ? 'akses_asesmen_sumatif' : (($sesi['tipe_asesmen'] === 'diagnostik') ? 'akses_asesmen_diagnostik' : (($sesi['tipe_asesmen'] === 'remedial') ? 'akses_pengayaan_remedial' : (($sesi['tipe_asesmen'] === 'kuesioner') ? 'akses_kuesioner' : 'akses_asesmen_formatif')));
+            $colFk   = ($sesi['tipe_asesmen'] === 'sumatif') ? 'id_asesmen_sumatif' : (($sesi['tipe_asesmen'] === 'diagnostik') ? 'id_asesmen_diagnostik' : (($sesi['tipe_asesmen'] === 'remedial') ? 'id_pengayaan_remedial' : (($sesi['tipe_asesmen'] === 'kuesioner') ? 'id_kuesioner' : 'id_asesmen_formatif')));
             $pdo->prepare("UPDATE `$tbAkses` SET sisa_waktu_detik = ?, updated_at = NOW() WHERE `$colFk` = ? AND id_siswa = ?")->execute([$sisaDetik, $sesi['id_asesmen'], $sesi['id_siswa']]);
 
             if ($isFrozenNow) {
@@ -1538,7 +1841,7 @@ if ($action === 'sync_timer') {
 // ------------------------------------------------------------------------------
 if ($action === 'finish_exam') {
     $idSesiUjian = (int)($_REQUEST['id_cbt_sesi'] ?? 0);
-    $tipeAsesmen = in_array($_REQUEST['tipe_asesmen'] ?? '', ['sumatif', 'formatif', 'diagnostik', 'remedial'], true) ? $_REQUEST['tipe_asesmen'] : 'sumatif';
+    $tipeAsesmen = in_array($_REQUEST['tipe_asesmen'] ?? '', ['sumatif', 'formatif', 'diagnostik', 'remedial', 'kuesioner'], true) ? $_REQUEST['tipe_asesmen'] : 'sumatif';
     $idAsesmen   = (int)($_REQUEST['id_asesmen'] ?? 0);
     $idSiswa     = (int)($_REQUEST['id_siswa'] ?? 0);
     $kmpId       = (int)($_REQUEST['id_kelas_mata_pelajaran'] ?? 0);
@@ -1563,6 +1866,7 @@ if ($action === 'finish_exam') {
                         'id_opsi'      => $ansItem['id_opsi'] ?? null,
                         'kode_opsi'    => $ansItem['kode_opsi'] ?? '',
                         'jawaban_teks' => $ansItem['jawaban_teks'] ?? null,
+                        'jawaban_json' => $ansItem['jawaban_json'] ?? null,
                         'is_ragu'      => (int)($ansItem['is_ragu'] ?? 0)
                     ]);
                 } catch (Throwable $ignoreAns) {}
@@ -1575,13 +1879,26 @@ if ($action === 'finish_exam') {
         recordCbtEvent();
     }
     if ($resGrade !== false) {
-        echo json_encode([
-            'success'       => true,
-            'message'       => 'Ujian berhasil diselesaikan!',
-            'nilai_angka'   => $resGrade['nilai_angka'],
-            'predikat'      => $resGrade['predikat'],
-            'status_tuntas' => $resGrade['status_tuntas']
-        ]);
+        if ($tipeAsesmen === 'kuesioner') {
+            // Kebijakan Paten: JANGAN tampilkan skor / interpretasi apa pun kepada siswa
+            $respFinish = [
+                'success'               => true,
+                'is_kuesioner'          => true,
+                'tampilkan_hasil_siswa' => false,
+                'mode_anonim'           => true,
+                'message'               => 'Terima kasih! Jawaban kuesioner / angket / survei Anda telah tersimpan secara anonim.'
+            ];
+        } else {
+            $respFinish = [
+                'success'       => true,
+                'is_kuesioner'  => false,
+                'message'       => 'Ujian berhasil diselesaikan!',
+                'nilai_angka'   => $resGrade['nilai_angka'],
+                'predikat'      => $resGrade['predikat'],
+                'status_tuntas' => $resGrade['status_tuntas']
+            ];
+        }
+        echo json_encode($respFinish);
     } else {
         echo json_encode(['success' => false, 'message' => 'Gagal mengumpulkan ujian.']);
     }
@@ -1593,7 +1910,7 @@ if ($action === 'finish_exam') {
 // ------------------------------------------------------------------------------
 if ($action === 'freeze') {
     $idSesiUjian = (int)($_REQUEST['id_cbt_sesi'] ?? 0);
-    $tipeAsesmen = in_array($_REQUEST['tipe_asesmen'] ?? '', ['sumatif', 'formatif', 'diagnostik', 'remedial'], true) ? $_REQUEST['tipe_asesmen'] : 'sumatif';
+    $tipeAsesmen = in_array($_REQUEST['tipe_asesmen'] ?? '', ['sumatif', 'formatif', 'diagnostik', 'remedial', 'kuesioner'], true) ? $_REQUEST['tipe_asesmen'] : 'sumatif';
     $idAsesmen   = (int)($_REQUEST['id_asesmen'] ?? 0);
     $idSiswa     = (int)($_REQUEST['id_siswa'] ?? 0);
     $sisaDetik   = isset($_REQUEST['sisa_waktu_detik']) ? max(0, (int)$_REQUEST['sisa_waktu_detik']) : null;
@@ -1615,8 +1932,8 @@ if ($action === 'freeze') {
         ";
         $pdo->prepare($upd)->execute([$alasan, $sisaDetik, $deviceModel, $tipeAsesmen, $idAsesmen, $idSiswa]);
 
-        $tabelAkses = ($tipeAsesmen === 'sumatif') ? 'akses_asesmen_sumatif' : (($tipeAsesmen === 'diagnostik') ? 'akses_asesmen_diagnostik' : (($tipeAsesmen === 'remedial') ? 'akses_pengayaan_remedial' : 'akses_asesmen_formatif'));
-        $fkAsesmen  = ($tipeAsesmen === 'sumatif') ? 'id_asesmen_sumatif' : (($tipeAsesmen === 'diagnostik') ? 'id_asesmen_diagnostik' : (($tipeAsesmen === 'remedial') ? 'id_pengayaan_remedial' : 'id_asesmen_formatif'));
+        $tabelAkses = ($tipeAsesmen === 'sumatif') ? 'akses_asesmen_sumatif' : (($tipeAsesmen === 'diagnostik') ? 'akses_asesmen_diagnostik' : (($tipeAsesmen === 'remedial') ? 'akses_pengayaan_remedial' : (($tipeAsesmen === 'kuesioner') ? 'akses_kuesioner' : 'akses_asesmen_formatif')));
+        $fkAsesmen  = ($tipeAsesmen === 'sumatif') ? 'id_asesmen_sumatif' : (($tipeAsesmen === 'diagnostik') ? 'id_asesmen_diagnostik' : (($tipeAsesmen === 'remedial') ? 'id_pengayaan_remedial' : (($tipeAsesmen === 'kuesioner') ? 'id_kuesioner' : 'id_asesmen_formatif')));
         $pdo->prepare("UPDATE `$tabelAkses` SET status_akses = 'Terkunci', sisa_waktu_detik = COALESCE(?, sisa_waktu_detik) WHERE `$fkAsesmen` = ? AND id_siswa = ? AND status_akses != 'Selesai'")
             ->execute([$sisaDetik, $idAsesmen, $idSiswa]);
 

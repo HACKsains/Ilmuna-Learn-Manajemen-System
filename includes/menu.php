@@ -153,6 +153,20 @@ $sidebarMenus = [
             ],
         ],
 
+        // ─── Kuesioner, Angket & Survei (Terpisah dari Asesmen) ──────────────
+        ['type' => 'category', 'label' => 'Kuesioner, Angket & Survei'],
+        [
+            'type'  => 'item',
+            'label' => 'Kuesioner, Angket & Survei',
+            'href'  => BASE_URL . '/dashboard/admin/kuesioner',
+            'icon'  => 'solar:clipboard-check-bold',
+            'route' => 'kuesioner',
+            'badge' => [
+                'text'  => '19 SKALA',
+                'style' => 'background: rgba(13, 122, 135, 0.15); color: #0D7A87; box-shadow: none;',
+            ],
+        ],
+
         // ─── Presensi & Geofencing GPS ────────────────────────────────────────
         ['type' => 'category', 'label' => 'Presensi & Geofencing GPS'],
         [
@@ -322,6 +336,17 @@ $sidebarMenus = [
             'badge' => [
                 'text'  => 'BARU',
                 'style' => 'background: rgba(245, 158, 11, 0.15); color: #B45309; box-shadow: none;',
+            ],
+        ],
+        [
+            'type'  => 'item',
+            'label' => 'Kuesioner, Angket & Survei',
+            'href'  => BASE_URL . '/dashboard/admin/kuesioner',
+            'icon'  => 'solar:clipboard-check-bold',
+            'route' => 'kuesioner',
+            'badge' => [
+                'text'  => 'SURVEI',
+                'style' => 'background: rgba(13, 122, 135, 0.15); color: #0D7A87; box-shadow: none;',
             ],
         ],
 
@@ -561,6 +586,17 @@ $sidebarMenus = [
         ],
         [
             'type'  => 'item',
+            'label' => 'Kuesioner & Survei Kelas',
+            'href'  => BASE_URL . '/dashboard/siswa/kuesioner',
+            'icon'  => 'solar:clipboard-check-bold',
+            'route' => 'kuesioner',
+            'badge' => [
+                'text'  => 'SURVEI',
+                'style' => 'background: rgba(13, 122, 135, 0.15); color: #0D7A87; box-shadow: none;',
+            ],
+        ],
+        [
+            'type'  => 'item',
             'label' => 'Proyek & P5 (PjBL)',
             'href'  => BASE_URL . '/dashboard/siswa/proyek',
             'icon'  => 'solar:rocket-2-bold',
@@ -633,6 +669,7 @@ $mobileNavMenus = [
             ['label' => 'Butir Soal CBT',    'icon' => 'solar:clipboard-list-bold',         'href' => BASE_URL . '/dashboard/admin/assessment-questions'],
             ['label' => 'Akses Ujian (CBT)', 'icon' => 'solar:key-bold',                    'href' => BASE_URL . '/dashboard/admin/assessment-access'],
             ['label' => 'Hasil Asesmen',     'icon' => 'solar:chart-square-bold',           'href' => BASE_URL . '/dashboard/admin/assessment-results'],
+            ['label' => 'Kuesioner & Survei','icon' => 'solar:clipboard-check-bold',        'href' => BASE_URL . '/dashboard/admin/kuesioner'],
             ['label' => 'Master Presensi QR','icon' => 'solar:qr-code-bold',                'href' => BASE_URL . '/dashboard/admin/presensi-master'],
             ['label' => 'Log Absensi Siswa', 'icon' => 'solar:checklist-minimalistic-bold', 'href' => BASE_URL . '/dashboard/admin/attendance'],
             ['label' => 'Geofencing GPS',    'icon' => 'solar:map-point-wave-bold',         'href' => BASE_URL . '/dashboard/admin/geofencing'],
@@ -663,6 +700,7 @@ $mobileNavMenus = [
             ['label' => 'Scan QR Presensi', 'icon' => 'solar:qr-code-bold',                 'href' => BASE_URL . '/dashboard/guru/scan-qr'],
             ['label' => 'Rekap Nilai KKTP', 'icon' => 'solar:diploma-verified-bold',        'href' => BASE_URL . '/dashboard/guru/reports'],
             ['label' => 'Nilai Sikap & Praktik', 'icon' => 'solar:medal-star-circle-bold', 'href' => BASE_URL . '/dashboard/guru/penilaian'],
+            ['label' => 'Kuesioner & Survei',    'icon' => 'solar:clipboard-check-bold',   'href' => BASE_URL . '/dashboard/admin/kuesioner'],
             ['label' => 'Jadwal Mengajar',  'icon' => 'solar:calendar-bold',               'href' => BASE_URL . '/dashboard/guru/schedules'],
             ['label' => 'Prota & Prosem',   'icon' => 'solar:calendar-mark-bold',          'href' => BASE_URL . '/dashboard/guru/prota-prosem'],
             ['label' => 'Modul Ajar (CP/TP)','icon' => 'solar:book-bookmark-bold',         'href' => BASE_URL . '/dashboard/guru/modul-ajar'],
@@ -729,6 +767,7 @@ $mobileNavMenus = [
         ],
         'sheet' => [
             ['label' => 'Proyek & P5',       'icon' => 'solar:rocket-2-bold',              'href' => BASE_URL . '/dashboard/siswa/proyek'],
+            ['label' => 'Kuesioner & Survei','icon' => 'solar:clipboard-check-bold',       'href' => BASE_URL . '/dashboard/siswa/kuesioner'],
             ['label' => 'Nilai Saya',        'icon' => 'solar:star-bold',                  'href' => BASE_URL . '/dashboard/siswa/nilai'],
             ['label' => "Mutaba'ah Yaumiyah",'icon' => 'solar:heart-angle-bold',           'href' => BASE_URL . '/dashboard/siswa/mutabaah'],
             ['label' => 'Pindah Peran',      'icon' => 'solar:users-group-two-rounded-bold', 'href' => BASE_URL . '/gateway?force=1'],
