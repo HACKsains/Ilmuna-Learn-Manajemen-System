@@ -1,24 +1,38 @@
 {
-    "versionCode": 9,
-    "versionName": "1.3.2",
+    "versionCode": 10,
+    "versionName": "1.3.3",
     "releaseDate": "2026-12-05",
-    "updatedAt": "2026-12-05 18:42:00",
+    "updatedAt": "2026-12-05 18:49:00",
     "packageName": "id.ilmuna.exambrowser",
     "minSdk": "Android 7.0 (Nougat, API 24)",
     "targetSdk": "Android 15 (API 37)",
     "fileSize": "9.83 MB",
     "fileName": "ilmuna-exam-browser-release.apk",
     "downloadUrl": "https://learn.ilmuna.my.id/assets/apk/ilmuna-exam-browser-release.apk",
-    "sha256": "CA2C54EEF68BEABDDF79BBE052D1AA72651BFB5DA68DF36D4E60BD9881AD4CBA",
-    "changelog": "- Peningkatan notifikasi pembaruan APK menjadi gaya pesan masuk WhatsApp asli (NotificationCompat.MessagingStyle dengan avatar melingkar, suara, getar, dan tombol Unduh & Pasang)\n- Perbaikan pengecekan pembaruan latar belakang menggunakan alarm berantai Doze-safe (45 detik setelah app ditutup lalu tiap 5 menit) agar pop-up notifikasi tetap muncul cepat walau aplikasi ditutup penuh\n- Pemunculan langsung banner pop-up notifikasi pembaruan saat cek versi baru serta permintaan ulang izin POST_NOTIFICATIONS otomatis pada Android 13+ bila belum aktif",
+    "sha256": "F1854D8317C0785289703E44960712763FE98027B8E29694DAC678325A820BA3",
+    "changelog": "- Perbaikan sinkronisasi izin POST_NOTIFICATIONS pada peluncuran perdana agar notifikasi pembaruan gaya pesan masuk WhatsApp langsung muncul di bar notifikasi segera setelah izin disetujui\n- Penggabungan optimal: pop-up dialog pembaruan di tengah layar tetap hadir saat APK dibuka, sekaligus notifikasi pesan masuk ala WhatsApp tetap terkirim otomatis di bar notifikasi meski aplikasi ditutup\n- Penyesuaian prioritas channel notifikasi pembaruan agar identik dengan pesan masuk WhatsApp standar Android",
     "releases": [
+        {
+            "versionCode": 10,
+            "versionName": "1.3.3",
+            "date": "05 Desember 2026",
+            "type": "Patch Release",
+            "badge": "Terbaru",
+            "isLatest": true,
+            "highlights": [
+                "Perbaikan race condition izin POST_NOTIFICATIONS pada Android 13–16 sehingga notifikasi pembaruan gaya pesan masuk WhatsApp langsung dikirim begitu pengguna menekan Izinkan",
+                "Mempertahankan pop-up dialog pembaruan di tengah layar saat APK dibuka, sekaligus mengirim notifikasi pesan masuk ala WhatsApp (MessagingStyle) di bar notifikasi baik saat aplikasi terbuka maupun ditutup",
+                "Penyelarasan prioritas & perilaku notifikasi pembaruan agar tampil alami seperti pesan masuk WhatsApp standar di perangkat Android"
+            ],
+            "notes": "Penyempurnaan notifikasi pembaruan bergaya pesan masuk WhatsApp (berjalan di bar notifikasi walau APK ditutup) sekaligus mempertahankan pop-up dialog pembaruan di dalam APK."
+        },
         {
             "versionCode": 9,
             "versionName": "1.3.2",
             "date": "05 Desember 2026",
             "type": "Patch Release",
-            "badge": "Terbaru",
-            "isLatest": true,
+            "badge": "Stabil",
+            "isLatest": false,
             "highlights": [
                 "Upgrade notifikasi pembaruan APK menjadi gaya pesan WhatsApp (MessagingStyle + avatar logo melingkar + channel baru ilmuna_app_updates_wa_v3 berprioritas tinggi dengan suara, getar, dan tombol aksi Unduh & Pasang)",
                 "Penggantian jadwal latar belakang dari setInexactRepeating (yang sering ditunda Doze Mode) menjadi alarm berantai Doze-safe: cek pertama 45 detik setelah aplikasi ditutup/diminimize lalu tiap 5 menit",
