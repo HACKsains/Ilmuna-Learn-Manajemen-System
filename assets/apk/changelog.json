@@ -1,22 +1,22 @@
 {
-    "versionCode": 6,
-    "versionName": "1.2.0",
+    "versionCode": 7,
+    "versionName": "1.3.0",
     "releaseDate": "2026-12-05",
-    "updatedAt": "2026-12-05 18:10:00",
+    "updatedAt": "2026-12-05 18:21:00",
     "packageName": "id.ilmuna.exambrowser",
     "minSdk": "Android 7.0 (Nougat, API 24)",
     "targetSdk": "Android 15 (API 37)",
-    "fileSize": "6.14 MB",
+    "fileSize": "9.83 MB",
     "fileName": "ilmuna-exam-browser-release.apk",
     "downloadUrl": "https://learn.ilmuna.my.id/assets/apk/ilmuna-exam-browser-release.apk",
-    "sha256": "629B3907FE9B958780F74B7EAD508F955AFD4D1142CE9DC5C9FA1F7113791B8A",
+    "sha256": "94DA37976BA06BB69454A63EF969CF0DBBE7423EB66ED3127DBB3CC6C4B20618",
     "changelog": "- Notifikasi pop-up bergaya WhatsApp (Heads-Up) otomatis untuk Pembaruan APK (dengan tombol aksi Unduh & Pasang) serta Pengingat Waktu Shalat 5 Waktu yang tetap berjalan meski APK/PWA ditutup penuh\n- Jadwal Shalat 100% berbasis lokasi GPS aktual pengguna (tanpa hardcode daerah) via API Kemenag RI (Aladhan Method 20) dengan penyesuaian otomatis zona waktu lokal WIB/WITA/WIT\n- Integrasi audio Adzan Jiharkah penuh (3 menit 57 detik) yang wajib diputar sampai selesai (Foreground Service AdzanPlaybackService di Android & locked audio banner di PWA) namun tetap Kiosk-Safe saat ujian berlangsung\n- Penambahan Web Push VAPID + Service Worker v3 + Cron Dispatcher untuk PWA tertutup serta perbaikan format Unix LF pada .cpanel.yml untuk kelancaran deployment cPanel",
     "releases": [
         {
-            "versionCode": 6,
-            "versionName": "1.2.0 (Notif WA, Adzan Jiharkah & Shalat GPS)",
+            "versionCode": 7,
+            "versionName": "1.3.0",
             "date": "05 Desember 2026",
-            "type": "Feature Patch",
+            "type": "Minor Release",
             "badge": "Terbaru",
             "isLatest": true,
             "highlights": [
@@ -26,7 +26,7 @@
                 "Dukungan penuh Web Push latar belakang (VAPID ES256 + RFC 8291 aes128gcm) pada Service Worker v3, modal pengaturan lonceng shalat di navbar, dan cron dispatcher untuk PWA saat browser ditutup",
                 "Perbaikan normalisasi Unix LF pada .cpanel.yml, penambahan .gitattributes, serta pengabaian berkas runtime cPanel (error_log, .well-known, cgi-bin) di .gitignore agar deployment Git cPanel lebih stabil"
             ],
-            "notes": "Pembaruan sistem notifikasi latar belakang bergaya WhatsApp, jadwal shalat 100% live GPS pengguna, pemutaran wajib penuh Adzan Jiharkah, Web Push PWA, dan optimasi deployment cPanel. (Catatan: build APK v1.3.0 / Build #7 di Android Studio siap dikompilasi untuk mengaktifkan AdzanPlaybackService native di perangkat.)"
+            "notes": "Rilis resmi v1.3.0 (Build #7): menghadirkan notifikasi latar belakang bergaya WhatsApp, jadwal shalat 100% live GPS pengguna, pemutaran wajib penuh Adzan Jiharkah (3m 57s) via Foreground Service, Web Push PWA, dan optimasi deployment cPanel."
         },
         {
             "versionCode": 6,

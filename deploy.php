@@ -66,9 +66,10 @@ header('Content-Type: text/html; charset=utf-8');
 
         $commands = array_filter([
             'Set Remote URL with Token' => $setRemoteCmd,
+            'Clear Stale Git Lock' => 'rm -f .git/index.lock 2>&1',
             'Reset Uncommitted Changes' => 'git reset --hard HEAD 2>&1',
-            'Clean Untracked Files (Preserve Uploads)' => 'git clean -fd -e uploads -e uploads/ -e config.local.php 2>&1',
-            'Pull Latest Commit' => 'git pull origin main 2>&1',
+            'Clean Untracked Files (Preserve Uploads & cPanel)' => 'git clean -fd -e uploads -e uploads/ -e config.local.php -e .well-known -e cgi-bin 2>&1',
+            'Pull Latest Commit' => 'git -c http.postBuffer=524288000 pull origin main 2>&1',
             'Git Status Akhir' => 'git status 2>&1',
             'Last Commit Info' => 'git log -1 --stat 2>&1'
         ]);
