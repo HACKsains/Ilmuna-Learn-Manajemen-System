@@ -1,24 +1,39 @@
 {
-    "versionCode": 8,
-    "versionName": "1.3.1",
+    "versionCode": 9,
+    "versionName": "1.3.2",
     "releaseDate": "2026-12-05",
-    "updatedAt": "2026-12-05 18:35:00",
+    "updatedAt": "2026-12-05 18:42:00",
     "packageName": "id.ilmuna.exambrowser",
     "minSdk": "Android 7.0 (Nougat, API 24)",
     "targetSdk": "Android 15 (API 37)",
     "fileSize": "9.83 MB",
     "fileName": "ilmuna-exam-browser-release.apk",
     "downloadUrl": "https://learn.ilmuna.my.id/assets/apk/ilmuna-exam-browser-release.apk",
-    "sha256": "347478860FB2D3944F7AF053B3A385D1683C444FE36679D6392C0DFBF665B2E2",
-    "changelog": "- Notifikasi pembaruan APK & pengingat shalat 5 waktu beserta Adzan Jiharkah kini selalu aktif otomatis tanpa toggle pengaturan maupun tombol tes di dalam aplikasi\n- Jam & perhitungan jadwal shalat 5 waktu kini 100% mengikuti koordinat dan zona waktu GPS lokasi pengguna secara langsung (WIB/WITA/WIT)\n- Penyederhanaan tampilan layar awal & login: menghapus label KIOSK ANTI-CHEAT, Terkunci, dan pill ILMUNA LEARN • CBT KIOSK agar antarmuka lebih bersih dan minimalis",
+    "sha256": "CA2C54EEF68BEABDDF79BBE052D1AA72651BFB5DA68DF36D4E60BD9881AD4CBA",
+    "changelog": "- Peningkatan notifikasi pembaruan APK menjadi gaya pesan masuk WhatsApp asli (NotificationCompat.MessagingStyle dengan avatar melingkar, suara, getar, dan tombol Unduh & Pasang)\n- Perbaikan pengecekan pembaruan latar belakang menggunakan alarm berantai Doze-safe (45 detik setelah app ditutup lalu tiap 5 menit) agar pop-up notifikasi tetap muncul cepat walau aplikasi ditutup penuh\n- Pemunculan langsung banner pop-up notifikasi pembaruan saat cek versi baru serta permintaan ulang izin POST_NOTIFICATIONS otomatis pada Android 13+ bila belum aktif",
     "releases": [
+        {
+            "versionCode": 9,
+            "versionName": "1.3.2",
+            "date": "05 Desember 2026",
+            "type": "Patch Release",
+            "badge": "Terbaru",
+            "isLatest": true,
+            "highlights": [
+                "Upgrade notifikasi pembaruan APK menjadi gaya pesan WhatsApp (MessagingStyle + avatar logo melingkar + channel baru ilmuna_app_updates_wa_v3 berprioritas tinggi dengan suara, getar, dan tombol aksi Unduh & Pasang)",
+                "Penggantian jadwal latar belakang dari setInexactRepeating (yang sering ditunda Doze Mode) menjadi alarm berantai Doze-safe: cek pertama 45 detik setelah aplikasi ditutup/diminimize lalu tiap 5 menit",
+                "Banner notifikasi pembaruan langsung turun di atas layar saat terdeteksi versi baru dan otomatis meminta ulang izin POST_NOTIFICATIONS pada Android 13–16 jika sebelumnya belum diizinkan",
+                "Pengingat ulang otomatis tiap 30 menit apabila notifikasi pembaruan ditutup sebelum aplikasi diperbarui"
+            ],
+            "notes": "Perbaikan menyeluruh keandalan notifikasi pembaruan bergaya WhatsApp agar selalu tampil cepat dan konsisten baik saat aplikasi dibuka maupun ditutup."
+        },
         {
             "versionCode": 8,
             "versionName": "1.3.1",
             "date": "05 Desember 2026",
             "type": "Patch Release",
-            "badge": "Terbaru",
-            "isLatest": true,
+            "badge": "Stabil",
+            "isLatest": false,
             "highlights": [
                 "Notifikasi pembaruan APK gaya WhatsApp dan pengingat waktu shalat 5 waktu (Adzan Jiharkah penuh) aktif otomatis permanen tanpa menu toggle pengaturan dan tanpa tombol tes pop-up/adzan",
                 "Jam serta perhitungan alarm waktu shalat 100% menggunakan koordinat dan zona waktu GPS perangkat (otomatis akurat untuk WIB, WITA, WIT, maupun luar negeri)",

@@ -33,12 +33,12 @@ function pwaPushJson(bool $ok, array $data = [], string $msg = '', int $code = 2
 
 function ilmunaReadLatestApkMeta(): array {
     $path = dirname(__DIR__) . '/assets/apk/changelog.json';
-    $out = ['versionCode' => 8, 'versionName' => '1.3.1', 'changelog' => '', 'fileSize' => ''];
+    $out = ['versionCode' => 9, 'versionName' => '1.3.2', 'changelog' => '', 'fileSize' => ''];
     if (is_file($path)) {
         $j = json_decode((string)@file_get_contents($path), true);
         if (is_array($j)) {
-            $out['versionCode'] = (int)($j['versionCode'] ?? 8);
-            $out['versionName'] = (string)($j['versionName'] ?? '1.3.1');
+            $out['versionCode'] = (int)($j['versionCode'] ?? 9);
+            $out['versionName'] = (string)($j['versionName'] ?? '1.3.2');
             $out['changelog']   = (string)($j['changelog'] ?? '');
             $out['fileSize']    = (string)($j['fileSize'] ?? '');
         }
