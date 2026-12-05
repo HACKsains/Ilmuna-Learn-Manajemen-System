@@ -1081,6 +1081,11 @@ function saveSingleCbtAnswer($pdo, array $p) {
                 $kj['id_opsi'] ?? null, $kodeMirror, $kj['jawaban_teks'] ?? $kj['jawaban_json'] ?? $jawabanTeks,
                 $isRagu, $kj['nilai_skor'] ?? null
             ]);
+            // Segarkan progres terjawab & event real-time agar monitor admin langsung update tanpa reload
+            $pdo->prepare("UPDATE akses_kuesioner SET updated_at = NOW() WHERE id_kuesioner = ? AND id_siswa = ?")->execute([$idAsesmen, $idSiswa]);
+            if (function_exists('recordCbtEvent')) {
+                recordCbtEvent();
+            }
         } catch (Throwable $ignoreMirror) {}
 
         return $validSesiId;

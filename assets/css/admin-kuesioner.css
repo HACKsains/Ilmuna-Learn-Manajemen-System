@@ -959,6 +959,19 @@
     to { transform: rotate(360deg); }
 }
 
+#pane-access #accessNavStatInline.is-sse-live {
+    border-color: #6EE7B7;
+    background: #ECFDF5;
+    box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.14);
+}
+#pane-access #accessNavStatInline.is-sse-live .ilmuna-nav-stat-icon {
+    animation: kueLivePulse 2.2s ease-in-out infinite;
+}
+@keyframes kueLivePulse {
+    0%, 100% { transform: scale(1); opacity: 1; }
+    50% { transform: scale(1.08); opacity: 0.82; }
+}
+
 @media (max-width: 900px) {
     #pane-access .ilmuna-filter-actions {
         width: 100%;

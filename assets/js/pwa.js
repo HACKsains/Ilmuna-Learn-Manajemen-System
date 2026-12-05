@@ -69,7 +69,10 @@
             var raw = localStorage.getItem(PREFS_STORAGE_KEY);
             if (!raw) return defaults;
             var parsed = JSON.parse(raw);
-            return Object.assign(defaults, parsed || {});
+            var merged = Object.assign(defaults, parsed || {});
+            merged.notify_prayer = true;
+            merged.notify_update = true;
+            return merged;
         } catch (e) {
             return defaults;
         }
@@ -702,14 +705,6 @@
                             ? '✅ Push Latar Belakang Aktif — Notifikasi tetap masuk walau PWA/browser ditutup.'
                             : '🔔 Aktifkan GPS & Push agar notifikasi adzan dan pembaruan tetap masuk saat aplikasi ditutup.') +
                     '</div>' +
-                    '<label class="ilm-pwa-row">' +
-                        '<div><strong>Notifikasi Pembaruan APK Exam</strong><span>Pop-up gaya WhatsApp saat rilis versi baru</span></div>' +
-                        '<span class="ilm-pwa-switch"><input type="checkbox" id="ilmSwUpdate"' + (prefs.notify_update !== false ? ' checked' : '') + '><span class="ilm-pwa-slider"></span></span>' +
-                    '</label>' +
-                    '<label class="ilm-pwa-row">' +
-                        '<div><strong>Pengingat Shalat &amp; Adzan Jiharkah</strong><span>Otomatis sesuai GPS perangkat (wajib putar sampai habis)</span></div>' +
-                        '<span class="ilm-pwa-switch"><input type="checkbox" id="ilmSwPrayer"' + (prefs.notify_prayer !== false ? ' checked' : '') + '><span class="ilm-pwa-slider"></span></span>' +
-                    '</label>' +
                     '<div class="ilm-pwa-card">' +
                         '<div class="ilm-pwa-region-title" id="ilmPwaRegionTitle">Lokasi GPS: Menunggu deteksi GPS Anda...</div>' +
                         '<div class="ilm-pwa-region-src" id="ilmPwaRegionSrc">Klik tombol Deteksi Lokasi GPS agar jadwal mengikuti posisi Anda.</div>' +
@@ -771,19 +766,6 @@
             renderScheduleUI(null);
         }
 
-        var swUpdate = document.getElementById('ilmSwUpdate');
-        var swPrayer = document.getElementById('ilmSwPrayer');
-        swUpdate.addEventListener('change', function () {
-            var p = loadPrefs();
-            p.notify_update = swUpdate.checked;
-            savePrefs(p);
-        });
-        swPrayer.addEventListener('change', function () {
-            var p = loadPrefs();
-            p.notify_prayer = swPrayer.checked;
-            savePrefs(p);
-        });
-
         function runGpsDetection(btnEl, alsoSyncPush) {
             if (btnEl) {
                 btnEl.disabled = true;
@@ -822,8 +804,8 @@
         document.getElementById('ilmBtnEnablePush').addEventListener('click', function () {
             var btn = this;
             var p = loadPrefs();
-            p.notify_update = swUpdate.checked;
-            p.notify_prayer = swPrayer.checked;
+            p.notify_update = true;
+            p.notify_prayer = true;
             savePrefs(p);
 
             btn.disabled = true;

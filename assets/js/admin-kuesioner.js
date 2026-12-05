@@ -18,6 +18,7 @@ document.addEventListener('DOMContentLoaded', function () {
         ? window.location.pathname.replace(/\/kuesioner(\.php)?\/?$/i, '/kuesioner-templates')
         : app.dataset.tpl;
     const BASE_URL = app.dataset.base;
+    const STREAM_URL = app.dataset.stream || (BASE_URL ? `${BASE_URL}/api/kuesioner-access-stream.php` : '/api/kuesioner-access-stream.php');
     const SCALES = window.ILMUNA_KUESIONER_SCALES || {};
 
     let state = {
@@ -48,11 +49,15 @@ document.addEventListener('DOMContentLoaded', function () {
         selectedRows: new Set(),
         abortCtrl: null,
         localTimerHandle: null,
+        liveWatermark: '',
+        eventSource: null,
+        reconnectTimer: null,
+        streamConnected: false,
     };
 
     const esc = (s) => {
         if (window.Ilmuna && typeof Ilmuna.escape === 'function') return Ilmuna.escape(String(s ?? ''));
-        return String(s ?? '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+        return String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
     };
 
     async function apiFetch(params, isPost = true, signal = null) {
@@ -86,7 +91,7 @@ document.addEventListener('DOMContentLoaded', function () {
             const start = raw.indexOf('{');
             const end = raw.lastIndexOf('}');
             if (start !== -1 && end > start) {
-                try { parsed = JSON.parse(raw.slice(start, end + 1)); } catch (__) {}
+                try { parsed = JSON.parse(raw.slice(start, end + 1)); } catch (__) { }
             }
         }
 
@@ -156,7 +161,7 @@ document.addEventListener('DOMContentLoaded', function () {
             document.body.appendChild(a);
             a.click();
             document.body.removeChild(a);
-            setTimeout(() => { try { window.URL.revokeObjectURL(blobUrl); } catch (_) {} }, 3000);
+            setTimeout(() => { try { window.URL.revokeObjectURL(blobUrl); } catch (_) { } }, 3000);
             Ilmuna.toast('success', 'Berhasil Diunduh', `Berkas "${filename}" berhasil diunduh.`);
         } catch (err) {
             Ilmuna.toast('error', 'Gagal Mengunduh', (err && err.message) ? err.message : 'Terjadi kendala saat mengekspor berkas.');
@@ -277,12 +282,18 @@ document.addEventListener('DOMContentLoaded', function () {
             p.classList.toggle('is-active', p.id === `pane-${tabName}`);
         });
 
+        if (tabName !== 'access' && typeof disconnectAccessStream === 'function') {
+            disconnectAccessStream();
+        }
+
         if (tabName === 'master') loadMasterList();
         else if (tabName === 'items') { syncKuesionerSelectors(); loadItemsList(); }
         else if (tabName === 'access') {
             populateAccessInstrumentSelect();
             if (!accessState.initialized) {
                 loadAccessList({ reset: true });
+            } else if (typeof connectAccessStream === 'function') {
+                connectAccessStream();
             }
         }
         else if (tabName === 'analytics') {
@@ -445,7 +456,7 @@ document.addEventListener('DOMContentLoaded', function () {
             state.allInstruments = res.data.all_instruments || rows;
 
             document.getElementById('cntMaster').textContent = cnt.total_kuesioner ?? rows.length;
-            document.getElementById('cntItems').textContent  = cnt.total_items ?? 0;
+            document.getElementById('cntItems').textContent = cnt.total_items ?? 0;
             document.getElementById('cntAccess').textContent = cnt.total_akses ?? 0;
             document.getElementById('cntRespon').textContent = cnt.total_respon ?? 0;
             document.getElementById('masterStatCount').textContent = rows.length;
@@ -817,18 +828,18 @@ document.addEventListener('DOMContentLoaded', function () {
                 <span style="font-size:11.5px; font-weight:700; color:#475569;">Skala Instrumen (${scaleKeys.length}):</span>
                 <button type="button" class="kue-scale-filter-pill ${itemsScaleFilter === 'all' ? 'is-active' : ''}" data-sk="all">Semua (${state.currentItems.length})</button>
                 ${scaleKeys.map(sk => {
-                    const scObj = SCALES[sk];
-                    const lbl = scObj ? scObj.short_name : sk;
-                    const cnt = countByScale[sk] || 0;
-                    return `<button type="button" class="kue-scale-filter-pill ${itemsScaleFilter === sk ? 'is-active' : ''}" data-sk="${esc(sk)}">${esc(lbl)} (${cnt})</button>`;
-                }).join('')}
+            const scObj = SCALES[sk];
+            const lbl = scObj ? scObj.short_name : sk;
+            const cnt = countByScale[sk] || 0;
+            return `<button type="button" class="kue-scale-filter-pill ${itemsScaleFilter === sk ? 'is-active' : ''}" data-sk="${esc(sk)}">${esc(lbl)} (${cnt})</button>`;
+        }).join('')}
             </div>
             <div class="kue-items-scale-chips">
                 ${scaleKeys.map(sk => {
-                    const scObj = SCALES[sk];
-                    const lbl = scObj ? scObj.short_name : sk;
-                    return `<button type="button" class="kue-scale-quickadd-btn" data-add-sk="${esc(sk)}" title="Tambah butir baru menggunakan skala ${esc(lbl)}">+ ${esc(lbl)}</button>`;
-                }).join('')}
+            const scObj = SCALES[sk];
+            const lbl = scObj ? scObj.short_name : sk;
+            return `<button type="button" class="kue-scale-quickadd-btn" data-add-sk="${esc(sk)}" title="Tambah butir baru menggunakan skala ${esc(lbl)}">+ ${esc(lbl)}</button>`;
+        }).join('')}
             </div>
         `;
 
@@ -1162,7 +1173,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 '<td style="text-align: center;"><div class="ilmuna-skeleton-box" style="width: 65px;"></div></td>' +
                 '<td style="text-align: center;"><div class="ilmuna-skeleton-box" style="width: 85px;"></div></td>' +
                 '<td style="text-align: center;"><div class="ilmuna-skeleton-box" style="width: 95px;"></div></td>' +
-            '</tr>';
+                '</tr>';
         }
         tbody.innerHTML = html;
     }
@@ -1471,16 +1482,168 @@ document.addEventListener('DOMContentLoaded', function () {
 
         const tr = document.querySelector(`#tableKueAccess tbody tr[data-row-id="${uniqueRowId}"]`);
         if (tr) {
+            const newSig = computeAccessRowSig(updatedRow);
+            if (tr.dataset.sig === newSig) {
+                // Tidak ada perubahan status/progres; cukup sinkronkan sisa waktu jika meleset >= 3 detik
+                const timerEl = tr.querySelector('.ilmuna-live-timer-container');
+                if (timerEl) {
+                    const serverSec = parseInt(updatedRow.sisa_waktu_detik || 0, 10);
+                    const curTarget = parseInt(timerEl.getAttribute('data-target-end') || '0', 10);
+                    const clientSec = curTarget ? Math.max(0, Math.ceil((curTarget - Date.now()) / 1000)) : 0;
+                    if (serverSec > 0 && Math.abs(clientSec - serverSec) >= 3) {
+                        timerEl.setAttribute('data-target-end', String(Date.now() + (serverSec * 1000)));
+                        const disp = timerEl.querySelector('.timer-display');
+                        if (disp) disp.textContent = formatAccessSec(serverSec);
+                    }
+                }
+                return;
+            }
             const numEl = tr.querySelector('.row-index-num');
             const rowNum = numEl ? (parseInt(numEl.textContent, 10) || (arrIdx + 1)) : (arrIdx + 1);
             const isChecked = accessState.selectedRows.has(uniqueRowId);
             tr.innerHTML = buildAccessRowContent(updatedRow, rowNum, uniqueRowId, isChecked);
-            tr.dataset.sig = computeAccessRowSig(updatedRow);
+            tr.dataset.sig = newSig;
             tr.classList.add('row-pulse-update');
             setTimeout(() => tr.classList.remove('row-pulse-update'), 1600);
             scheduleAccessLocalTimerTick();
         }
     }
+
+    function upsertAccessRowInPlace(row) {
+        if (!row || !row.id) return;
+        const uniqueRowId = 'kuesioner_' + row.id;
+        if (accessState.rowMap.has(uniqueRowId)) {
+            patchSingleAccessRowInPlace(row);
+            return;
+        }
+        if (!doesRowMatchCurrentAccessStatus(row)) return;
+        if (accessState.kuesioner_id > 0 && parseInt(row.id_kuesioner, 10) !== accessState.kuesioner_id) return;
+        if (accessState.kelas_id > 0 && parseInt(row.id_kelas, 10) !== accessState.kelas_id) return;
+        if (accessState.jenis !== 'all' && row.jenis_instrumen !== accessState.jenis) return;
+
+        const tbody = document.getElementById('accessTableBody');
+        if (!tbody) return;
+        tbody.querySelectorAll('.ilmuna-empty-row, .ilmuna-skeleton-row, tr:not([data-row-id])').forEach(el => el.remove());
+
+        accessState.rowMap.set(uniqueRowId, row);
+        accessState.loadedRows.unshift(row);
+
+        const tr = document.createElement('tr');
+        tr.dataset.rowId = uniqueRowId;
+        tr.dataset.sig = computeAccessRowSig(row);
+        tr.className = 'row-pulse-new';
+        tr.innerHTML = buildAccessRowContent(row, 1, uniqueRowId, false);
+        setTimeout(() => tr.classList.remove('row-pulse-new'), 1600);
+        tbody.prepend(tr);
+
+        renumberAccessTableRows();
+        syncAccessCheckAllBox();
+        scheduleAccessLocalTimerTick();
+    }
+
+    function setAccessStreamIndicator(isLive) {
+        accessState.streamConnected = isLive;
+        const statEl = document.getElementById('accessNavStatInline');
+        if (statEl) {
+            statEl.classList.toggle('is-sse-live', isLive);
+        }
+    }
+
+    function disconnectAccessStream() {
+        if (accessState.reconnectTimer) {
+            clearTimeout(accessState.reconnectTimer);
+            accessState.reconnectTimer = null;
+        }
+        if (accessState.eventSource) {
+            try { accessState.eventSource.close(); } catch (_) {}
+            accessState.eventSource = null;
+        }
+        setAccessStreamIndicator(false);
+    }
+
+    function connectAccessStream() {
+        disconnectAccessStream();
+        if (typeof EventSource === 'undefined') return;
+        if (state.activeTab !== 'access' || document.hidden || !accessState.initialized) return;
+
+        const qs = new URLSearchParams({
+            kuesioner_id: String(accessState.kuesioner_id || 0),
+            kelas_id: String(accessState.kelas_id || 0),
+            jenis: accessState.jenis || 'all',
+            status: accessState.status || 'all',
+            search: accessState.search || '',
+            limit: String(Math.min(200, Math.max(accessState.per_page, accessState.loadedRows.length, 40))),
+        });
+        if (accessState.liveWatermark) {
+            qs.set('wm', accessState.liveWatermark);
+        }
+
+        const es = new EventSource(`${STREAM_URL}?${qs.toString()}`, { withCredentials: true });
+        accessState.eventSource = es;
+
+        es.addEventListener('connected', (evt) => {
+            setAccessStreamIndicator(true);
+            try {
+                const d = JSON.parse(evt.data || '{}');
+                if (d.wm) accessState.liveWatermark = d.wm;
+                if (d.stats) updateAccessKpis(d.stats);
+            } catch (_) {}
+        });
+
+        es.addEventListener('access_delta', (evt) => {
+            if (state.activeTab !== 'access') return;
+            try {
+                const payload = JSON.parse(evt.data || '{}');
+                if (payload.wm) accessState.liveWatermark = payload.wm;
+                if (payload.stats) updateAccessKpis(payload.stats);
+
+                if (Array.isArray(payload.removed_ids) && payload.removed_ids.length) {
+                    payload.removed_ids.forEach(rid => removeAccessRowInPlace(rid));
+                }
+                if (Array.isArray(payload.upsert) && payload.upsert.length) {
+                    // Proses dari ID terkecil ke terbesar agar prepend baris baru tetap terurut DESC
+                    const ordered = payload.upsert.slice().sort((a, b) => (parseInt(a.id, 10) || 0) - (parseInt(b.id, 10) || 0));
+                    ordered.forEach(r => upsertAccessRowInPlace(r));
+                }
+                if (typeof payload.total_filtered === 'number') {
+                    accessState.total = payload.total_filtered;
+                    accessState.has_more = accessState.loadedRows.length < accessState.total;
+                    updateAccessLazyFooter();
+                }
+            } catch (_) {}
+        });
+
+        es.addEventListener('rotate', (evt) => {
+            try {
+                const d = JSON.parse(evt.data || '{}');
+                if (d.wm) accessState.liveWatermark = d.wm;
+            } catch (_) {}
+            disconnectAccessStream();
+            if (state.activeTab === 'access' && !document.hidden) {
+                accessState.reconnectTimer = setTimeout(connectAccessStream, 350);
+            }
+        });
+
+        es.addEventListener('stream_error', () => {
+            disconnectAccessStream();
+        });
+
+        es.onerror = () => {
+            disconnectAccessStream();
+            if (state.activeTab === 'access' && !document.hidden && accessState.initialized) {
+                accessState.reconnectTimer = setTimeout(connectAccessStream, 2500);
+            }
+        };
+    }
+
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+            disconnectAccessStream();
+        } else if (state.activeTab === 'access' && accessState.initialized) {
+            connectAccessStream();
+        }
+    });
+    window.addEventListener('beforeunload', disconnectAccessStream);
 
     function removeAccessRowInPlace(idAkses) {
         const uniqueRowId = 'kuesioner_' + idAkses;
@@ -1577,6 +1740,7 @@ document.addEventListener('DOMContentLoaded', function () {
             accessState.total = parseInt(d.total || 0, 10);
             accessState.pages = parseInt(d.pages || 1, 10);
             accessState.has_more = Boolean(d.has_more);
+            if (d.live_watermark) accessState.liveWatermark = d.live_watermark;
 
             if (d.stats) updateAccessKpis(d.stats);
 
@@ -1598,6 +1762,9 @@ document.addEventListener('DOMContentLoaded', function () {
                 patchAccessTableRows(uniqueNew, { append: true });
             }
             updateAccessLazyFooter();
+            if (state.activeTab === 'access' && !document.hidden) {
+                connectAccessStream();
+            }
         } catch (err) {
             accessState.isFetching = false;
             setAccessTopLoading(false);
@@ -1906,7 +2073,7 @@ document.addEventListener('DOMContentLoaded', function () {
             e.preventDefault();
             const text = copyBtn.dataset.text || '';
             if (text) {
-                try { await navigator.clipboard.writeText(text); } catch (_) {}
+                try { await navigator.clipboard.writeText(text); } catch (_) { }
                 Ilmuna.toast('info', 'Tersalin', `Tersalin: ${text}`);
             }
             return;
@@ -2181,16 +2348,16 @@ document.addEventListener('DOMContentLoaded', function () {
         return '<div class="ilmuna-exam-card">' +
             `<div class="ilmuna-exam-card__header"><div class="ilmuna-exam-card__logo"><iconify-icon icon="solar:diploma-bold"></iconify-icon></div><div class="ilmuna-exam-card__titles"><h4 class="ilmuna-exam-card__inst">ILMUNA LEARN — KARTU PESERTA EXAM</h4><div class="ilmuna-exam-card__type">${esc(jenisUpper)} (EXAM BROWSER) &bull; TAHUN ${esc(r.tahun_pelajaran || '2026/2027')}</div></div></div>` +
             `<div class="ilmuna-exam-card__main"><div class="ilmuna-exam-card__photo">${photoHtml}</div><div class="ilmuna-exam-card__details">` +
-                `<div class="ilmuna-exam-card__row"><span class="ilmuna-exam-card__label">No. Peserta:</span><span class="ilmuna-exam-card__val" style="color: #0D7A87; font-family: monospace;">${esc(r.nomor_peserta)}</span></div>` +
-                `<div class="ilmuna-exam-card__row"><span class="ilmuna-exam-card__label">Nama Siswa:</span><span class="ilmuna-exam-card__val">${esc(namaSiswa)}</span></div>` +
-                `<div class="ilmuna-exam-card__row"><span class="ilmuna-exam-card__label">NIS / NISN:</span><span class="ilmuna-exam-card__val">${esc((r.nis || '-') + ' / ' + (r.nisn || '-'))}</span></div>` +
-                `<div class="ilmuna-exam-card__row"><span class="ilmuna-exam-card__label">Rombel Kelas:</span><span class="ilmuna-exam-card__val">${esc(r.nama_kelas)}</span></div>` +
-                `<div class="ilmuna-exam-card__row"><span class="ilmuna-exam-card__label">Mata Pelajaran:</span><span class="ilmuna-exam-card__val">${esc(r.nama_mata_pelajaran || 'Umum')}</span></div>` +
-                `<div class="ilmuna-exam-card__row"><span class="ilmuna-exam-card__label">Instrumen:</span><span class="ilmuna-exam-card__val">${esc(r.judul_kuesioner || r.judul_asesmen)}</span></div>` +
+            `<div class="ilmuna-exam-card__row"><span class="ilmuna-exam-card__label">No. Peserta:</span><span class="ilmuna-exam-card__val" style="color: #0D7A87; font-family: monospace;">${esc(r.nomor_peserta)}</span></div>` +
+            `<div class="ilmuna-exam-card__row"><span class="ilmuna-exam-card__label">Nama Siswa:</span><span class="ilmuna-exam-card__val">${esc(namaSiswa)}</span></div>` +
+            `<div class="ilmuna-exam-card__row"><span class="ilmuna-exam-card__label">NIS / NISN:</span><span class="ilmuna-exam-card__val">${esc((r.nis || '-') + ' / ' + (r.nisn || '-'))}</span></div>` +
+            `<div class="ilmuna-exam-card__row"><span class="ilmuna-exam-card__label">Rombel Kelas:</span><span class="ilmuna-exam-card__val">${esc(r.nama_kelas)}</span></div>` +
+            `<div class="ilmuna-exam-card__row"><span class="ilmuna-exam-card__label">Mata Pelajaran:</span><span class="ilmuna-exam-card__val">${esc(r.nama_mata_pelajaran || 'Umum')}</span></div>` +
+            `<div class="ilmuna-exam-card__row"><span class="ilmuna-exam-card__label">Instrumen:</span><span class="ilmuna-exam-card__val">${esc(r.judul_kuesioner || r.judul_asesmen)}</span></div>` +
             '</div></div>' +
             `<div class="ilmuna-exam-card__cred-box"><div class="ilmuna-exam-card__cred-item" style="flex: 1;"><small>Username Login Exam</small><span>@${esc(r.username_ujian)}</span></div><div class="ilmuna-exam-card__cred-item" style="flex: 1; border-left: 1.5px dashed #52B2DC; padding-left: 12px;"><small>Password / PIN Exam</small><span style="color: #0D7A87;">${esc(r.password_ujian)}</span></div></div>` +
             '<div class="ilmuna-exam-card__footer"><div>* Wajib login melalui APK Ilmuna Exam Browser &amp; Token Sesi dari pengawas. Pengisian bersifat anonim.</div><div class="ilmuna-exam-card__sign"><span>Proktor / Pengawas</span><div class="ilmuna-exam-card__sign-line"></div></div></div>' +
-        '</div>';
+            '</div>';
     }
 
     function previewAndPrintKueCards(rowIds) {
@@ -2234,7 +2401,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 document.getElementById('kueSetMaksToleransi').value = d.maks_toleransi_pelanggaran ?? 3;
                 document.getElementById('kueSetPinPengawas').value = d.pin_pengawas_kiosk || '123456';
             }
-        } catch (_) {}
+        } catch (_) { }
     });
 
     document.getElementById('btnKueSaveExambroSettings')?.addEventListener('click', async () => {
@@ -2275,10 +2442,10 @@ document.addEventListener('DOMContentLoaded', function () {
             const win = window.open(blobUrl, '_blank');
             if (win) {
                 win.focus();
-                setTimeout(() => { try { URL.revokeObjectURL(blobUrl); } catch (_) {} }, 180000);
+                setTimeout(() => { try { URL.revokeObjectURL(blobUrl); } catch (_) { } }, 180000);
                 return;
             }
-        } catch (_) {}
+        } catch (_) { }
 
         let iframe = document.getElementById('ilmunaKueHiddenPrintFrame');
         if (!iframe) {
@@ -2292,7 +2459,7 @@ document.addEventListener('DOMContentLoaded', function () {
         doc.write(htmlContent);
         doc.close();
         setTimeout(() => {
-            try { iframe.contentWindow.focus(); iframe.contentWindow.print(); } catch (_) {}
+            try { iframe.contentWindow.focus(); iframe.contentWindow.print(); } catch (_) { }
         }, 500);
     }
 
@@ -2365,13 +2532,13 @@ document.addEventListener('DOMContentLoaded', function () {
         customSelectedIds: null,
     };
 
-    const kueBulkJenisEl   = document.getElementById('kueBulkSendJenis');
-    const kueBulkKelasEl   = document.getElementById('kueBulkSendKelas');
-    const kueBulkInstrEl   = document.getElementById('kueBulkSendInstrumen');
-    const btnStartKueBulk  = document.getElementById('btnStartKueBulkSendKartu');
-    const btnStartKueTxt   = document.getElementById('btnStartKueBulkSendText');
-    const btnStopKueBulk   = document.getElementById('btnStopKueBulkSendKartu');
-    const btnCloseKueBulk  = document.getElementById('btnCloseKueBulkSendKartu');
+    const kueBulkJenisEl = document.getElementById('kueBulkSendJenis');
+    const kueBulkKelasEl = document.getElementById('kueBulkSendKelas');
+    const kueBulkInstrEl = document.getElementById('kueBulkSendInstrumen');
+    const btnStartKueBulk = document.getElementById('btnStartKueBulkSendKartu');
+    const btnStartKueTxt = document.getElementById('btnStartKueBulkSendText');
+    const btnStopKueBulk = document.getElementById('btnStopKueBulkSendKartu');
+    const btnCloseKueBulk = document.getElementById('btnCloseKueBulkSendKartu');
 
     function populateKueBulkSendInstrOptions() {
         if (!kueBulkInstrEl) return;
@@ -2388,11 +2555,11 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     async function refreshKueBulkSendPreview() {
-        const elTotal   = document.getElementById('kueBulkStatTotal');
-        const elValid   = document.getElementById('kueBulkStatValid');
+        const elTotal = document.getElementById('kueBulkStatTotal');
+        const elValid = document.getElementById('kueBulkStatValid');
         const elMissing = document.getElementById('kueBulkStatMissing');
         const elMissBox = document.getElementById('kueBulkSendMissingBox');
-        const elBreak   = document.getElementById('kueBulkSendTypeBreakdown');
+        const elBreak = document.getElementById('kueBulkSendTypeBreakdown');
 
         if (elTotal) elTotal.textContent = '...';
         if (elValid) elValid.textContent = '...';
@@ -2471,10 +2638,10 @@ document.addEventListener('DOMContentLoaded', function () {
             return;
         }
         const filterCtrl = document.getElementById('kueBulkSendFilterControls');
-        const selBanner  = document.getElementById('kueBulkSendSelectionBanner');
-        const selText    = document.getElementById('kueBulkSendSelectionText');
-        const progWrap   = document.getElementById('kueBulkSendProgressWrap');
-        const relayWarn  = document.getElementById('kueBulkSendRelayWarnBox');
+        const selBanner = document.getElementById('kueBulkSendSelectionBanner');
+        const selText = document.getElementById('kueBulkSendSelectionText');
+        const progWrap = document.getElementById('kueBulkSendProgressWrap');
+        const relayWarn = document.getElementById('kueBulkSendRelayWarnBox');
 
         if (progWrap) progWrap.style.display = 'none';
         if (relayWarn) relayWarn.style.display = 'none';
@@ -2536,15 +2703,15 @@ document.addEventListener('DOMContentLoaded', function () {
         kueBulkSendState.isRunning = true;
         kueBulkSendState.stopRequested = false;
 
-        const progWrap  = document.getElementById('kueBulkSendProgressWrap');
-        const progBar   = document.getElementById('kueBulkSendProgressBar');
-        const progPct   = document.getElementById('kueBulkSendProgressPct');
-        const progLbl   = document.getElementById('kueBulkSendProgressLabel');
-        const elOk      = document.getElementById('kueBulkSentOk');
-        const elFail    = document.getElementById('kueBulkSentFail');
-        const elLeft    = document.getElementById('kueBulkSentLeft');
-        const elQuota   = document.getElementById('kueBulkQuotaBadge');
-        const logList   = document.getElementById('kueBulkSendLogList');
+        const progWrap = document.getElementById('kueBulkSendProgressWrap');
+        const progBar = document.getElementById('kueBulkSendProgressBar');
+        const progPct = document.getElementById('kueBulkSendProgressPct');
+        const progLbl = document.getElementById('kueBulkSendProgressLabel');
+        const elOk = document.getElementById('kueBulkSentOk');
+        const elFail = document.getElementById('kueBulkSentFail');
+        const elLeft = document.getElementById('kueBulkSentLeft');
+        const elQuota = document.getElementById('kueBulkQuotaBadge');
+        const logList = document.getElementById('kueBulkSendLogList');
         const relayWarn = document.getElementById('kueBulkSendRelayWarnBox');
 
         if (progWrap) progWrap.style.display = 'block';
@@ -2571,8 +2738,8 @@ document.addEventListener('DOMContentLoaded', function () {
         function appendKueLogItem(item, status, detailMsg) {
             if (!logList) return;
             const badgeColor = status === 'ok' ? '#059669' : (status === 'warn' ? '#D97706' : '#DC2626');
-            const badgeBg    = status === 'ok' ? '#ECFDF5' : (status === 'warn' ? '#FEF3C7' : '#FEF2F2');
-            const statusTxt  = status === 'ok' ? 'PDF A5 Terkirim' : (status === 'warn' ? 'Terkirim (Tanpa PDF)' : 'Gagal');
+            const badgeBg = status === 'ok' ? '#ECFDF5' : (status === 'warn' ? '#FEF3C7' : '#FEF2F2');
+            const statusTxt = status === 'ok' ? 'PDF A5 Terkirim' : (status === 'warn' ? 'Terkirim (Tanpa PDF)' : 'Gagal');
             const rowEl = document.createElement('div');
             rowEl.style.cssText = 'background:#FFFFFF;border:1px solid #E2E8F0;border-radius:8px;padding:7px 10px;font-size:11.5px;display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;';
             rowEl.innerHTML =
