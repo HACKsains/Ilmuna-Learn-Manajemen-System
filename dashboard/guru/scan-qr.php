@@ -340,8 +340,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             exit;
         }
 
-        // 2. Resolusi Jadwal KBM Hari Ini
+        // 2. Validasi Kalender Pendidikan & Tanggal Merah API (Jangan absenkan di hari Minggu / Tanggal Merah / Libur Kaldik)
         $todayStr = date('Y-m-d');
+        $todayDow = (int)date('N', strtotime($todayStr));
+        $stmtKaldikToday = $pdo->prepare("
+            SELECT status_hari, keterangan
+            FROM kalender_pendidikan
+            WHERE tanggal = ? AND status_hari IN ('Libur Nasional', 'Libur Khusus Keagamaan', 'Libur Semester')
+            LIMIT 1
+        ");
+        $stmtKaldikToday->execute([$todayStr]);
+        $kaldikHoliday = $stmtKaldikToday->fetch(PDO::FETCH_ASSOC);
+
+        if (!$kaldikHoliday && $todayDow === 7) {
+            $kaldikHoliday = [
+                'status_hari' => 'Libur Akhir Pekan',
+                'keterangan'  => 'Hari Minggu (Tanggal Merah)'
+            ];
+        }
+
+        if ($kaldikHoliday) {
+            echo json_encode([
+                'success' => false,
+                'code'    => 'HOLIDAY_CLOSED',
+                'message' => 'Hari ini adalah Tanggal Merah / Hari Libur (' . $kaldikHoliday['status_hari'] . ': ' . $kaldikHoliday['keterangan'] . '). Presensi ditutup dan siswa tidak diabsenkan.',
+                'tts'     => 'Maaf, hari ini adalah hari libur. Presensi tidak dibuka.'
+            ], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+
+        // 3. Resolusi Jadwal KBM Hari Ini
         $stmtJadwal = $pdo->prepare("
             SELECT id, pertemuan_ke, tanggal, jam_mulai, jam_selesai, ruangan, status_jadwal, materi_pembahasan
             FROM jadwal_pelajaran
