@@ -952,6 +952,7 @@ if (!function_exists('computeKuesionerClassAnalytics')) {
         $itemAnalytics = [];
         $dimAgg = [];
         $scorableItemIds = [];
+        $scorableItemMeta = [];
         $npsSummary = null;
         $npsPromoters = 0; $npsPassives = 0; $npsDetractors = 0; $npsTotal = 0;
 
@@ -1078,20 +1079,31 @@ if (!function_exists('computeKuesionerClassAnalytics')) {
             }
 
             $itemPct = null;
-            if ($mean !== null && !empty($scaleDef['scorable'])) {
-                $scorableItemIds[] = $itId;
+            $isItemScorable = !empty($scaleDef['scorable']) || ($it['tipe_skala'] === 'pilihan_ganda_tunggal' && (float)$it['skor_max'] > 0);
+            if ($isItemScorable) {
                 $sMin = (float)$it['skor_min'];
                 $sMax = (float)$it['skor_max'];
-                if ($sMin < 0 && ($sMax - $sMin) > 0) {
-                    $itemPct = round((($mean - $sMin) / ($sMax - $sMin)) * 100.0, 2);
-                } elseif ($sMax > 0) {
-                    $itemPct = round(max(0.0, min(100.0, ($mean / $sMax) * 100.0)), 2);
+                if ($it['tipe_skala'] === 'thurstone' && $sMax <= 0) {
+                    $sMax = 11.0;
                 }
-                if ($itemPct !== null) {
-                    $dimAgg[$dim]['pct_sum'] += $itemPct;
-                    $dimAgg[$dim]['pct_cnt']++;
-                    $dimAgg[$dim]['mean_sum'] += $mean;
-                    $dimAgg[$dim]['mean_cnt']++;
+                $scorableItemIds[] = $itId;
+                $scorableItemMeta[$itId] = [
+                    'min'   => $sMin,
+                    'max'   => $sMax,
+                    'skala' => $it['tipe_skala'],
+                ];
+                if ($mean !== null) {
+                    if ($sMin < 0 && ($sMax - $sMin) > 0) {
+                        $itemPct = round((($mean - $sMin) / ($sMax - $sMin)) * 100.0, 2);
+                    } elseif ($sMax > 0) {
+                        $itemPct = round(max(0.0, min(100.0, ($mean / $sMax) * 100.0)), 2);
+                    }
+                    if ($itemPct !== null) {
+                        $dimAgg[$dim]['pct_sum'] += $itemPct;
+                        $dimAgg[$dim]['pct_cnt']++;
+                        $dimAgg[$dim]['mean_sum'] += $mean;
+                        $dimAgg[$dim]['mean_cnt']++;
+                    }
                 }
             }
 
@@ -1139,46 +1151,134 @@ if (!function_exists('computeKuesionerClassAnalytics')) {
             ];
         }
 
-        // Hitung Reliabilitas Cronbach's Alpha (α) jika responden >= 2 dan butir berskala >= 2
+        // Hitung Reliabilitas Cronbach's Alpha (α) — Tangguh untuk Multi-Skala & Data Parsial
         $cronbachAlpha = null;
-        $cronbachLabel = 'Data belum mencukupi (min. 2 responden & 2 butir skala)';
-        $kCount = count($scorableItemIds);
-        if ($kCount >= 2 && count($matrix) >= 2) {
-            // Gunakan responden yang memiliki jawaban lengkap pada scorableItemIds
-            $completeRows = [];
-            foreach ($matrix as $swId => $rowScores) {
-                $ok = true;
-                $vec = [];
-                foreach ($scorableItemIds as $itId) {
-                    if (!isset($rowScores[$itId])) { $ok = false; break; }
-                    $vec[] = $rowScores[$itId];
-                }
-                if ($ok) $completeRows[] = $vec;
+        $cronbachLabel = 'Data belum mencukupi (min. 2 responden & 2 butir berskala)';
+        $cronbachMeta  = ['n_responden' => 0, 'k_butir' => 0, 'is_normalized' => false];
+
+        // Kumpulkan responden yang menjawab minimal 2 butir berskala
+        $eligibleRespMatrix = [];
+        foreach ($matrix as $swId => $rowScores) {
+            $cntValid = 0;
+            foreach ($scorableItemIds as $itId) {
+                if (isset($rowScores[$itId])) $cntValid++;
             }
-            $nRespComplete = count($completeRows);
-            if ($nRespComplete >= 2) {
+            if ($cntValid >= 2) {
+                $eligibleRespMatrix[$swId] = $rowScores;
+            }
+        }
+
+        if (count($scorableItemIds) >= 2 && count($eligibleRespMatrix) >= 2) {
+            // Prioritas 1: gunakan seluruh butir berskala yang dijawab bersama oleh SEMUA responden eligible
+            $sharedItems = [];
+            foreach ($scorableItemIds as $itId) {
+                $allHave = true;
+                foreach ($eligibleRespMatrix as $rowScores) {
+                    if (!isset($rowScores[$itId])) { $allHave = false; break; }
+                }
+                if ($allHave) $sharedItems[] = $itId;
+            }
+
+            // Prioritas 2: jika 1 responden sempat melewatkan butir berbeda sehingga irisan < 2,
+            // gunakan semua butir yang dijawab minimal 2 responden dengan imputasi rata-rata butir
+            $usedItems = $sharedItems;
+            $useMeanImpute = false;
+            if (count($usedItems) < 2) {
+                $usedItems = [];
+                foreach ($scorableItemIds as $itId) {
+                    $ansCnt = 0;
+                    foreach ($eligibleRespMatrix as $rowScores) {
+                        if (isset($rowScores[$itId])) $ansCnt++;
+                    }
+                    if ($ansCnt >= 2) $usedItems[] = $itId;
+                }
+                $useMeanImpute = true;
+            }
+
+            $kCount = count($usedItems);
+            $nRespComplete = count($eligibleRespMatrix);
+
+            if ($kCount >= 2 && $nRespComplete >= 2) {
+                // Cek apakah instrumen mencampur skala dengan rentang berbeda (mis. Likert 1-5 + Semantic 1-7 + Rating 1-10 + NPS 0-10)
+                $distinctRanges = [];
+                foreach ($usedItems as $itId) {
+                    $m = $scorableItemMeta[$itId] ?? ['min' => 0.0, 'max' => 5.0];
+                    $distinctRanges[$m['min'] . '_' . $m['max']] = true;
+                }
+                $isMultiRange = (count($distinctRanges) > 1);
+
+                // Hitung rata-rata tiap butir untuk fallback imputasi jika diperlukan
+                $itemMeansRaw = [];
+                if ($useMeanImpute) {
+                    foreach ($usedItems as $itId) {
+                        $vals = [];
+                        foreach ($eligibleRespMatrix as $rowScores) {
+                            if (isset($rowScores[$itId])) $vals[] = (float)$rowScores[$itId];
+                        }
+                        $itemMeansRaw[$itId] = count($vals) > 0 ? (array_sum($vals) / count($vals)) : 0.0;
+                    }
+                }
+
+                // Susun matriks nilai (normalisasi 0-100% otomatis bila multi-skala agar tidak didominasi skala 0-10)
+                $completeRows = [];
+                foreach ($eligibleRespMatrix as $rowScores) {
+                    $vec = [];
+                    foreach ($usedItems as $itId) {
+                        $rawVal = isset($rowScores[$itId]) ? (float)$rowScores[$itId] : (float)($itemMeansRaw[$itId] ?? 0.0);
+                        if ($isMultiRange) {
+                            $m = $scorableItemMeta[$itId] ?? ['min' => 0.0, 'max' => 5.0];
+                            $sMin = (float)$m['min'];
+                            $sMax = (float)$m['max'];
+                            if ($sMin < 0 && ($sMax - $sMin) > 0) {
+                                $vec[] = (($rawVal - $sMin) / ($sMax - $sMin)) * 100.0;
+                            } elseif ($sMax > 0) {
+                                $vec[] = max(0.0, min(100.0, ($rawVal / $sMax) * 100.0));
+                            } else {
+                                $vec[] = $rawVal;
+                            }
+                        } else {
+                            $vec[] = $rawVal;
+                        }
+                    }
+                    $completeRows[] = $vec;
+                }
+
+                $cronbachMeta = [
+                    'n_responden'   => $nRespComplete,
+                    'k_butir'       => $kCount,
+                    'is_normalized' => $isMultiRange,
+                ];
+
                 $sumItemVar = 0.0;
                 for ($j = 0; $j < $kCount; $j++) {
                     $col = array_column($completeRows, $j);
-                    $m = array_sum($col) / $nRespComplete;
-                    $v = 0.0;
-                    foreach ($col as $val) $v += pow($val - $m, 2);
-                    $sumItemVar += $v / ($nRespComplete - 1);
+                    $mCol = array_sum($col) / $nRespComplete;
+                    $vCol = 0.0;
+                    foreach ($col as $val) $vCol += pow($val - $mCol, 2);
+                    $sumItemVar += $vCol / ($nRespComplete - 1);
                 }
+
                 $totals = array_map('array_sum', $completeRows);
                 $mTot = array_sum($totals) / $nRespComplete;
                 $varTot = 0.0;
                 foreach ($totals as $t) $varTot += pow($t - $mTot, 2);
                 $varTot = $varTot / ($nRespComplete - 1);
 
+                $metaSuffix = " (n={$nRespComplete}, k={$kCount}" . ($isMultiRange ? ', Multi-Skala' : '') . ")";
+
                 if ($varTot > 0.000001) {
-                    $alpha = ($kCount / ($kCount - 1)) * (1 - ($sumItemVar / $varTot));
+                    $alpha = ($kCount / ($kCount - 1)) * (1.0 - ($sumItemVar / $varTot));
                     $cronbachAlpha = round($alpha, 3);
-                    if ($cronbachAlpha >= 0.90) $cronbachLabel = 'Sangat Reliabel (Excellent)';
-                    elseif ($cronbachAlpha >= 0.80) $cronbachLabel = 'Reliabel Tinggi (Good)';
-                    elseif ($cronbachAlpha >= 0.70) $cronbachLabel = 'Reliabel / Diterima (Acceptable)';
-                    elseif ($cronbachAlpha >= 0.60) $cronbachLabel = 'Cukup Reliabel (Questionable)';
-                    else $cronbachLabel = 'Reliabilitas Rendah (Perlu Revisi Butir)';
+                    if ($cronbachAlpha >= 0.90) $cronbachLabel = 'Sangat Reliabel (Excellent)' . $metaSuffix;
+                    elseif ($cronbachAlpha >= 0.80) $cronbachLabel = 'Reliabel Tinggi (Good)' . $metaSuffix;
+                    elseif ($cronbachAlpha >= 0.70) $cronbachLabel = 'Reliabel / Diterima (Acceptable)' . $metaSuffix;
+                    elseif ($cronbachAlpha >= 0.60) $cronbachLabel = 'Cukup Reliabel (Questionable)' . $metaSuffix;
+                    elseif ($cronbachAlpha >= 0.0) $cronbachLabel = 'Reliabilitas Rendah (Perlu Revisi Butir)' . $metaSuffix;
+                    else $cronbachLabel = 'Kovarians Negatif (Sampel Kecil / Butir Berlawanan • Ideal ≥ 5 Responden)' . $metaSuffix;
+                } elseif ($sumItemVar <= 0.000001) {
+                    $cronbachLabel = 'Jawaban seragam (varians = 0 • butuh variasi responden)' . $metaSuffix;
+                } else {
+                    $cronbachLabel = 'Total skor antar-responden identik (varians total = 0 • tambah responden)' . $metaSuffix;
                 }
             }
         }
@@ -1204,9 +1304,11 @@ if (!function_exists('computeKuesionerClassAnalytics')) {
         // Rata-rata keseluruhan responden selesai
         $avgPersen = 0.0;
         $avgSkor = 0.0;
+        $avgSkorTotal = 0.0;
         if ($totalSelesai > 0) {
             $avgPersen = round(array_sum(array_column($selesaiList, 'skor_persen')) / $totalSelesai, 2);
             $avgSkor = round(array_sum(array_column($selesaiList, 'rata_rata_skor')) / $totalSelesai, 2);
+            $avgSkorTotal = round(array_sum(array_column($selesaiList, 'skor_total')) / $totalSelesai, 2);
         }
         $kelasInterp = $totalSelesai > 0
             ? resolveKuesionerInterpretation($avgPersen, $kue['panduan_skor_json'] ?? null)
@@ -1302,6 +1404,7 @@ if (!function_exists('computeKuesionerClassAnalytics')) {
         }, $kueScaleKeys);
 
         $skorMaksNGain = resolveKuesionerMaxScoreForNGain($pdo, $kue);
+        $scorableScaleCount = count(array_filter($perSkalaSummary, function($ps) { return !empty($ps['scorable']); }));
 
         return [
             'kuesioner'       => $kue,
@@ -1314,12 +1417,15 @@ if (!function_exists('computeKuesionerClassAnalytics')) {
                 'partisipasi_pct'     => $partisipasiPct,
                 'avg_persen'          => $avgPersen,
                 'avg_skor'            => $avgSkor,
+                'avg_skor_total'      => $avgSkorTotal,
+                'is_multi_scale'      => ($scorableScaleCount > 1),
                 'skor_maksimal_ngain' => $skorMaksNGain,
                 'kategori_kelas'      => $kelasInterp['label'],
                 'warna_kelas'         => $kelasInterp['warna'],
                 'deskripsi_kelas'     => $kelasInterp['deskripsi'],
                 'cronbach_alpha'      => $cronbachAlpha,
                 'cronbach_label'      => $cronbachLabel,
+                'cronbach_meta'       => $cronbachMeta,
                 'nps'                 => $npsSummary,
             ],
             'dimensi'         => $dimensiSummary,

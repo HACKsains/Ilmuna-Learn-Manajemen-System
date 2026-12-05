@@ -204,6 +204,7 @@ function ilmuna_render_daftar_token_pdf_html(array $tokensData, array $metaInfo 
     elseif ($tipeJudul === 'FORMATIF') $kategoriLabel = 'ASESMEN FORMATIF';
     elseif ($tipeJudul === 'DIAGNOSTIK')$kategoriLabel = 'ASESMEN DIAGNOSTIK';
     elseif ($tipeJudul === 'REMEDIAL')  $kategoriLabel = 'REMEDIAL / PENGAYAAN';
+    elseif ($tipeJudul === 'KUESIONER') $kategoriLabel = 'KUESIONER, ANGKET & SURVEI (CBT)';
     else                                $kategoriLabel = 'SELURUH ASESMEN TERPADU (CBT)';
 
     $tahunPelajaran = $metaInfo['tahun_pelajaran'] ?? ($sekolah['tahun_pelajaran_aktif'] ?? '2026/2027');

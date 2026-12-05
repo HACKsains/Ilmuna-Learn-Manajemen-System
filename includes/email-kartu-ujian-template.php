@@ -65,6 +65,16 @@ function ilmuna_kartu_ujian_type_labels($tipeKategori, $jenisRemedial = '') {
         }
         return ['upper' => 'ASESMEN REMEDIAL', 'title' => 'Asesmen Remedial', 'code' => 'REMEDIAL'];
     }
+    if ($t === 'kuesioner' || $t === 'angket' || $t === 'survey') {
+        $ji = strtolower(trim((string)($jenisRemedial ?: $t)));
+        if ($ji === 'angket') {
+            return ['upper' => 'ANGKET SISWA (EXAM BROWSER)', 'title' => 'Angket Siswa', 'code' => 'ANGKET'];
+        }
+        if ($ji === 'survey' || $ji === 'survei') {
+            return ['upper' => 'SURVEI SISWA (EXAM BROWSER)', 'title' => 'Survei Siswa', 'code' => 'SURVEI'];
+        }
+        return ['upper' => 'KUESIONER SISWA (EXAM BROWSER)', 'title' => 'Kuesioner Siswa', 'code' => 'KUESIONER'];
+    }
     $clean = preg_replace('/[^a-zA-Z0-9]/', '', $t) ?: 'UJIAN';
     return [
         'upper' => 'ASESMEN ' . strtoupper($clean),

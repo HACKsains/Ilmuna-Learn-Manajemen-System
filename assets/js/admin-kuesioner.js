@@ -27,8 +27,27 @@ document.addEventListener('DOMContentLoaded', function () {
         allInstruments: [],
         masterFilter: { jenis: 'all', kelas_id: 0, kuesioner_id: 0, status: 'all', search: '' },
         selectedKuesionerId: 0,
-        accessFilter: { status: 'all', kelas_id: 0, search: '' },
         currentItems: [],
+    };
+
+    const accessState = {
+        status: 'all',
+        jenis: 'all',
+        kelas_id: 0,
+        kuesioner_id: 0,
+        search: '',
+        page: 1,
+        per_page: 20,
+        total: 0,
+        pages: 1,
+        has_more: false,
+        isFetching: false,
+        initialized: false,
+        loadedRows: [],
+        rowMap: new Map(),
+        selectedRows: new Set(),
+        abortCtrl: null,
+        localTimerHandle: null,
     };
 
     const esc = (s) => {
@@ -36,7 +55,7 @@ document.addEventListener('DOMContentLoaded', function () {
         return String(s ?? '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
     };
 
-    async function apiFetch(params, isPost = true) {
+    async function apiFetch(params, isPost = true, signal = null) {
         const fd = params instanceof FormData ? params : (() => {
             const f = new FormData();
             Object.entries(params || {}).forEach(([k, v]) => {
@@ -46,7 +65,7 @@ document.addEventListener('DOMContentLoaded', function () {
             return f;
         })();
 
-        const resp = await fetch(API_URL, {
+        const fetchOpts = {
             method: 'POST',
             body: fd,
             credentials: 'same-origin',
@@ -54,7 +73,10 @@ document.addEventListener('DOMContentLoaded', function () {
                 'X-Requested-With': 'XMLHttpRequest',
                 'Accept': 'application/json',
             },
-        });
+        };
+        if (signal) fetchOpts.signal = signal;
+
+        const resp = await fetch(API_URL, fetchOpts);
 
         const raw = await resp.text();
         let parsed = null;
@@ -74,6 +96,91 @@ document.addEventListener('DOMContentLoaded', function () {
         const preview = raw.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140);
         throw new Error(`HTTP ${resp.status}: Respons server bukan JSON valid${preview ? ' (' + preview + ')' : ''}.`);
     }
+
+    /**
+     * Unduh file Excel (.xlsx) / Word (.docx) secara mulus via AJAX POST Blob pada endpoint aktif
+     * tanpa navigasi halaman (zero reload, tidak pernah mereset tab aktif / tersela halaman proteksi).
+     */
+    async function downloadKuesionerBlob(params, fallbackFilename, triggerBtn = null) {
+        const prevDisabled = triggerBtn ? triggerBtn.disabled : false;
+        if (triggerBtn) triggerBtn.disabled = true;
+        Ilmuna.toast('info', 'Menyiapkan Berkas', 'Sedang memproses unduhan di latar belakang...');
+
+        const fd = new FormData();
+        Object.entries(params || {}).forEach(([k, v]) => {
+            if (v !== undefined && v !== null) fd.append(k, String(v));
+        });
+
+        try {
+            const resp = await fetch(API_URL, {
+                method: 'POST',
+                body: fd,
+                credentials: 'same-origin',
+                headers: {
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'Accept': 'application/octet-stream, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.openxmlformats-officedocument.wordprocessingml.document, application/json',
+                },
+            });
+
+            const ct = (resp.headers.get('content-type') || '').toLowerCase();
+            if (ct.includes('application/json')) {
+                const errJson = await resp.json().catch(() => null);
+                throw new Error((errJson && errJson.message) || 'Gagal membuat berkas unduhan.');
+            }
+            if (ct.includes('text/html')) {
+                throw new Error('Server mengembalikan halaman verifikasi/sesi. Silakan coba klik ulang tombol unduh.');
+            }
+            if (!resp.ok) {
+                throw new Error(`Gagal mengunduh berkas (HTTP ${resp.status}).`);
+            }
+
+            let filename = fallbackFilename || 'Ilmuna_Kuesioner.xlsx';
+            const xName = resp.headers.get('X-Download-Filename');
+            const cd = resp.headers.get('Content-Disposition') || '';
+            if (xName && xName.trim()) {
+                filename = xName.trim();
+            } else {
+                const match = cd.match(/filename\*?=(?:UTF-8'')?"?([^";\r\n]+)"?/i);
+                if (match && match[1]) filename = decodeURIComponent(match[1].trim());
+            }
+
+            const blob = await resp.blob();
+            if (!blob || blob.size === 0) {
+                throw new Error('Berkas hasil ekspor kosong.');
+            }
+            const blobUrl = window.URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.style.display = 'none';
+            a.href = blobUrl;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(() => { try { window.URL.revokeObjectURL(blobUrl); } catch (_) {} }, 3000);
+            Ilmuna.toast('success', 'Berhasil Diunduh', `Berkas "${filename}" berhasil diunduh.`);
+        } catch (err) {
+            Ilmuna.toast('error', 'Gagal Mengunduh', (err && err.message) ? err.message : 'Terjadi kendala saat mengekspor berkas.');
+        } finally {
+            if (triggerBtn) triggerBtn.disabled = prevDisabled;
+        }
+    }
+
+    // Intercept seluruh tautan unduh template kuesioner-templates agar tidak melakukan GET navigation
+    document.addEventListener('click', (e) => {
+        const link = e.target.closest('a[href*="kuesioner-templates"]');
+        if (!link) return;
+        const href = link.getAttribute('href') || '';
+        const qIdx = href.indexOf('?');
+        if (qIdx === -1) return;
+        e.preventDefault();
+        const usp = new URLSearchParams(href.slice(qIdx + 1));
+        const params = {};
+        usp.forEach((v, k) => { params[k] = v; });
+        const act = params.action || '';
+        if (!act) return;
+        const ext = act.includes('docx') ? '.docx' : '.xlsx';
+        downloadKuesionerBlob(params, `Kuesioner_${act}${ext}`);
+    });
 
     function openModal(id) {
         const el = document.getElementById(id);
@@ -106,8 +213,56 @@ document.addEventListener('DOMContentLoaded', function () {
     bindDropdown('btnPresetMenu', 'presetDropdown');
     bindDropdown('btnMasterTplMenu', 'masterTplDropdown');
     bindDropdown('btnItemTplMenu', 'itemTplDropdown');
+    bindDropdown('btnToggleAccessMenu', 'accessQuickDropdown');
     document.addEventListener('click', () => {
         document.querySelectorAll('.ilmuna-nav-dropdown.is-open').forEach(d => d.classList.remove('is-open'));
+    });
+
+    // Access Modals (.ilmuna-assess-modal) Open/Close Helpers
+    function openAccessModal(id) {
+        const m = document.getElementById(id);
+        if (m) {
+            m.classList.add('is-open');
+            document.body.classList.add('ilmuna-modal-open');
+        }
+    }
+    function closeAccessModal(id) {
+        const m = document.getElementById(id);
+        if (m) {
+            m.classList.remove('is-open');
+            if (!document.querySelector('.ilmuna-assess-modal.is-open, .ilmuna-access-modal.is-open')) {
+                document.body.classList.remove('ilmuna-modal-open');
+            }
+        }
+    }
+    document.addEventListener('click', (e) => {
+        const trigger = e.target.closest('[data-close-access-modal]');
+        if (trigger) {
+            e.preventDefault();
+            const targetId = trigger.getAttribute('data-close-access-modal');
+            if (targetId === 'modalKueBulkSendKartu' && typeof kueBulkSendState !== 'undefined' && kueBulkSendState.isRunning) {
+                Ilmuna.toast('warning', 'Proses Berjalan', 'Klik "Hentikan" terlebih dahulu sebelum menutup jendela pengiriman.');
+                return;
+            }
+            closeAccessModal(targetId);
+            return;
+        }
+        if (e.target && e.target.classList && e.target.classList.contains('ilmuna-assess-modal') && e.target.classList.contains('is-open')) {
+            if (e.target.id === 'modalKueBulkSendKartu' && typeof kueBulkSendState !== 'undefined' && kueBulkSendState.isRunning) {
+                return;
+            }
+            closeAccessModal(e.target.id);
+        }
+    });
+    document.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape') return;
+        const openModals = Array.from(document.querySelectorAll('.ilmuna-assess-modal.is-open'));
+        const top = openModals[openModals.length - 1];
+        if (!top) return;
+        if (top.id === 'modalKueBulkSendKartu' && typeof kueBulkSendState !== 'undefined' && kueBulkSendState.isRunning) {
+            return;
+        }
+        closeAccessModal(top.id);
     });
 
     // =========================================================================
@@ -124,7 +279,12 @@ document.addEventListener('DOMContentLoaded', function () {
 
         if (tabName === 'master') loadMasterList();
         else if (tabName === 'items') { syncKuesionerSelectors(); loadItemsList(); }
-        else if (tabName === 'access') { syncKuesionerSelectors(); loadAccessList(); }
+        else if (tabName === 'access') {
+            populateAccessInstrumentSelect();
+            if (!accessState.initialized) {
+                loadAccessList({ reset: true });
+            }
+        }
         else if (tabName === 'analytics') {
             syncKuesionerSelectors();
             if (state.analyticsView === 'ngain') loadNGainAnalytics();
@@ -228,10 +388,9 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     function syncKuesionerSelectors() {
-        const selects = ['itemsSelectKuesioner', 'accessSelectKuesioner', 'anaSelectKuesioner'];
+        const selects = ['itemsSelectKuesioner', 'anaSelectKuesioner'];
         const filterMap = {
             itemsSelectKuesioner: parseInt(document.getElementById('itemsFilterKelas')?.value || '0', 10),
-            accessSelectKuesioner: parseInt(document.getElementById('accessFilterKelas')?.value || '0', 10),
             anaSelectKuesioner: parseInt(document.getElementById('anaFilterKelas')?.value || '0', 10),
         };
 
@@ -260,6 +419,7 @@ document.addEventListener('DOMContentLoaded', function () {
             }
         });
 
+        populateAccessInstrumentSelect();
         syncMasterInstrumentFilter();
         syncNGainSelectors();
     }
@@ -373,7 +533,22 @@ document.addEventListener('DOMContentLoaded', function () {
             switchTab('items');
         });
         document.querySelectorAll('.btn-goto-access').forEach(b => b.onclick = () => {
-            state.selectedKuesionerId = parseInt(b.dataset.id, 10);
+            const targetId = parseInt(b.dataset.id, 10) || 0;
+            state.selectedKuesionerId = targetId;
+            accessState.status = 'all';
+            accessState.jenis = 'all';
+            accessState.kelas_id = 0;
+            accessState.search = '';
+            accessState.kuesioner_id = targetId;
+            accessState.initialized = false;
+            const searchEl = document.getElementById('accessSearch');
+            if (searchEl) searchEl.value = '';
+            const jenisEl = document.getElementById('accessFilterJenis');
+            if (jenisEl) jenisEl.value = 'all';
+            const kelasEl = document.getElementById('accessFilterKelas');
+            if (kelasEl) kelasEl.value = '0';
+            document.querySelectorAll('#accessStatusPills .ilmuna-pill-btn').forEach(p => p.classList.remove('is-active'));
+            document.querySelector('#accessStatusPills [data-status="all"]')?.classList.add('is-active');
             switchTab('access');
         });
         document.querySelectorAll('.btn-goto-ana').forEach(b => b.onclick = () => {
@@ -387,6 +562,8 @@ document.addEventListener('DOMContentLoaded', function () {
             if (!ok) return;
             const res = await apiFetch({ action: 'delete_kuesioner', id }, true);
             if (res.success) {
+                if (accessState.kuesioner_id === id) accessState.kuesioner_id = 0;
+                accessState.initialized = false;
                 const row = document.getElementById(`kue-row-${id}`);
                 if (row) { row.classList.add('row-smooth-out'); setTimeout(() => loadMasterList(), 260); }
                 Ilmuna.toast('success', 'Terhapus', res.message);
@@ -875,28 +1052,28 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     });
 
-    // Template Download & Import Buttons
-    document.getElementById('btnDlDocxActive')?.addEventListener('click', () => {
+    // Template Download & Import Buttons (100% AJAX POST Blob — Zero Reload / Zero Redirect)
+    document.getElementById('btnDlDocxActive')?.addEventListener('click', function () {
         const kid = parseInt(document.getElementById('itemsSelectKuesioner').value || '0', 10);
         const cls = parseInt(document.getElementById('itemsFilterKelas').value || '0', 10);
-        window.location.href = `${TPL_URL}?action=download_template_docx&kuesioner_id=${kid}&kelas_id=${cls}`;
+        downloadKuesionerBlob({ action: 'download_template_docx', kuesioner_id: kid, kelas_id: cls }, 'Template_Kuesioner_Word.docx', this);
     });
-    document.getElementById('btnDlDocxAll')?.addEventListener('click', () => {
+    document.getElementById('btnDlDocxAll')?.addEventListener('click', function () {
         const kid = parseInt(document.getElementById('itemsSelectKuesioner').value || '0', 10);
-        window.location.href = `${TPL_URL}?action=download_template_docx&kuesioner_id=${kid}&scale=all`;
+        downloadKuesionerBlob({ action: 'download_template_docx', kuesioner_id: kid, scale: 'all' }, 'Template_Kuesioner_Word_19_Skala.docx', this);
     });
-    document.getElementById('btnDlXlsxActive')?.addEventListener('click', () => {
-        const kid = parseInt(document.getElementById('itemsSelectKuesioner').value || '0', 10);
-        const cls = parseInt(document.getElementById('itemsFilterKelas').value || '0', 10);
-        window.location.href = `${TPL_URL}?action=download_template_xlsx&kuesioner_id=${kid}&kelas_id=${cls}`;
-    });
-    document.getElementById('btnDlXlsxAll')?.addEventListener('click', () => {
+    document.getElementById('btnDlXlsxActive')?.addEventListener('click', function () {
         const kid = parseInt(document.getElementById('itemsSelectKuesioner').value || '0', 10);
         const cls = parseInt(document.getElementById('itemsFilterKelas').value || '0', 10);
-        window.location.href = `${TPL_URL}?action=download_template_xlsx&kuesioner_id=${kid}&kelas_id=${cls}&scale=all`;
+        downloadKuesionerBlob({ action: 'download_template_xlsx', kuesioner_id: kid, kelas_id: cls }, 'Template_Kuesioner_Excel.xlsx', this);
     });
-    document.getElementById('btnDlPanduanDocx')?.addEventListener('click', () => {
-        window.location.href = `${TPL_URL}?action=download_panduan_docx`;
+    document.getElementById('btnDlXlsxAll')?.addEventListener('click', function () {
+        const kid = parseInt(document.getElementById('itemsSelectKuesioner').value || '0', 10);
+        const cls = parseInt(document.getElementById('itemsFilterKelas').value || '0', 10);
+        downloadKuesionerBlob({ action: 'download_template_xlsx', kuesioner_id: kid, kelas_id: cls, scale: 'all' }, 'Template_Kuesioner_Excel_19_Skala.xlsx', this);
+    });
+    document.getElementById('btnDlPanduanDocx')?.addEventListener('click', function () {
+        downloadKuesionerBlob({ action: 'download_panduan_docx' }, 'Panduan_Lengkap_Skala_dan_Skor_Kuesioner_Ilmuna.docx', this);
     });
 
     document.getElementById('btnOpenImportModal')?.addEventListener('click', () => {
@@ -917,7 +1094,7 @@ document.addEventListener('DOMContentLoaded', function () {
         const btn = document.getElementById('btnSubmitImport');
         btn.disabled = true;
         try {
-            const resp = await fetch(TPL_URL, {
+            const resp = await fetch(API_URL, {
                 method: 'POST',
                 body: fd,
                 credentials: 'same-origin',
@@ -944,130 +1121,1539 @@ document.addEventListener('DOMContentLoaded', function () {
 
     // =========================================================================
     // TAB 3: AKSES EXAM BROWSER PER KELAS
+    // 100% PARITY ASSESSMENT-ACCESS.PHP — REAL-TIME LAZY LOAD + KEYED DOM DIFF
+    // ZERO PAGE RELOAD, ZERO FULL TABLE RE-RENDER, ZERO PERIODIC AUTO-REFRESH
     // =========================================================================
+    const accessAvatarColors = ['navy', 'teal', 'gold', 'sky'];
+
+    function formatAccessSec(sec) {
+        const n = parseInt(sec, 10);
+        if (isNaN(n) || n <= 0) return '0s';
+        const m = Math.floor(n / 60);
+        const s = n % 60;
+        return m > 0 ? (m + 'm ' + s + 's') : (s + 's');
+    }
+
+    function randomAccessToken() {
+        const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        let res = '';
+        for (let i = 0; i < 6; i++) res += chars.charAt(Math.floor(Math.random() * chars.length));
+        return res;
+    }
+
+    function setAccessTopLoading(isLoading) {
+        const bar = document.getElementById('accessTopProgress');
+        if (bar) bar.classList.toggle('is-loading', !!isLoading);
+    }
+
+    function renderAccessSkeletonRows() {
+        const tbody = document.getElementById('accessTableBody');
+        if (!tbody) return;
+        let html = '';
+        for (let i = 0; i < 5; i++) {
+            html += '<tr class="ilmuna-skeleton-row">' +
+                '<td style="text-align: center;"><div class="ilmuna-skeleton-box" style="width: 16px; height: 16px;"></div></td>' +
+                '<td style="text-align: center;"><div class="ilmuna-skeleton-box" style="width: 22px;"></div></td>' +
+                '<td><div class="ilmuna-skeleton-box" style="width: 110px;"></div></td>' +
+                '<td><div style="display: flex; align-items: center; gap: 10px;"><div class="ilmuna-skeleton-circle"></div><div><div class="ilmuna-skeleton-box" style="width: 130px; margin-bottom: 4px;"></div><br><div class="ilmuna-skeleton-box" style="width: 80px; height: 10px;"></div></div></div></td>' +
+                '<td><div class="ilmuna-skeleton-box" style="width: 120px; margin-bottom: 4px;"></div><br><div class="ilmuna-skeleton-box" style="width: 70px; height: 10px;"></div></td>' +
+                '<td><div class="ilmuna-skeleton-box" style="width: 85px;"></div></td>' +
+                '<td><div class="ilmuna-skeleton-box" style="width: 75px;"></div></td>' +
+                '<td style="text-align: center;"><div class="ilmuna-skeleton-box" style="width: 65px;"></div></td>' +
+                '<td style="text-align: center;"><div class="ilmuna-skeleton-box" style="width: 85px;"></div></td>' +
+                '<td style="text-align: center;"><div class="ilmuna-skeleton-box" style="width: 95px;"></div></td>' +
+            '</tr>';
+        }
+        tbody.innerHTML = html;
+    }
+
+    function updateAccessKpis(s) {
+        if (!s) return;
+        const elActive = document.getElementById('accessKpiActiveNow');
+        if (elActive) elActive.textContent = Number(s.active_now || 0).toLocaleString('id-ID');
+
+        const elStatInline = document.getElementById('accessNavStatInline');
+        if (elStatInline) {
+            elStatInline.title = `${s.locked || 0} Terkunci • ${s.completed || 0} Selesai • ${s.not_started || 0} Belum Mulai`;
+        }
+
+        const cntAccess = document.getElementById('cntAccess');
+        if (cntAccess && s.total !== undefined) {
+            cntAccess.textContent = Number(s.total || 0).toLocaleString('id-ID');
+        }
+    }
+
+    function updateAccessBulkBar() {
+        const bar = document.getElementById('kueBulkActionBar');
+        const cnt = document.getElementById('kueBulkSelectedCount');
+        if (cnt) cnt.textContent = String(accessState.selectedRows.size);
+        if (bar) bar.classList.toggle('is-open', accessState.selectedRows.size > 0);
+    }
+
+    function computeAccessRowSig(r) {
+        return [
+            r.status_akses, r.is_frozen, r.is_locked_admin, r.total_pelanggaran,
+            r.token_sesi, r.password_ujian, r.username_ujian,
+            r.judul_kuesioner || r.judul_asesmen, r.nama_kelas,
+            r.nama_mata_pelajaran, r.total_terjawab, r.total_item,
+        ].join('|');
+    }
+
+    function buildAccessRowContent(r, rowNum, uniqueRowId, isChecked) {
+        const avColor = accessAvatarColors[(parseInt(r.id_siswa, 10) || rowNum) % accessAvatarColors.length];
+        const namaSiswa = r.nama_siswa || r.nama_lengkap || 'Siswa';
+        const initial = namaSiswa.trim().charAt(0).toUpperCase() || 'S';
+        const isLockedOrFrozen = (r.status_akses === 'Terkunci' || parseInt(r.is_frozen || 0, 10) === 1 || parseInt(r.is_locked_admin || 0, 10) === 1);
+        const totalPelanggaran = parseInt(r.total_pelanggaran || 0, 10);
+
+        let avatarHtml = '';
+        if (r.foto) {
+            avatarHtml = `<div class="ilmuna-avatar"><img src="../../${esc(r.foto)}" alt="${esc(namaSiswa)}" loading="lazy" onerror="this.onerror=null; this.parentElement.innerHTML='${esc(initial)}';"></div>`;
+        } else {
+            avatarHtml = `<div class="ilmuna-avatar ilmuna-avatar--${avColor}">${esc(initial)}</div>`;
+        }
+
+        const jenis = r.jenis_instrumen || 'Kuesioner';
+        let jenisBadge = '';
+        if (jenis === 'Survey') {
+            jenisBadge = '<span class="ilmuna-badge ilmuna-badge--gold"><iconify-icon icon="solar:chart-square-bold" width="11"></iconify-icon> SURVEY</span>';
+        } else if (jenis === 'Angket') {
+            jenisBadge = '<span class="ilmuna-badge ilmuna-badge--purple"><iconify-icon icon="solar:pen-new-square-bold" width="11"></iconify-icon> ANGKET</span>';
+        } else {
+            jenisBadge = '<span class="ilmuna-badge ilmuna-badge--teal"><iconify-icon icon="solar:clipboard-check-bold" width="11"></iconify-icon> KUESIONER</span>';
+        }
+
+        let statusBadge = '';
+        if (isLockedOrFrozen) {
+            statusBadge = '<span class="ilmuna-badge ilmuna-badge--rose" title="Sesi Dibekukan"><iconify-icon icon="solar:lock-bold"></iconify-icon> Terkunci (Freeze)</span>';
+            if (totalPelanggaran > 0) {
+                statusBadge += `<div class="btn-kue-show-violations" data-siswa="${r.id_siswa}" data-kuesioner="${r.id_kuesioner}" data-id="${r.id}" data-name="${esc(namaSiswa)}" style="font-size: 11px; color: #DC2626; font-weight: 700; margin-top: 3px; cursor: pointer; display: flex; align-items: center; gap: 4px; justify-content: center;" title="Klik untuk lihat riwayat insiden"><iconify-icon icon="solar:danger-triangle-bold"></iconify-icon> Keluar ${totalPelanggaran}x</div>`;
+            }
+            if (r.sisa_waktu_detik && parseInt(r.sisa_waktu_detik, 10) > 0) {
+                const secFrozen = parseInt(r.sisa_waktu_detik, 10);
+                const targetEndFrozenMs = Date.now() + (secFrozen * 1000);
+                statusBadge += `<div class="ilmuna-live-timer-container is-frozen is-running" data-sec="${secFrozen}" data-target-end="${targetEndFrozenMs}" data-active="1" style="font-size: 10.5px; color: #B45309; margin-top: 2px; font-weight: 600;">⏳ Sisa: <span class="timer-display">${formatAccessSec(secFrozen)}</span></div>`;
+            }
+        } else if (r.status_akses === 'Sedang Mengerjakan') {
+            statusBadge = '<span class="ilmuna-badge ilmuna-badge--gold"><iconify-icon icon="solar:clock-circle-bold"></iconify-icon> Mengerjakan</span>';
+            if (r.sisa_waktu_detik && parseInt(r.sisa_waktu_detik, 10) > 0) {
+                const secNum = parseInt(r.sisa_waktu_detik, 10);
+                const targetEndMs = Date.now() + (secNum * 1000);
+                statusBadge += `<div class="ilmuna-live-timer-container is-running" data-target-end="${targetEndMs}" data-active="1" style="font-size: 10.5px; color: #D97706; margin-top: 2px; font-weight: 600;">⏳ Sisa: <span class="timer-display">${formatAccessSec(secNum)}</span></div>`;
+            }
+        } else if (r.status_akses === 'Selesai') {
+            statusBadge = '<span class="ilmuna-badge ilmuna-badge--emerald"><iconify-icon icon="solar:check-circle-bold"></iconify-icon> Selesai</span>';
+        } else if (r.status_akses === 'Izin Keluar') {
+            statusBadge = '<span class="ilmuna-badge ilmuna-badge--purple"><iconify-icon icon="solar:logout-2-bold"></iconify-icon> Izin Keluar</span>';
+        } else {
+            statusBadge = '<span class="ilmuna-badge ilmuna-badge--gray"><iconify-icon icon="solar:play-circle-bold"></iconify-icon> Belum Mulai</span>';
+        }
+
+        if (r.total_item && parseInt(r.total_item, 10) > 0) {
+            statusBadge += `<div style="font-size: 10.5px; color: #64748B; margin-top: 2px; font-weight: 600;">Terjawab: ${parseInt(r.total_terjawab || 0, 10)}/${parseInt(r.total_item, 10)}</div>`;
+        }
+
+        let tokenHtml = '';
+        if (r.token_sesi) {
+            tokenHtml = `<div style="display: flex; flex-direction: column; align-items: center;">
+                <span class="ilmuna-badge ilmuna-badge--emerald" style="font-family: monospace; font-size: 12px; font-weight: 800; padding: 3px 8px;">${esc(r.token_sesi)}</span>
+                <span style="font-size: 10px; color: #0D7A87; font-weight: 700; background: #F0FDFA; padding: 2px 6px; border-radius: 4px; border: 1px solid #99F6E4; white-space: nowrap; margin-top: 3px;">Wajib Token APK</span>
+            </div>`;
+        } else {
+            tokenHtml = '<span style="color: #94A3B8; font-size: 11.5px; font-style: italic;">(Bebas Token)</span>';
+        }
+
+        let actionBtns = '';
+        if (isLockedOrFrozen) {
+            actionBtns += `<button type="button" class="ilmuna-btn-icon btn-kue-unfreeze-row" data-id="${r.id}" data-name="${esc(namaSiswa)}" title="Buka Kunci (Unfreeze)" style="background: #FEF3C7; color: #B45309; border: 1px solid #F59E0B; width: 28px; height: 28px;"><iconify-icon icon="solar:lock-unlocked-bold" width="16"></iconify-icon></button>`;
+        }
+        if (totalPelanggaran > 0) {
+            actionBtns += `<button type="button" class="ilmuna-btn-icon btn-kue-show-violations" data-siswa="${r.id_siswa}" data-kuesioner="${r.id_kuesioner}" data-id="${r.id}" data-name="${esc(namaSiswa)}" title="Riwayat Pelanggaran" style="background: #FEE2E2; color: #DC2626; border: 1px solid #FCA5A5; width: 28px; height: 28px;"><iconify-icon icon="solar:history-bold" width="15"></iconify-icon></button>`;
+        }
+        actionBtns += `<button type="button" class="ilmuna-btn-icon ilmuna-btn-icon--reset btn-kue-reset-row" data-id="${r.id}" data-name="${esc(namaSiswa)}" title="Reset Status"><iconify-icon icon="solar:restart-bold" width="15"></iconify-icon></button>`;
+        actionBtns += `<button type="button" class="ilmuna-btn-icon ilmuna-btn-icon--print btn-kue-print-single" data-row="${uniqueRowId}" title="Cetak Kartu"><iconify-icon icon="solar:printer-bold" width="16"></iconify-icon></button>`;
+        actionBtns += `<button type="button" class="ilmuna-btn-icon ilmuna-btn-icon--mail btn-kue-send-card-email" data-id="${r.id}" data-name="${esc(namaSiswa)}" data-email="${esc(r.gmail || '')}" title="Kirim Kartu ke Gmail"><iconify-icon icon="solar:letter-bold" width="15"></iconify-icon></button>`;
+        actionBtns += `<button type="button" class="ilmuna-btn-icon ilmuna-btn-icon--del btn-kue-delete-row" data-id="${r.id}" data-name="${esc(namaSiswa)}" title="Hapus Tiket"><iconify-icon icon="solar:trash-bin-trash-bold" width="16"></iconify-icon></button>`;
+
+        const durasiTxt = (parseInt(r.durasi_menit || 0, 10) > 0) ? `${r.durasi_menit} Menit` : 'Fleksibel';
+        const judulTxt = r.judul_kuesioner || r.judul_asesmen || '-';
+
+        return `<td style="text-align: center;"><input type="checkbox" class="kue-access-cb" value="${uniqueRowId}" ${isChecked ? 'checked' : ''} style="cursor: pointer; width: 16px; height: 16px;"></td>` +
+            `<td style="text-align: center; color: #94A3B8; font-weight: 700; font-size: 12px;" class="row-index-num">${rowNum}</td>` +
+            `<td><span class="ilmuna-code-pill ilmuna-code-pill--gold">${esc(r.nomor_peserta)}</span></td>` +
+            `<td><div style="display: flex; align-items: center; gap: 12px;">${avatarHtml}<div class="ilmuna-user-meta"><strong>${esc(namaSiswa)}</strong><div style="font-size: 11.5px; color: #64748B;"><span>NIS: ${esc(r.nis || '-')}</span> &bull; <span class="ilmuna-badge ilmuna-badge--teal" style="padding: 1px 6px; font-size: 10px;">${esc(r.nama_kelas)}</span></div></div></div></td>` +
+            `<td><div style="display: flex; align-items: center; gap: 6px; margin-bottom: 2px;">${jenisBadge}<span style="font-size: 11px; color: #64748B;">(${durasiTxt})</span></div><div style="font-weight: 700; color: #1E293B; font-size: 13px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${esc(judulTxt)}">${esc(judulTxt)}</div><div style="font-size: 11.5px; color: #475569; margin-top: 2px;"><iconify-icon icon="solar:book-bookmark-bold" width="12" style="color:#0D7A87; vertical-align:-1px;"></iconify-icon> Mapel: <strong>${esc(r.nama_mata_pelajaran || 'Umum')}</strong> &bull; <span style="font-family:monospace; color:#64748B;">${esc(r.kode_kuesioner || '')}</span></div></td>` +
+            `<td><div style="display: flex; align-items: center; gap: 6px;"><span class="ilmuna-code-pill">@${esc(r.username_ujian)}</span><button type="button" class="ilmuna-btn-icon btn-kue-copy" data-text="${esc(r.username_ujian)}" title="Salin" style="width: 26px; height: 26px; flex-shrink: 0;"><iconify-icon icon="solar:copy-bold" width="14"></iconify-icon></button></div></td>` +
+            `<td><div style="display: flex; align-items: center; gap: 6px;"><span class="ilmuna-code-pill ilmuna-code-pill--gold">${esc(r.password_ujian)}</span><button type="button" class="ilmuna-btn-icon btn-kue-copy" data-text="${esc(r.password_ujian)}" title="Salin" style="width: 26px; height: 26px; flex-shrink: 0;"><iconify-icon icon="solar:copy-bold" width="14"></iconify-icon></button></div></td>` +
+            `<td style="text-align: center;">${tokenHtml}</td>` +
+            `<td style="text-align: center;">${statusBadge}</td>` +
+            `<td style="text-align: center;"><div style="display: flex; gap: 4px; justify-content: center; align-items: center;">${actionBtns}</div></td>`;
+    }
+
+    function scheduleAccessLocalTimerTick() {
+        if (accessState.localTimerHandle) return;
+        const activeTimers = document.querySelectorAll('#tableKueAccess .ilmuna-live-timer-container[data-active="1"]');
+        if (!activeTimers.length) return;
+        accessState.localTimerHandle = setTimeout(() => {
+            accessState.localTimerHandle = null;
+            const now = Date.now();
+            let stillActive = 0;
+            document.querySelectorAll('#tableKueAccess .ilmuna-live-timer-container[data-active="1"]').forEach(el => {
+                const targetEnd = parseInt(el.getAttribute('data-target-end'), 10);
+                if (!targetEnd || isNaN(targetEnd)) return;
+                const sec = Math.max(0, Math.ceil((targetEnd - now) / 1000));
+                const disp = el.querySelector('.timer-display');
+                if (sec <= 0) {
+                    el.setAttribute('data-active', '0');
+                    if (disp) disp.textContent = '0s (Habis)';
+                } else {
+                    if (disp) disp.textContent = formatAccessSec(sec);
+                    stillActive++;
+                }
+            });
+            if (stillActive > 0) scheduleAccessLocalTimerTick();
+        }, 1000);
+    }
+
+    function updateAccessLazyFooter() {
+        const info = document.getElementById('accessPaginationInfo');
+        const btnMore = document.getElementById('btnAccessLoadMore');
+        const statusEl = document.getElementById('accessLazyStatus');
+        const loadedCount = accessState.loadedRows.length;
+        const total = accessState.total;
+
+        if (info) {
+            if (total === 0) {
+                info.textContent = 'Menampilkan 0 tiket akses';
+            } else {
+                info.innerHTML = `Menampilkan <strong>1 – ${loadedCount}</strong> dari total <strong>${total}</strong> tiket akses kuesioner`;
+            }
+        }
+        if (btnMore) {
+            btnMore.style.display = accessState.has_more ? 'inline-flex' : 'none';
+            btnMore.disabled = accessState.isFetching;
+            const span = btnMore.querySelector('span');
+            if (span) {
+                const rem = Math.max(0, total - loadedCount);
+                span.textContent = accessState.isFetching ? 'Memuat...' : `Muat Lebih Banyak (${rem} tersisa)`;
+            }
+        }
+        if (statusEl) {
+            if (accessState.isFetching && loadedCount > 0) {
+                statusEl.textContent = 'Memuat batch berikutnya...';
+            } else if (!accessState.has_more && total > 0) {
+                statusEl.textContent = 'Semua data telah dimuat';
+            } else {
+                statusEl.textContent = '';
+            }
+        }
+    }
+
+    function syncAccessCheckAllBox() {
+        const tbody = document.getElementById('accessTableBody');
+        const checkAll = document.getElementById('checkAllKueAccessRows');
+        if (!tbody || !checkAll) return;
+        const allCbs = tbody.querySelectorAll('.kue-access-cb');
+        checkAll.checked = allCbs.length > 0 && Array.from(allCbs).every(cb => cb.checked);
+    }
+
+    function patchAccessTableRows(rows, { append = false } = {}) {
+        const tbody = document.getElementById('accessTableBody');
+        if (!tbody) return;
+
+        if (!append && (!rows || rows.length === 0)) {
+            tbody.innerHTML = '<tr class="ilmuna-empty-row"><td colspan="10" style="text-align: center; padding: 48px 20px; color: #64748B;"><iconify-icon icon="solar:shield-cross-bold" width="46" style="color:#CBD5E1; margin-bottom: 8px; display:inline-block;"></iconify-icon><h4 style="margin: 0 0 4px; color:#1D3B5E; font-size:15px;">Tidak Ditemukan Tiket Akses Kuesioner</h4><p style="margin:0; font-size:12.5px;">Coba ubah filter atau klik <strong>Generate Akses</strong> untuk membuat tiket siswa.</p></td></tr>';
+            const checkAll = document.getElementById('checkAllKueAccessRows');
+            if (checkAll) checkAll.checked = false;
+            return;
+        }
+
+        tbody.querySelectorAll('.ilmuna-empty-row, .ilmuna-skeleton-row, tr:not([data-row-id])').forEach(el => el.remove());
+
+        if (append) {
+            const startIdx = accessState.loadedRows.length - rows.length;
+            const fragment = document.createDocumentFragment();
+            rows.forEach((r, idx) => {
+                const uniqueRowId = 'kuesioner_' + r.id;
+                if (tbody.querySelector(`tr[data-row-id="${uniqueRowId}"]`)) return;
+                const rowNum = startIdx + idx + 1;
+                const isChecked = accessState.selectedRows.has(uniqueRowId);
+                const tr = document.createElement('tr');
+                tr.dataset.rowId = uniqueRowId;
+                tr.dataset.sig = computeAccessRowSig(r);
+                tr.className = (isChecked ? 'is-selected ' : '') + 'row-pulse-new';
+                tr.innerHTML = buildAccessRowContent(r, rowNum, uniqueRowId, isChecked);
+                setTimeout(() => tr.classList.remove('row-pulse-new'), 1400);
+                fragment.appendChild(tr);
+            });
+            tbody.appendChild(fragment);
+            syncAccessCheckAllBox();
+            scheduleAccessLocalTimerTick();
+            return;
+        }
+
+        const existingMap = new Map();
+        tbody.querySelectorAll('tr[data-row-id]').forEach(tr => existingMap.set(tr.dataset.rowId, tr));
+        const newKeySet = new Set();
+        const fragment = document.createDocumentFragment();
+
+        rows.forEach((r, idx) => {
+            const rowNum = idx + 1;
+            const uniqueRowId = 'kuesioner_' + r.id;
+            newKeySet.add(uniqueRowId);
+            const isChecked = accessState.selectedRows.has(uniqueRowId);
+            const rowSig = computeAccessRowSig(r);
+
+            let tr = existingMap.get(uniqueRowId);
+            if (tr) {
+                if (tr.dataset.sig !== rowSig) {
+                    tr.innerHTML = buildAccessRowContent(r, rowNum, uniqueRowId, isChecked);
+                    tr.dataset.sig = rowSig;
+                    tr.classList.add('row-pulse-update');
+                    setTimeout(() => tr.classList.remove('row-pulse-update'), 1600);
+                } else {
+                    const numEl = tr.querySelector('.row-index-num');
+                    if (numEl && numEl.textContent != rowNum) numEl.textContent = rowNum;
+                    const cb = tr.querySelector('.kue-access-cb');
+                    if (cb && cb.checked !== isChecked) {
+                        cb.checked = isChecked;
+                        tr.classList.toggle('is-selected', isChecked);
+                    }
+                }
+            } else {
+                tr = document.createElement('tr');
+                tr.dataset.rowId = uniqueRowId;
+                tr.dataset.sig = rowSig;
+                tr.className = (isChecked ? 'is-selected ' : '') + 'row-pulse-new';
+                tr.innerHTML = buildAccessRowContent(r, rowNum, uniqueRowId, isChecked);
+                setTimeout(() => tr.classList.remove('row-pulse-new'), 1600);
+            }
+            fragment.appendChild(tr);
+        });
+
+        existingMap.forEach((oldTr, k) => { if (!newKeySet.has(k)) oldTr.remove(); });
+        tbody.appendChild(fragment);
+        syncAccessCheckAllBox();
+        scheduleAccessLocalTimerTick();
+    }
+
+    function doesRowMatchCurrentAccessStatus(r) {
+        if (accessState.status === 'all') return true;
+        const isLocked = (r.status_akses === 'Terkunci' || parseInt(r.is_frozen || 0, 10) === 1 || parseInt(r.is_locked_admin || 0, 10) === 1);
+        if (accessState.status === 'Terkunci') return isLocked && r.status_akses !== 'Selesai';
+        if (accessState.status === 'Selesai') return r.status_akses === 'Selesai';
+        if (accessState.status === 'Sedang Mengerjakan') return !isLocked && r.status_akses === 'Sedang Mengerjakan';
+        if (accessState.status === 'Belum Mulai') return !isLocked && r.status_akses === 'Belum Mulai';
+        return r.status_akses === accessState.status;
+    }
+
+    function renumberAccessTableRows() {
+        const tbody = document.getElementById('accessTableBody');
+        if (!tbody) return;
+        let idx = 1;
+        tbody.querySelectorAll('tr[data-row-id]').forEach(tr => {
+            const numEl = tr.querySelector('.row-index-num');
+            if (numEl) numEl.textContent = String(idx);
+            idx++;
+        });
+    }
+
+    function patchSingleAccessRowInPlace(updatedRow) {
+        if (!updatedRow || !updatedRow.id) return;
+        const uniqueRowId = 'kuesioner_' + updatedRow.id;
+        if (!doesRowMatchCurrentAccessStatus(updatedRow)) {
+            removeAccessRowInPlace(updatedRow.id);
+            return;
+        }
+        accessState.rowMap.set(uniqueRowId, updatedRow);
+        const arrIdx = accessState.loadedRows.findIndex(x => String(x.id) === String(updatedRow.id));
+        if (arrIdx !== -1) accessState.loadedRows[arrIdx] = updatedRow;
+
+        const tr = document.querySelector(`#tableKueAccess tbody tr[data-row-id="${uniqueRowId}"]`);
+        if (tr) {
+            const numEl = tr.querySelector('.row-index-num');
+            const rowNum = numEl ? (parseInt(numEl.textContent, 10) || (arrIdx + 1)) : (arrIdx + 1);
+            const isChecked = accessState.selectedRows.has(uniqueRowId);
+            tr.innerHTML = buildAccessRowContent(updatedRow, rowNum, uniqueRowId, isChecked);
+            tr.dataset.sig = computeAccessRowSig(updatedRow);
+            tr.classList.add('row-pulse-update');
+            setTimeout(() => tr.classList.remove('row-pulse-update'), 1600);
+            scheduleAccessLocalTimerTick();
+        }
+    }
+
+    function removeAccessRowInPlace(idAkses) {
+        const uniqueRowId = 'kuesioner_' + idAkses;
+        accessState.selectedRows.delete(uniqueRowId);
+        accessState.rowMap.delete(uniqueRowId);
+        const beforeLen = accessState.loadedRows.length;
+        accessState.loadedRows = accessState.loadedRows.filter(x => String(x.id) !== String(idAkses));
+        if (accessState.loadedRows.length < beforeLen && accessState.total > 0) {
+            accessState.total = Math.max(0, accessState.total - 1);
+        }
+        const tr = document.querySelector(`#tableKueAccess tbody tr[data-row-id="${uniqueRowId}"]`);
+        if (tr) {
+            tr.classList.add('row-pulse-delete');
+            setTimeout(() => {
+                tr.remove();
+                renumberAccessTableRows();
+                if (accessState.loadedRows.length === 0) {
+                    patchAccessTableRows([], { append: false });
+                }
+                syncAccessCheckAllBox();
+                updateAccessBulkBar();
+                updateAccessLazyFooter();
+            }, 300);
+        } else {
+            updateAccessBulkBar();
+            updateAccessLazyFooter();
+        }
+    }
+
+    function patchTokenForKuesionerInPlace(kuesionerId, newToken) {
+        const kid = parseInt(kuesionerId, 10);
+        accessState.loadedRows.forEach(r => {
+            if (parseInt(r.id_kuesioner, 10) === kid) {
+                r.token_sesi = newToken;
+                patchSingleAccessRowInPlace(r);
+            }
+        });
+        [state.allInstruments, state.masterList].forEach(list => {
+            (list || []).forEach(inst => {
+                if (parseInt(inst.id, 10) === kid) inst.token_sesi = newToken;
+            });
+        });
+    }
+
+    async function loadAccessList({ reset = true } = {}) {
+        const tbody = document.getElementById('accessTableBody');
+        if (!tbody) return;
+
+        if (reset) {
+            if (accessState.abortCtrl) accessState.abortCtrl.abort();
+            accessState.page = 1;
+            accessState.has_more = false;
+            accessState.selectedRows.clear();
+            updateAccessBulkBar();
+            if (!accessState.initialized || tbody.querySelectorAll('tr[data-row-id]').length === 0) {
+                renderAccessSkeletonRows();
+            }
+        } else {
+            if (accessState.isFetching || !accessState.has_more) return;
+            accessState.page += 1;
+        }
+
+        accessState.abortCtrl = new AbortController();
+        accessState.isFetching = true;
+        setAccessTopLoading(true);
+        updateAccessLazyFooter();
+
+        try {
+            const res = await apiFetch({
+                action: 'list_access',
+                kuesioner_id: accessState.kuesioner_id,
+                kelas_id: accessState.kelas_id,
+                jenis: accessState.jenis,
+                status: accessState.status,
+                search: accessState.search,
+                page: accessState.page,
+                per_page: accessState.per_page,
+            }, true, accessState.abortCtrl.signal);
+
+            accessState.isFetching = false;
+            setAccessTopLoading(false);
+
+            if (!res || !res.success || !res.data) {
+                if (reset) {
+                    tbody.innerHTML = '<tr><td colspan="10" style="text-align:center; padding:30px; color:#ef4444;">Gagal memuat data tiket akses.</td></tr>';
+                }
+                updateAccessLazyFooter();
+                return;
+            }
+
+            const d = res.data;
+            const batchRows = d.rows || [];
+            accessState.initialized = true;
+            accessState.total = parseInt(d.total || 0, 10);
+            accessState.pages = parseInt(d.pages || 1, 10);
+            accessState.has_more = Boolean(d.has_more);
+
+            if (d.stats) updateAccessKpis(d.stats);
+
+            if (reset) {
+                accessState.loadedRows = batchRows.slice();
+                accessState.rowMap.clear();
+                batchRows.forEach(r => accessState.rowMap.set('kuesioner_' + r.id, r));
+                patchAccessTableRows(batchRows, { append: false });
+            } else {
+                const uniqueNew = [];
+                batchRows.forEach(r => {
+                    const key = 'kuesioner_' + r.id;
+                    if (!accessState.rowMap.has(key)) {
+                        accessState.rowMap.set(key, r);
+                        accessState.loadedRows.push(r);
+                        uniqueNew.push(r);
+                    }
+                });
+                patchAccessTableRows(uniqueNew, { append: true });
+            }
+            updateAccessLazyFooter();
+        } catch (err) {
+            accessState.isFetching = false;
+            setAccessTopLoading(false);
+            if (err && err.name === 'AbortError') return;
+            if (!reset) accessState.page = Math.max(1, accessState.page - 1);
+            else tbody.innerHTML = '<tr><td colspan="10" style="text-align:center; padding:30px; color:#ef4444;">Terjadi kendala jaringan saat memuat tiket akses.</td></tr>';
+            updateAccessLazyFooter();
+        }
+    }
+
+    (function initAccessLazyObserver() {
+        const sentinel = document.getElementById('accessLazySentinel');
+        if (!sentinel || typeof IntersectionObserver === 'undefined') return;
+        const io = new IntersectionObserver((entries) => {
+            entries.forEach(entry => {
+                if (entry.isIntersecting && state.activeTab === 'access' && accessState.has_more && !accessState.isFetching) {
+                    loadAccessList({ reset: false });
+                }
+            });
+        }, { rootMargin: '240px 0px' });
+        io.observe(sentinel);
+    })();
+
+    document.getElementById('btnAccessLoadMore')?.addEventListener('click', () => {
+        if (accessState.has_more && !accessState.isFetching) {
+            loadAccessList({ reset: false });
+        }
+    });
+
+    function populateAccessInstrumentSelect() {
+        const sel = document.getElementById('accessSelectKuesioner');
+        if (!sel) return;
+        const source = state.allInstruments.length ? state.allInstruments : state.masterList;
+        const filtered = source.filter(k => {
+            if (accessState.jenis !== 'all' && k.jenis_instrumen !== accessState.jenis) return false;
+            if (accessState.kelas_id > 0 && !(k.classes || []).some(c => parseInt(c.id_kelas, 10) === accessState.kelas_id)) return false;
+            return true;
+        });
+
+        let html = '<option value="0">Semua Instrumen</option>';
+        filtered.forEach(k => {
+            const selAttr = (accessState.kuesioner_id === parseInt(k.id, 10)) ? 'selected' : '';
+            html += `<option value="${k.id}" ${selAttr}>#${k.id} - [${esc(k.jenis_instrumen)}] ${esc(k.judul)}</option>`;
+        });
+        sel.innerHTML = html;
+
+        if (accessState.kuesioner_id > 0 && !filtered.some(k => parseInt(k.id, 10) === accessState.kuesioner_id)) {
+            sel.value = '0';
+            accessState.kuesioner_id = 0;
+        }
+    }
+
     document.querySelectorAll('#accessStatusPills .ilmuna-pill-btn').forEach(p => {
         p.addEventListener('click', () => {
             document.querySelectorAll('#accessStatusPills .ilmuna-pill-btn').forEach(x => x.classList.remove('is-active'));
             p.classList.add('is-active');
-            state.accessFilter.status = p.dataset.status;
-            loadAccessList();
+            accessState.status = p.dataset.status;
+            loadAccessList({ reset: true });
         });
     });
+
+    document.getElementById('accessFilterJenis')?.addEventListener('change', (e) => {
+        accessState.jenis = e.target.value || 'all';
+        populateAccessInstrumentSelect();
+        loadAccessList({ reset: true });
+    });
+
     document.getElementById('accessFilterKelas')?.addEventListener('change', (e) => {
-        state.accessFilter.kelas_id = parseInt(e.target.value, 10) || 0;
-        syncKuesionerSelectors();
-        loadAccessList();
+        accessState.kelas_id = parseInt(e.target.value, 10) || 0;
+        populateAccessInstrumentSelect();
+        loadAccessList({ reset: true });
     });
+
     document.getElementById('accessSelectKuesioner')?.addEventListener('change', (e) => {
-        state.selectedKuesionerId = parseInt(e.target.value, 10) || 0;
-        loadAccessList();
+        accessState.kuesioner_id = parseInt(e.target.value, 10) || 0;
+        if (accessState.kuesioner_id > 0) state.selectedKuesionerId = accessState.kuesioner_id;
+        loadAccessList({ reset: true });
     });
+
+    document.getElementById('accessFilterPerPage')?.addEventListener('change', (e) => {
+        accessState.per_page = parseInt(e.target.value, 10) || 20;
+        loadAccessList({ reset: true });
+    });
+
+    document.getElementById('btnAccessResetFilter')?.addEventListener('click', () => {
+        accessState.status = 'all';
+        accessState.jenis = 'all';
+        accessState.kelas_id = 0;
+        accessState.kuesioner_id = 0;
+        accessState.search = '';
+        const searchEl = document.getElementById('accessSearch');
+        if (searchEl) searchEl.value = '';
+        const jenisEl = document.getElementById('accessFilterJenis');
+        if (jenisEl) jenisEl.value = 'all';
+        const kelasEl = document.getElementById('accessFilterKelas');
+        if (kelasEl) kelasEl.value = '0';
+        document.querySelectorAll('#accessStatusPills .ilmuna-pill-btn').forEach(b => b.classList.remove('is-active'));
+        document.querySelector('#accessStatusPills [data-status="all"]')?.classList.add('is-active');
+        populateAccessInstrumentSelect();
+        loadAccessList({ reset: true });
+    });
+
     let accSearchTimer = null;
     document.getElementById('accessSearch')?.addEventListener('input', (e) => {
         clearTimeout(accSearchTimer);
-        accSearchTimer = setTimeout(() => { state.accessFilter.search = e.target.value.trim(); loadAccessList(); }, 220);
+        const q = e.target.value.trim();
+        accSearchTimer = setTimeout(() => {
+            accessState.search = q;
+            loadAccessList({ reset: true });
+        }, 220);
     });
 
-    async function loadAccessList() {
-        const kueId = parseInt(document.getElementById('accessSelectKuesioner')?.value || state.selectedKuesionerId || '0', 10);
-        const tbody = document.getElementById('accessTableBody');
-        const tokBadge = document.getElementById('accessTokenBadge');
-        if (!kueId) {
-            tbody.innerHTML = '<tr><td colspan="6" class="kue-empty">Pilih instrumen kuesioner terlebih dahulu.</td></tr>';
-            if (tokBadge) tokBadge.style.display = 'none';
+    // MODAL 5: GENERATE AKSES MASSAL KUESIONER
+    function populateKueGenModalSelects() {
+        const sel = document.getElementById('kueGenIdSelect');
+        if (!sel) return;
+        const source = state.allInstruments.length ? state.allInstruments : state.masterList;
+        if (!source.length) {
+            sel.innerHTML = '<option value="">Belum ada instrumen kuesioner dibuat</option>';
             return;
         }
-        state.selectedKuesionerId = kueId;
-        const res = await apiFetch({
-            action: 'list_access',
-            kuesioner_id: kueId,
-            kelas_id: state.accessFilter.kelas_id,
-            status: state.accessFilter.status,
-            search: state.accessFilter.search,
+        let html = '<option value="all">-- Semua Instrumen Aktif (Generate Serentak) --</option>';
+        source.forEach(k => {
+            const clsNames = (k.classes || []).map(c => c.nama_kelas).join(', ') || 'Semua Kelas';
+            html += `<option value="${k.id}" data-kelas-nama="${esc(clsNames)}" data-token="${esc(k.token_sesi || '')}">#${k.id} - [${esc(k.jenis_instrumen)}] ${esc(k.judul)} (${esc(clsNames)})</option>`;
         });
-        if (!res.success) return;
-
-        const kue = res.data.kuesioner;
-        const rows = res.data.rows || [];
-        if (tokBadge && kue && kue.token_sesi) {
-            tokBadge.style.display = 'inline-flex';
-            tokBadge.textContent = `Token Sesi Wajib: ${kue.token_sesi}`;
-        } else if (tokBadge) {
-            tokBadge.style.display = 'none';
+        sel.innerHTML = html;
+        if (accessState.kuesioner_id > 0 && source.some(k => parseInt(k.id, 10) === accessState.kuesioner_id)) {
+            sel.value = String(accessState.kuesioner_id);
+        } else if (source.length > 0) {
+            sel.value = String(source[0].id);
         }
-
-        if (!rows.length) {
-            tbody.innerHTML = '<tr><td colspan="6" class="kue-empty">Belum ada tiket akses Exam Browser untuk kelas/instrumen ini. Klik <strong>Generate Akses Per Kelas</strong> di atas.</td></tr>';
-            return;
-        }
-
-        tbody.innerHTML = rows.map((r, i) => {
-            const isLocked = r.status_akses === 'Terkunci' || parseInt(r.is_frozen || 0, 10) === 1;
-            const stBadge = isLocked ? 'kue-badge--rose'
-                : (r.status_akses === 'Selesai' ? 'kue-badge--emerald'
-                : (r.status_akses === 'Sedang Mengerjakan' ? 'kue-badge--gold' : 'kue-badge--slate'));
-            return `<tr>
-                <td>${i + 1}</td>
-                <td>
-                    <div style="font-weight:700; color:#0F172A;">${esc(r.nama_lengkap)}</div>
-                    <div style="font-size:11.5px; color:#64748B;">${esc(r.nama_kelas)} • NIS: ${esc(r.nis || r.nisn || '-')}</div>
-                </td>
-                <td>
-                    <div>No: <span class="kue-mono">${esc(r.nomor_peserta)}</span></div>
-                    <div style="margin-top:3px; font-size:12px;">User: <code>${esc(r.username_ujian)}</code> • PIN: <strong>${esc(r.password_ujian)}</strong></div>
-                </td>
-                <td>${r.token_sesi ? `<span class="kue-mono">${esc(r.token_sesi)}</span>` : '<span style="color:#94A3B8;">Tanpa Token</span>'}</td>
-                <td>
-                    <span class="kue-badge ${stBadge}">${isLocked ? 'Terkunci / Freeze' : esc(r.status_akses)}</span>
-                    ${r.total_item ? `<div style="font-size:11px; color:#475569; margin-top:3px;">Terjawab: ${r.total_terjawab}/${r.total_item} ${r.skor_persen !== null ? '• Indeks ' + r.skor_persen + '%' : ''}</div>` : ''}
-                    ${isLocked && r.alasan_freeze ? `<div style="font-size:11px; color:#DC2626; margin-top:2px;">${esc(r.alasan_freeze)}</div>` : ''}
-                </td>
-                <td>
-                    <div class="kue-action-row">
-                        ${isLocked ? `<button type="button" class="kue-icon-btn kue-icon-btn--gold btn-unfreeze" data-id="${r.id}" title="Buka Kunci (Unfreeze)"><iconify-icon icon="solar:lock-unlocked-bold" width="16"></iconify-icon></button>` : ''}
-                        <button type="button" class="kue-icon-btn btn-reset-acc" data-id="${r.id}" data-nama="${esc(r.nama_lengkap)}" title="Reset / Buka Ulang Pengisian"><iconify-icon icon="solar:restart-bold" width="16"></iconify-icon></button>
-                    </div>
-                </td>
-            </tr>`;
-        }).join('');
-
-        document.querySelectorAll('.btn-unfreeze').forEach(b => b.onclick = async () => {
-            const r = await apiFetch({ action: 'unfreeze_access', id_akses: b.dataset.id }, true);
-            if (r.success) { Ilmuna.toast('success', 'Kunci Dibuka', r.message); loadAccessList(); }
-        });
-        document.querySelectorAll('.btn-reset-acc').forEach(b => b.onclick = async () => {
-            const ok = await Ilmuna.confirm('warning', 'Reset Pengisian?', `Reset jawaban dan buka ulang akses untuk ${b.dataset.nama}?`);
-            if (!ok) return;
-            const r = await apiFetch({ action: 'reset_access', id_akses: b.dataset.id }, true);
-            if (r.success) { Ilmuna.toast('success', 'Berhasil Direset', r.message); loadAccessList(); loadMasterList(); }
-        });
+        const kelasSel = document.getElementById('kueGenKelasSelect');
+        if (kelasSel) kelasSel.value = accessState.kelas_id > 0 ? String(accessState.kelas_id) : '0';
+        updateKueGenTargetDisplay();
     }
 
-    document.getElementById('btnGenerateAccess')?.addEventListener('click', async () => {
-        const kueId = parseInt(document.getElementById('accessSelectKuesioner').value || '0', 10);
-        const clsId = parseInt(document.getElementById('accessFilterKelas').value || '0', 10);
-        if (!kueId) { Ilmuna.toast('warning', 'Pilih Instrumen', 'Pilih instrumen kuesioner terlebih dahulu.'); return; }
-        const r = await apiFetch({ action: 'generate_access', kuesioner_id: kueId, kelas_id: clsId }, true);
-        if (r.success) { Ilmuna.toast('success', 'Akses Dibuat', r.message); loadAccessList(); loadMasterList(); }
-        else Ilmuna.toast('error', 'Gagal', r.message);
+    function updateKueGenTargetDisplay() {
+        const sel = document.getElementById('kueGenIdSelect');
+        const kelasSel = document.getElementById('kueGenKelasSelect');
+        const display = document.getElementById('kueGenDisplayKelas');
+        const tokenInput = document.getElementById('kueGenTokenSesi');
+        const btnAcak = document.getElementById('btnKueGenRandomToken');
+        const labelTok = document.getElementById('kueLabelGenToken');
+        if (!sel || !display) return;
+
+        if (sel.value === 'all') {
+            display.innerHTML = '<span style="color: #0D7A87; font-weight: 800;">Seluruh Rombel Terdaftar pada Masing-Masing Instrumen</span>';
+            if (tokenInput) {
+                tokenInput.value = '[OTOMATIS DI-MAPPING SISTEM BERBEDA TIAP INSTRUMEN]';
+                tokenInput.readOnly = true;
+            }
+            if (btnAcak) btnAcak.disabled = true;
+            if (labelTok) labelTok.textContent = 'Token Sesi Kuesioner (Otomatis Unik Berbeda Tiap Instrumen)';
+            return;
+        }
+
+        if (tokenInput) tokenInput.readOnly = false;
+        if (btnAcak) btnAcak.disabled = false;
+        if (labelTok) labelTok.textContent = 'Token Sesi Kuesioner (Wajib)';
+
+        const opt = sel.options[sel.selectedIndex];
+        if (!opt || !opt.value) {
+            display.innerHTML = '<span style="color: #EF4444; font-weight: 600;">Belum ada instrumen yang dipilih</span>';
+            return;
+        }
+        const chosenKelasId = kelasSel ? parseInt(kelasSel.value, 10) : 0;
+        const chosenKelasTxt = (chosenKelasId > 0 && kelasSel.options[kelasSel.selectedIndex])
+            ? kelasSel.options[kelasSel.selectedIndex].text
+            : (opt.dataset.kelasNama || 'Otomatis sesuai rombel pada master instrumen');
+        display.innerHTML = `<span style="color: #0D7A87; font-weight: 800;">${esc(chosenKelasTxt)}</span>`;
+
+        const existingTok = (opt.dataset.token || '').trim();
+        if (tokenInput) {
+            tokenInput.value = existingTok || randomAccessToken();
+        }
+    }
+
+    document.getElementById('btnOpenKueGenModal')?.addEventListener('click', () => {
+        populateKueGenModalSelects();
+        openAccessModal('modalKueGenerateMassal');
+    });
+    document.getElementById('kueGenIdSelect')?.addEventListener('change', updateKueGenTargetDisplay);
+    document.getElementById('kueGenKelasSelect')?.addEventListener('change', updateKueGenTargetDisplay);
+    document.getElementById('btnKueGenRandomToken')?.addEventListener('click', () => {
+        const inp = document.getElementById('kueGenTokenSesi');
+        if (inp && !inp.readOnly) inp.value = randomAccessToken();
     });
 
-    document.getElementById('btnUpdateToken')?.addEventListener('click', async () => {
-        const kueId = parseInt(document.getElementById('accessSelectKuesioner').value || '0', 10);
-        const clsId = parseInt(document.getElementById('accessFilterKelas').value || '0', 10);
-        if (!kueId) { Ilmuna.toast('warning', 'Pilih Instrumen', 'Pilih instrumen terlebih dahulu.'); return; }
-        const ok = await Ilmuna.confirm('info', 'Perbarui Token Sesi?', 'Sistem akan membuat token acak 6 karakter baru dan mewajibkan token saat login.');
+    document.getElementById('btnKueSubmitGenerate')?.addEventListener('click', async () => {
+        const btn = document.getElementById('btnKueSubmitGenerate');
+        const selVal = document.getElementById('kueGenIdSelect')?.value || '';
+        const kelasId = parseInt(document.getElementById('kueGenKelasSelect')?.value || '0', 10);
+        const userOpt = document.getElementById('kueGenUserOption')?.value || 'nis';
+        const passOpt = document.getElementById('kueGenPassOption')?.value || 'pin6';
+        const tokenSesi = (document.getElementById('kueGenTokenSesi')?.value || '').trim();
+
+        if (!selVal) {
+            Ilmuna.toast('warning', 'Pilih Instrumen', 'Silakan pilih instrumen kuesioner terlebih dahulu.');
+            return;
+        }
+
+        btn.disabled = true;
+        btn.innerHTML = '<iconify-icon icon="solar:restart-bold" class="ilmuna-spin" width="16"></iconify-icon> Memproses...';
+        try {
+            const res = await apiFetch({
+                action: 'generate_access',
+                ids_kuesioner: selVal,
+                kelas_id: kelasId,
+                user_option: userOpt,
+                pass_option: passOpt,
+                token_sesi: (selVal === 'all') ? '' : tokenSesi,
+            }, true);
+
+            if (!res || !res.success) {
+                Ilmuna.toast('error', 'Gagal Generate', (res && res.message) || 'Gagal generate tiket.');
+                return;
+            }
+            Ilmuna.toast('success', 'Berhasil Generate', res.message);
+            closeAccessModal('modalKueGenerateMassal');
+            if (res.data && res.data.stats) updateAccessKpis(res.data.stats);
+            if (selVal !== 'all') {
+                accessState.kuesioner_id = parseInt(selVal, 10) || 0;
+                populateAccessInstrumentSelect();
+            }
+            loadAccessList({ reset: true });
+        } catch (err) {
+            Ilmuna.toast('error', 'Koneksi Gagal', 'Koneksi bermasalah ke server.');
+        } finally {
+            btn.disabled = false;
+            btn.innerHTML = '<iconify-icon icon="solar:check-circle-bold" width="16"></iconify-icon> Generate Akses Sekarang';
+        }
+    });
+
+    // MODAL 6: UPDATE TOKEN SESI MASSAL
+    function syncKueUpdateTokenInput() {
+        const sel = document.getElementById('kueTokenTargetSelect');
+        const inp = document.getElementById('kueTokenInputBaru');
+        if (!sel || !inp) return;
+        const opt = sel.options[sel.selectedIndex];
+        const existingTok = opt ? (opt.dataset.token || '').trim() : '';
+        inp.value = existingTok || randomAccessToken();
+    }
+
+    document.getElementById('btnOpenKueUpdateToken')?.addEventListener('click', () => {
+        const sel = document.getElementById('kueTokenTargetSelect');
+        const source = state.allInstruments.length ? state.allInstruments : state.masterList;
+        if (sel) {
+            if (!source.length) {
+                sel.innerHTML = '<option value="">Belum ada instrumen kuesioner</option>';
+            } else {
+                sel.innerHTML = source.map(k => {
+                    const clsNames = (k.classes || []).map(c => c.nama_kelas).join(', ') || 'Semua Kelas';
+                    return `<option value="${k.id}" data-token="${esc(k.token_sesi || '')}">#${k.id} - [${esc(k.jenis_instrumen)}] ${esc(k.judul)} (${esc(clsNames)})</option>`;
+                }).join('');
+                if (accessState.kuesioner_id > 0 && source.some(k => parseInt(k.id, 10) === accessState.kuesioner_id)) {
+                    sel.value = String(accessState.kuesioner_id);
+                }
+            }
+            syncKueUpdateTokenInput();
+        }
+        openAccessModal('modalKueUpdateToken');
+    });
+
+    document.getElementById('kueTokenTargetSelect')?.addEventListener('change', syncKueUpdateTokenInput);
+    document.getElementById('btnKueAcakTokenMassal')?.addEventListener('click', () => {
+        const inp = document.getElementById('kueTokenInputBaru');
+        if (inp) inp.value = randomAccessToken();
+    });
+
+    document.getElementById('btnKueSaveUpdateToken')?.addEventListener('click', async () => {
+        const btn = document.getElementById('btnKueSaveUpdateToken');
+        const kueId = parseInt(document.getElementById('kueTokenTargetSelect')?.value || '0', 10);
+        const tokenBaru = (document.getElementById('kueTokenInputBaru')?.value || '').trim();
+        if (!kueId) {
+            Ilmuna.toast('warning', 'Pilih Instrumen', 'Pilih instrumen kuesioner sasaran.');
+            return;
+        }
+        btn.disabled = true;
+        try {
+            const res = await apiFetch({
+                action: 'update_access_token',
+                kuesioner_id: kueId,
+                token_baru: tokenBaru,
+            }, true);
+            if (!res || !res.success) {
+                Ilmuna.toast('error', 'Gagal Update Token', (res && res.message) || 'Gagal memperbarui token.');
+                return;
+            }
+            Ilmuna.toast('success', 'Token Diperbarui', res.message);
+            closeAccessModal('modalKueUpdateToken');
+            if (res.data && res.data.token) {
+                patchTokenForKuesionerInPlace(kueId, res.data.token);
+            }
+        } catch (err) {
+            Ilmuna.toast('error', 'Koneksi Gagal', 'Koneksi bermasalah ke server.');
+        } finally {
+            btn.disabled = false;
+        }
+    });
+
+    // ROW DELEGATED ACTIONS (COPY, UNFREEZE, VIOLATIONS, RESET, PRINT, MAIL, DELETE)
+    document.addEventListener('click', async (e) => {
+        const copyBtn = e.target.closest('.btn-kue-copy');
+        if (copyBtn) {
+            e.preventDefault();
+            const text = copyBtn.dataset.text || '';
+            if (text) {
+                try { await navigator.clipboard.writeText(text); } catch (_) {}
+                Ilmuna.toast('info', 'Tersalin', `Tersalin: ${text}`);
+            }
+            return;
+        }
+
+        const unfreezeBtn = e.target.closest('.btn-kue-unfreeze-row');
+        if (unfreezeBtn) {
+            e.preventDefault();
+            const uId = unfreezeBtn.dataset.id;
+            const uName = unfreezeBtn.dataset.name;
+            const ok = await Ilmuna.confirm('warning', 'Buka Kunci (Unfreeze)', `Buka kunci sesi kuesioner siswa "${uName}"? Siswa dapat login kembali dan langsung melanjutkan pengisian dengan jawaban tetap utuh.`, 'Buka Kunci & Izinkan Lanjut', 'Batal');
+            if (!ok) return;
+            try {
+                const res = await apiFetch({ action: 'unfreeze_access', id_akses: uId }, true);
+                if (!res || !res.success) {
+                    Ilmuna.toast('error', 'Gagal', (res && res.message) || 'Gagal membuka kunci.');
+                    return;
+                }
+                Ilmuna.toast('success', 'Kunci Dibuka', res.message);
+                if (res.data && res.data.stats) updateAccessKpis(res.data.stats);
+                if (res.data && res.data.row) patchSingleAccessRowInPlace(res.data.row);
+            } catch (_) {
+                Ilmuna.toast('error', 'Koneksi Gagal', 'Koneksi bermasalah ke server.');
+            }
+            return;
+        }
+
+        const violBtn = e.target.closest('.btn-kue-show-violations');
+        if (violBtn) {
+            e.preventDefault();
+            const vSiswaId = violBtn.dataset.siswa;
+            const vKueId = violBtn.dataset.kuesioner;
+            const vAksesId = violBtn.dataset.id;
+            const vName = violBtn.dataset.name;
+            document.getElementById('kueViolStudentName').textContent = vName;
+            document.getElementById('kueViolStudentSub').textContent = 'Memuat rekaman log audit keamanan Kiosk...';
+            const vTbody = document.getElementById('kueViolationLogsBody');
+            vTbody.innerHTML = '<tr><td colspan="6" style="text-align: center; padding: 24px; color: #64748B;"><iconify-icon icon="solar:restart-bold" class="ilmuna-spin" width="22"></iconify-icon> Memuat riwayat...</td></tr>';
+            const btnUnfNow = document.getElementById('btnKueViolUnfreezeNow');
+            if (btnUnfNow) btnUnfNow.dataset.idAkses = vAksesId || '';
+            openAccessModal('modalKueViolationLogs');
+
+            try {
+                const res = await apiFetch({ action: 'get_access_violations', id_siswa: vSiswaId, id_kuesioner: vKueId }, true);
+                if (!res || !res.success || !res.data) {
+                    vTbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:20px; color:#ef4444;">Gagal memuat log.</td></tr>';
+                    return;
+                }
+                const logs = res.data.logs || [];
+                document.getElementById('kueViolStudentSub').textContent = `Total Insiden Terdeteksi: ${logs.length} kali.`;
+                if (!logs.length) {
+                    vTbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:20px; color:#64748B;">Tidak ada catatan pelanggaran.</td></tr>';
+                    return;
+                }
+                vTbody.innerHTML = logs.map(l => `<tr>
+                    <td style="text-align: center; font-weight: 700; color: #EF4444;">#${esc(l.pelanggaran_ke)}</td>
+                    <td><strong style="color: #1E293B;">${esc(l.waktu_kejadian)}</strong></td>
+                    <td><span class="ilmuna-badge ilmuna-badge--rose" style="font-size: 11px;"><iconify-icon icon="solar:danger-triangle-bold"></iconify-icon> ${esc(l.jenis_pelanggaran)}</span></td>
+                    <td style="color: #475569;">${esc(l.keterangan || '-')}</td>
+                    <td style="text-align: center; font-weight: 600; color: #D97706;">${l.sisa_waktu_detik ? esc(l.sisa_waktu_detik) + 's' : '-'}</td>
+                    <td style="font-size: 11px; color: #64748B;">${esc(l.ip_address || '-')}</td>
+                </tr>`).join('');
+            } catch (_) {
+                vTbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:20px; color:#ef4444;">Kesalahan jaringan.</td></tr>';
+            }
+            return;
+        }
+
+        const resetBtn = e.target.closest('.btn-kue-reset-row');
+        if (resetBtn) {
+            e.preventDefault();
+            const sId = resetBtn.dataset.id;
+            const sName = resetBtn.dataset.name;
+            const ok = await Ilmuna.confirm('error', 'Reset Total Status Siswa', `Reset total status kuesioner siswa "${sName}" ke status Belum Mulai? Jawaban & sesi sebelumnya akan dibersihkan.`, 'Reset Total ke Awal', 'Batal');
+            if (!ok) return;
+            try {
+                const res = await apiFetch({ action: 'reset_access', id_akses: sId, status_baru: 'Belum Mulai' }, true);
+                if (!res || !res.success) {
+                    Ilmuna.toast('error', 'Gagal', (res && res.message) || 'Gagal reset status.');
+                    return;
+                }
+                Ilmuna.toast('success', 'Status Direset', res.message);
+                if (res.data && res.data.stats) updateAccessKpis(res.data.stats);
+                if (res.data && res.data.row) patchSingleAccessRowInPlace(res.data.row);
+            } catch (_) {
+                Ilmuna.toast('error', 'Koneksi Gagal', 'Koneksi bermasalah ke server.');
+            }
+            return;
+        }
+
+        const delBtn = e.target.closest('.btn-kue-delete-row');
+        if (delBtn) {
+            e.preventDefault();
+            const dId = delBtn.dataset.id;
+            const dName = delBtn.dataset.name;
+            const ok = await Ilmuna.confirm('error', 'Hapus Tiket Akses', `Hapus tiket akses kuesioner untuk siswa "${dName}"?`, 'Hapus Tiket', 'Batal');
+            if (!ok) return;
+            try {
+                const res = await apiFetch({ action: 'delete_access', id_akses: dId }, true);
+                if (!res || !res.success) {
+                    Ilmuna.toast('error', 'Gagal', (res && res.message) || 'Gagal menghapus tiket.');
+                    return;
+                }
+                Ilmuna.toast('success', 'Tiket Dihapus', res.message);
+                if (res.data && res.data.stats) updateAccessKpis(res.data.stats);
+                removeAccessRowInPlace(dId);
+            } catch (_) {
+                Ilmuna.toast('error', 'Koneksi Gagal', 'Koneksi bermasalah ke server.');
+            }
+            return;
+        }
+
+        const printSingleBtn = e.target.closest('.btn-kue-print-single');
+        if (printSingleBtn) {
+            e.preventDefault();
+            previewAndPrintKueCards([printSingleBtn.dataset.row]);
+            return;
+        }
+
+        const sendEmailBtn = e.target.closest('.btn-kue-send-card-email');
+        if (sendEmailBtn) {
+            e.preventDefault();
+            const sId = sendEmailBtn.dataset.id;
+            const sName = sendEmailBtn.dataset.name;
+            const sEmail = sendEmailBtn.dataset.email;
+            if (!sEmail) {
+                Ilmuna.toast('warning', 'Gmail Belum Terdaftar', `Siswa "${sName}" belum memiliki alamat Gmail terdaftar di profil siswa.`);
+                return;
+            }
+            const ok = await Ilmuna.confirm('info', 'Kirim Kartu ke Gmail', `Kirimkan berkas PDF Kartu Peserta Kuesioner (A5) ke Gmail "${sEmail}" (${sName})?`, 'Kirim Sekarang', 'Batal');
+            if (!ok) return;
+            Ilmuna.toast('info', 'Mengirim Email', `Sedang memproses & mengirim kartu ke ${sEmail}...`);
+            try {
+                const res = await apiFetch({ action: 'send_access_kartu_email', id_akses: sId }, true);
+                if (!res || !res.success) {
+                    Ilmuna.toast('error', 'Gagal Mengirim', (res && res.message) || 'Gagal mengirim email.');
+                    return;
+                }
+                if (res.data && res.data.pdf_warning) {
+                    Ilmuna.toast('warning', 'Terkirim Tanpa PDF', res.message);
+                } else {
+                    Ilmuna.toast('success', 'Email Terkirim', res.message || 'Kartu peserta PDF A5 berhasil dikirimkan ke Gmail siswa!');
+                }
+            } catch (_) {
+                Ilmuna.toast('error', 'Koneksi Gagal', 'Koneksi bermasalah ke server.');
+            }
+        }
+    });
+
+    document.getElementById('btnKueViolUnfreezeNow')?.addEventListener('click', async function () {
+        const idAkses = parseInt(this.dataset.idAkses || '0', 10);
+        if (!idAkses) return;
+        this.disabled = true;
+        try {
+            const res = await apiFetch({ action: 'unfreeze_access', id_akses: idAkses }, true);
+            if (!res || !res.success) {
+                Ilmuna.toast('error', 'Gagal', (res && res.message) || 'Gagal membuka kunci.');
+                return;
+            }
+            Ilmuna.toast('success', 'Kunci Dibuka', res.message);
+            closeAccessModal('modalKueViolationLogs');
+            if (res.data && res.data.stats) updateAccessKpis(res.data.stats);
+            if (res.data && res.data.row) patchSingleAccessRowInPlace(res.data.row);
+        } catch (_) {
+            Ilmuna.toast('error', 'Koneksi Gagal', 'Koneksi bermasalah ke server.');
+        } finally {
+            this.disabled = false;
+        }
+    });
+
+    // CHECKBOX SELECTION & FLOATING BULK ACTIONS BAR
+    document.getElementById('checkAllKueAccessRows')?.addEventListener('change', (e) => {
+        const checked = e.target.checked;
+        document.querySelectorAll('#accessTableBody .kue-access-cb').forEach(cb => {
+            cb.checked = checked;
+            const tr = cb.closest('tr');
+            if (checked) { accessState.selectedRows.add(cb.value); if (tr) tr.classList.add('is-selected'); }
+            else { accessState.selectedRows.delete(cb.value); if (tr) tr.classList.remove('is-selected'); }
+        });
+        updateAccessBulkBar();
+    });
+
+    document.addEventListener('change', (e) => {
+        const rowCb = e.target.closest('.kue-access-cb');
+        if (rowCb) {
+            const tr = rowCb.closest('tr');
+            if (rowCb.checked) { accessState.selectedRows.add(rowCb.value); if (tr) tr.classList.add('is-selected'); }
+            else { accessState.selectedRows.delete(rowCb.value); if (tr) tr.classList.remove('is-selected'); }
+            syncAccessCheckAllBox();
+            updateAccessBulkBar();
+        }
+    });
+
+    function clearKueAccessSelection() {
+        accessState.selectedRows.clear();
+        const checkAll = document.getElementById('checkAllKueAccessRows');
+        if (checkAll) checkAll.checked = false;
+        document.querySelectorAll('#accessTableBody .kue-access-cb').forEach(cb => {
+            cb.checked = false;
+            const tr = cb.closest('tr');
+            if (tr) tr.classList.remove('is-selected');
+        });
+        updateAccessBulkBar();
+    }
+
+    document.getElementById('btnKueBulkCancel')?.addEventListener('click', clearKueAccessSelection);
+
+    document.getElementById('btnKueBulkUnfreeze')?.addEventListener('click', async () => {
+        if (accessState.selectedRows.size === 0) return;
+        const ok = await Ilmuna.confirm('warning', 'Buka Kunci Massal', `Buka kunci (Unfreeze) untuk ${accessState.selectedRows.size} siswa terpilih?`, 'Buka Kunci & Izinkan Lanjut', 'Batal');
         if (!ok) return;
-        const r = await apiFetch({ action: 'update_access_token', kuesioner_id: kueId, kelas_id: clsId }, true);
-        if (r.success) { Ilmuna.toast('success', 'Token Diperbarui', r.message); loadAccessList(); loadMasterList(); }
+        try {
+            const res = await apiFetch({
+                action: 'bulk_access_action',
+                bulk_action_type: 'unfreeze',
+                selected_ids: JSON.stringify(Array.from(accessState.selectedRows)),
+            }, true);
+            if (!res || !res.success) {
+                Ilmuna.toast('error', 'Gagal', (res && res.message) || 'Gagal unfreeze massal.');
+                return;
+            }
+            Ilmuna.toast('success', 'Berhasil', res.message);
+            clearKueAccessSelection();
+            if (res.data && res.data.stats) updateAccessKpis(res.data.stats);
+            if (res.data && Array.isArray(res.data.rows)) {
+                res.data.rows.forEach(r => patchSingleAccessRowInPlace(r));
+            }
+        } catch (_) {
+            Ilmuna.toast('error', 'Koneksi Gagal', 'Koneksi bermasalah ke server.');
+        }
     });
 
-    document.getElementById('btnPrintCards')?.addEventListener('click', () => {
-        const kueId = parseInt(document.getElementById('accessSelectKuesioner').value || '0', 10);
-        const clsId = parseInt(document.getElementById('accessFilterKelas').value || '0', 10);
-        if (!kueId) { Ilmuna.toast('warning', 'Pilih Instrumen', 'Pilih instrumen terlebih dahulu.'); return; }
-        window.open(`${API_URL}?action=print_access_cards&kuesioner_id=${kueId}&kelas_id=${clsId}`, '_blank');
+    document.getElementById('btnKueBulkDelete')?.addEventListener('click', async () => {
+        if (accessState.selectedRows.size === 0) return;
+        const ok = await Ilmuna.confirm('error', 'Hapus Tiket Massal', `Hapus tiket akses kuesioner untuk ${accessState.selectedRows.size} siswa terpilih secara permanen?`, 'Hapus Permanen', 'Batal');
+        if (!ok) return;
+        try {
+            const res = await apiFetch({
+                action: 'bulk_access_action',
+                bulk_action_type: 'delete',
+                selected_ids: JSON.stringify(Array.from(accessState.selectedRows)),
+            }, true);
+            if (!res || !res.success) {
+                Ilmuna.toast('error', 'Gagal', (res && res.message) || 'Gagal menghapus massal.');
+                return;
+            }
+            Ilmuna.toast('success', 'Terhapus', res.message);
+            clearKueAccessSelection();
+            if (res.data && res.data.stats) updateAccessKpis(res.data.stats);
+            if (res.data && Array.isArray(res.data.deleted_ids)) {
+                res.data.deleted_ids.forEach(id => removeAccessRowInPlace(id));
+            }
+        } catch (_) {
+            Ilmuna.toast('error', 'Koneksi Gagal', 'Koneksi bermasalah ke server.');
+        }
     });
+
+    document.getElementById('btnKueBulkSendEmail')?.addEventListener('click', () => {
+        if (accessState.selectedRows.size === 0) return;
+        openKueBulkSendKartuModal(Array.from(accessState.selectedRows));
+    });
+
+    // MODAL 7: PRATINJAU & CETAK KARTU PESERTA (2-KOLOM A4)
+    function buildKueCardHtml(r) {
+        if (!r) return '';
+        const namaSiswa = r.nama_siswa || r.nama_lengkap || 'Peserta';
+        const photoHtml = r.foto
+            ? `<img src="../../${esc(r.foto)}" alt="${esc(namaSiswa)}">`
+            : '<div style="font-size: 28px; color: #CBD5E1; margin-top: 15px;"><iconify-icon icon="solar:user-bold"></iconify-icon></div><span style="font-size: 10px; color: #94A3B8;">3x4 Foto</span>';
+        const jenisUpper = String(r.jenis_instrumen || 'Kuesioner').toUpperCase();
+
+        return '<div class="ilmuna-exam-card">' +
+            `<div class="ilmuna-exam-card__header"><div class="ilmuna-exam-card__logo"><iconify-icon icon="solar:diploma-bold"></iconify-icon></div><div class="ilmuna-exam-card__titles"><h4 class="ilmuna-exam-card__inst">ILMUNA LEARN — KARTU PESERTA EXAM</h4><div class="ilmuna-exam-card__type">${esc(jenisUpper)} (EXAM BROWSER) &bull; TAHUN ${esc(r.tahun_pelajaran || '2026/2027')}</div></div></div>` +
+            `<div class="ilmuna-exam-card__main"><div class="ilmuna-exam-card__photo">${photoHtml}</div><div class="ilmuna-exam-card__details">` +
+                `<div class="ilmuna-exam-card__row"><span class="ilmuna-exam-card__label">No. Peserta:</span><span class="ilmuna-exam-card__val" style="color: #0D7A87; font-family: monospace;">${esc(r.nomor_peserta)}</span></div>` +
+                `<div class="ilmuna-exam-card__row"><span class="ilmuna-exam-card__label">Nama Siswa:</span><span class="ilmuna-exam-card__val">${esc(namaSiswa)}</span></div>` +
+                `<div class="ilmuna-exam-card__row"><span class="ilmuna-exam-card__label">NIS / NISN:</span><span class="ilmuna-exam-card__val">${esc((r.nis || '-') + ' / ' + (r.nisn || '-'))}</span></div>` +
+                `<div class="ilmuna-exam-card__row"><span class="ilmuna-exam-card__label">Rombel Kelas:</span><span class="ilmuna-exam-card__val">${esc(r.nama_kelas)}</span></div>` +
+                `<div class="ilmuna-exam-card__row"><span class="ilmuna-exam-card__label">Mata Pelajaran:</span><span class="ilmuna-exam-card__val">${esc(r.nama_mata_pelajaran || 'Umum')}</span></div>` +
+                `<div class="ilmuna-exam-card__row"><span class="ilmuna-exam-card__label">Instrumen:</span><span class="ilmuna-exam-card__val">${esc(r.judul_kuesioner || r.judul_asesmen)}</span></div>` +
+            '</div></div>' +
+            `<div class="ilmuna-exam-card__cred-box"><div class="ilmuna-exam-card__cred-item" style="flex: 1;"><small>Username Login Exam</small><span>@${esc(r.username_ujian)}</span></div><div class="ilmuna-exam-card__cred-item" style="flex: 1; border-left: 1.5px dashed #52B2DC; padding-left: 12px;"><small>Password / PIN Exam</small><span style="color: #0D7A87;">${esc(r.password_ujian)}</span></div></div>` +
+            '<div class="ilmuna-exam-card__footer"><div>* Wajib login melalui APK Ilmuna Exam Browser &amp; Token Sesi dari pengawas. Pengisian bersifat anonim.</div><div class="ilmuna-exam-card__sign"><span>Proktor / Pengawas</span><div class="ilmuna-exam-card__sign-line"></div></div></div>' +
+        '</div>';
+    }
+
+    function previewAndPrintKueCards(rowIds) {
+        let targets = [];
+        if (rowIds && rowIds.length > 0) {
+            targets = rowIds.map(id => accessState.rowMap.get(id)).filter(Boolean);
+        } else {
+            targets = accessState.loadedRows;
+        }
+        if (!targets || targets.length === 0) {
+            Ilmuna.toast('warning', 'Data Kosong', 'Tidak ada data kartu yang dapat dicetak.');
+            return;
+        }
+        const cardsHtml = targets.map(r => buildKueCardHtml(r)).join('');
+        document.getElementById('kuePrintPreviewWrap').innerHTML = cardsHtml;
+        document.getElementById('kuePrintCardsList').innerHTML = cardsHtml;
+        openAccessModal('modalKuePrintCards');
+    }
+
+    document.getElementById('btnKueTriggerPrintAll')?.addEventListener('click', () => previewAndPrintKueCards(null));
+    document.getElementById('btnKueBulkPrint')?.addEventListener('click', () => {
+        if (accessState.selectedRows.size === 0) return;
+        previewAndPrintKueCards(Array.from(accessState.selectedRows));
+    });
+    document.getElementById('btnKueExecPrint')?.addEventListener('click', () => window.print());
+    document.getElementById('btnKueExecPrintFoot')?.addEventListener('click', () => window.print());
+
+    // MODAL 8: KEBIJAKAN KEAMANAN EXAM BROWSER
+    document.getElementById('btnOpenKueExambroSettings')?.addEventListener('click', async () => {
+        openAccessModal('modalKueExambroSettings');
+        try {
+            const res = await apiFetch({ action: 'get_exambro_settings' }, true);
+            if (res && res.success && res.data) {
+                const d = res.data;
+                document.getElementById('kueSetWajibExambro').checked = (d.wajib_exambro == 1);
+                document.getElementById('kueSetBlokirScreenshot').checked = (d.blokir_screenshot == 1);
+                document.getElementById('kueSetBlokirCopyPaste').checked = (d.blokir_copy_paste == 1);
+                document.getElementById('kueSetAutoFreeze').checked = (d.auto_freeze_on_leave == 1);
+                document.getElementById('kueSetAutoLogout').checked = (d.auto_logout_on_leave == 1);
+                document.getElementById('kueSetButuhBukaManual').checked = (d.butuh_buka_manual_admin == 1);
+                document.getElementById('kueSetMaksToleransi').value = d.maks_toleransi_pelanggaran ?? 3;
+                document.getElementById('kueSetPinPengawas').value = d.pin_pengawas_kiosk || '123456';
+            }
+        } catch (_) {}
+    });
+
+    document.getElementById('btnKueSaveExambroSettings')?.addEventListener('click', async () => {
+        const btn = document.getElementById('btnKueSaveExambroSettings');
+        btn.disabled = true;
+        btn.innerHTML = '<iconify-icon icon="solar:restart-bold" class="ilmuna-spin" width="16"></iconify-icon> Menyimpan...';
+        try {
+            const res = await apiFetch({
+                action: 'save_exambro_settings',
+                wajib_exambro: document.getElementById('kueSetWajibExambro').checked ? 1 : 0,
+                blokir_screenshot: document.getElementById('kueSetBlokirScreenshot').checked ? 1 : 0,
+                blokir_copy_paste: document.getElementById('kueSetBlokirCopyPaste').checked ? 1 : 0,
+                auto_freeze_on_leave: document.getElementById('kueSetAutoFreeze').checked ? 1 : 0,
+                auto_logout_on_leave: document.getElementById('kueSetAutoLogout').checked ? 1 : 0,
+                butuh_buka_manual_admin: document.getElementById('kueSetButuhBukaManual').checked ? 1 : 0,
+                maks_toleransi_pelanggaran: document.getElementById('kueSetMaksToleransi').value,
+                pin_pengawas_kiosk: document.getElementById('kueSetPinPengawas').value,
+            }, true);
+            if (!res || !res.success) {
+                Ilmuna.toast('error', 'Gagal Menyimpan', (res && res.message) || 'Gagal menyimpan kebijakan.');
+                return;
+            }
+            Ilmuna.toast('success', 'Tersimpan', res.message);
+            closeAccessModal('modalKueExambroSettings');
+        } catch (_) {
+            Ilmuna.toast('error', 'Koneksi Gagal', 'Koneksi bermasalah ke server.');
+        } finally {
+            btn.disabled = false;
+            btn.innerHTML = '<iconify-icon icon="solar:check-circle-bold" width="16"></iconify-icon> Simpan Kebijakan';
+        }
+    });
+
+    // DOWNLOAD DAFTAR TOKEN PDF (DIRECT BLOB DOWNLOAD + HTML PRINT FALLBACK)
+    function openKuePrintWindow(htmlContent) {
+        try {
+            const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
+            const blobUrl = URL.createObjectURL(blob);
+            const win = window.open(blobUrl, '_blank');
+            if (win) {
+                win.focus();
+                setTimeout(() => { try { URL.revokeObjectURL(blobUrl); } catch (_) {} }, 180000);
+                return;
+            }
+        } catch (_) {}
+
+        let iframe = document.getElementById('ilmunaKueHiddenPrintFrame');
+        if (!iframe) {
+            iframe = document.createElement('iframe');
+            iframe.id = 'ilmunaKueHiddenPrintFrame';
+            iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:1px;height:1px;border:none;opacity:0.01;';
+            document.body.appendChild(iframe);
+        }
+        const doc = iframe.contentWindow.document;
+        doc.open();
+        doc.write(htmlContent);
+        doc.close();
+        setTimeout(() => {
+            try { iframe.contentWindow.focus(); iframe.contentWindow.print(); } catch (_) {}
+        }, 500);
+    }
+
+    async function downloadKueTokenPdfBlob(customKueId) {
+        const kueId = (customKueId !== undefined && customKueId !== null) ? parseInt(customKueId, 10) : (accessState.kuesioner_id || 0);
+        Ilmuna.toast('info', 'Menyiapkan PDF', 'Sedang menyiapkan berkas PDF Daftar Token Sesi Kuesioner...');
+
+        const fd = new FormData();
+        fd.append('action', 'download_access_token_pdf');
+        if (kueId > 0) fd.append('kuesioner_id', String(kueId));
+        if (accessState.kelas_id > 0) fd.append('kelas_id', String(accessState.kelas_id));
+        if (accessState.jenis && accessState.jenis !== 'all') fd.append('jenis', accessState.jenis);
+
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 120000);
+        try {
+            const res = await fetch(API_URL, {
+                method: 'POST',
+                body: fd,
+                credentials: 'same-origin',
+                headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                signal: controller.signal,
+            });
+            clearTimeout(timeoutId);
+            const ct = res.headers.get('content-type') || '';
+            if (ct.includes('application/json')) {
+                const data = await res.json();
+                if (data && data.fallback === 'html_print' && data.html) {
+                    openKuePrintWindow(data.html);
+                    Ilmuna.toast('info', 'Pratinjau Cetak', 'Membuka dokumen token... Pilih "Simpan sebagai PDF" atau printer Anda.');
+                    return;
+                }
+                throw new Error((data && data.message) || 'Gagal memproses berkas PDF.');
+            }
+            if (!res.ok) throw new Error(`Gagal mengunduh PDF token (HTTP ${res.status}).`);
+
+            const blob = await res.blob();
+            const blobUrl = window.URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.style.display = 'none';
+            a.href = blobUrl;
+            const timeTag = new Date().toISOString().slice(0, 10);
+            a.download = `Daftar_Token_KUESIONER_${kueId > 0 ? 'ID' + kueId + '_' : ''}${timeTag}.pdf`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(() => window.URL.revokeObjectURL(blobUrl), 2500);
+            Ilmuna.toast('success', 'Berhasil', 'Berkas PDF Daftar Token Sesi Kuesioner berhasil diunduh!');
+        } catch (err) {
+            clearTimeout(timeoutId);
+            if (err && err.name === 'AbortError') {
+                Ilmuna.toast('error', 'Timeout', 'Waktu pembuatan PDF habis (120 detik).');
+            } else {
+                Ilmuna.toast('error', 'Gagal PDF', err.message || 'Terjadi masalah saat membuat berkas PDF token.');
+            }
+        }
+    }
+
+    document.getElementById('btnKueDownloadTokenPdf')?.addEventListener('click', () => downloadKueTokenPdfBlob(accessState.kuesioner_id || 0));
+    document.getElementById('btnKueDownloadTokenFromModal')?.addEventListener('click', () => {
+        const selId = parseInt(document.getElementById('kueTokenTargetSelect')?.value || '0', 10);
+        downloadKueTokenPdfBlob(selId);
+    });
+
+    // MODAL 10: KIRIM MASSAL KARTU PESERTA KE GMAIL (LIVE QUEUE ANTI-TIMEOUT)
+    const kueBulkSendState = {
+        targets: [],
+        isRunning: false,
+        stopRequested: false,
+        customSelectedIds: null,
+    };
+
+    const kueBulkJenisEl   = document.getElementById('kueBulkSendJenis');
+    const kueBulkKelasEl   = document.getElementById('kueBulkSendKelas');
+    const kueBulkInstrEl   = document.getElementById('kueBulkSendInstrumen');
+    const btnStartKueBulk  = document.getElementById('btnStartKueBulkSendKartu');
+    const btnStartKueTxt   = document.getElementById('btnStartKueBulkSendText');
+    const btnStopKueBulk   = document.getElementById('btnStopKueBulkSendKartu');
+    const btnCloseKueBulk  = document.getElementById('btnCloseKueBulkSendKartu');
+
+    function populateKueBulkSendInstrOptions() {
+        if (!kueBulkInstrEl) return;
+        const jenis = kueBulkJenisEl ? kueBulkJenisEl.value : 'all';
+        const kelasId = kueBulkKelasEl ? parseInt(kueBulkKelasEl.value, 10) : 0;
+        const source = state.allInstruments.length ? state.allInstruments : state.masterList;
+        const filtered = source.filter(k => {
+            if (jenis !== 'all' && k.jenis_instrumen !== jenis) return false;
+            if (kelasId > 0 && !(k.classes || []).some(c => parseInt(c.id_kelas, 10) === kelasId)) return false;
+            return true;
+        });
+        kueBulkInstrEl.innerHTML = `<option value="0">Semua Instrumen (${filtered.length} paket tersedia)</option>` +
+            filtered.map(k => `<option value="${k.id}">#${k.id} - [${esc(k.jenis_instrumen)}] ${esc(k.judul)}</option>`).join('');
+    }
+
+    async function refreshKueBulkSendPreview() {
+        const elTotal   = document.getElementById('kueBulkStatTotal');
+        const elValid   = document.getElementById('kueBulkStatValid');
+        const elMissing = document.getElementById('kueBulkStatMissing');
+        const elMissBox = document.getElementById('kueBulkSendMissingBox');
+        const elBreak   = document.getElementById('kueBulkSendTypeBreakdown');
+
+        if (elTotal) elTotal.textContent = '...';
+        if (elValid) elValid.textContent = '...';
+        if (elMissing) elMissing.textContent = '...';
+        if (btnStartKueBulk) btnStartKueBulk.disabled = true;
+        if (btnStartKueTxt) btnStartKueTxt.textContent = 'Memuat target...';
+
+        const payload = { action: 'preview_bulk_send_access_kartu' };
+        if (kueBulkSendState.customSelectedIds && kueBulkSendState.customSelectedIds.length > 0) {
+            payload.selected_ids = JSON.stringify(kueBulkSendState.customSelectedIds);
+        } else {
+            payload.jenis = kueBulkJenisEl ? kueBulkJenisEl.value : 'all';
+            payload.id_kelas = kueBulkKelasEl ? kueBulkKelasEl.value : '0';
+            payload.id_kuesioner = kueBulkInstrEl ? kueBulkInstrEl.value : '0';
+        }
+
+        try {
+            const res = await apiFetch(payload, true);
+            if (!res || !res.success || !res.data) {
+                kueBulkSendState.targets = [];
+                if (elTotal) elTotal.textContent = '0';
+                if (elValid) elValid.textContent = '0';
+                if (elMissing) elMissing.textContent = '0';
+                if (btnStartKueTxt) btnStartKueTxt.textContent = 'Mulai Kirim ke Gmail';
+                Ilmuna.toast('error', 'Gagal', (res && res.message) || 'Gagal memuat target pengiriman.');
+                return;
+            }
+            const d = res.data;
+            kueBulkSendState.targets = Array.isArray(d.targets) ? d.targets : [];
+            if (elTotal) elTotal.textContent = Number(d.total_tickets || 0).toLocaleString('id-ID');
+            if (elValid) elValid.textContent = Number(d.valid_email_count || 0).toLocaleString('id-ID');
+            if (elMissing) elMissing.textContent = Number(d.missing_email_count || 0).toLocaleString('id-ID');
+
+            if (elBreak) {
+                const cb = d.counts_by_jenis || {};
+                const parts = [];
+                if (cb.Kuesioner > 0) parts.push(`<strong>Kuesioner:</strong> ${cb.Kuesioner}`);
+                if (cb.Angket > 0) parts.push(`<strong>Angket:</strong> ${cb.Angket}`);
+                if (cb.Survey > 0) parts.push(`<strong>Survey:</strong> ${cb.Survey}`);
+                if (parts.length) {
+                    elBreak.innerHTML = 'Rincian siap kirim &mdash; ' + parts.join(' &bull; ');
+                    elBreak.style.display = 'block';
+                } else {
+                    elBreak.style.display = 'none';
+                }
+            }
+
+            if (elMissBox) {
+                if ((d.missing_email_count || 0) > 0) {
+                    const samples = (d.missing_samples && d.missing_samples.length)
+                        ? ': ' + d.missing_samples.map(esc).join(', ') + (d.missing_email_count > d.missing_samples.length ? ', dst.' : '.')
+                        : '.';
+                    elMissBox.innerHTML = `<strong>Perhatian:</strong> ${d.missing_email_count} tiket akan dilewati karena profil siswa belum memiliki alamat Gmail valid${samples}`;
+                    elMissBox.style.display = 'block';
+                } else {
+                    elMissBox.style.display = 'none';
+                }
+            }
+
+            const validCnt = kueBulkSendState.targets.length;
+            if (btnStartKueBulk) btnStartKueBulk.disabled = (validCnt === 0 || kueBulkSendState.isRunning);
+            if (btnStartKueTxt) {
+                btnStartKueTxt.textContent = validCnt > 0 ? `Kirim Sekarang (${validCnt} Gmail)` : 'Tidak Ada Target Gmail Valid';
+            }
+        } catch (_) {
+            kueBulkSendState.targets = [];
+            if (btnStartKueBulk) btnStartKueBulk.disabled = true;
+            if (btnStartKueTxt) btnStartKueTxt.textContent = 'Gagal Memuat Target';
+            Ilmuna.toast('error', 'Koneksi Gagal', 'Koneksi bermasalah saat memuat daftar target email.');
+        }
+    }
+
+    function openKueBulkSendKartuModal(customIds) {
+        if (kueBulkSendState.isRunning) {
+            openAccessModal('modalKueBulkSendKartu');
+            return;
+        }
+        const filterCtrl = document.getElementById('kueBulkSendFilterControls');
+        const selBanner  = document.getElementById('kueBulkSendSelectionBanner');
+        const selText    = document.getElementById('kueBulkSendSelectionText');
+        const progWrap   = document.getElementById('kueBulkSendProgressWrap');
+        const relayWarn  = document.getElementById('kueBulkSendRelayWarnBox');
+
+        if (progWrap) progWrap.style.display = 'none';
+        if (relayWarn) relayWarn.style.display = 'none';
+
+        if (Array.isArray(customIds) && customIds.length > 0) {
+            kueBulkSendState.customSelectedIds = customIds;
+            if (filterCtrl) filterCtrl.style.display = 'none';
+            if (selBanner) selBanner.style.display = 'flex';
+            if (selText) selText.innerHTML = `Mengirim <strong>${customIds.length} tiket terpilih</strong> dari tabel.`;
+        } else {
+            kueBulkSendState.customSelectedIds = null;
+            if (filterCtrl) filterCtrl.style.display = 'block';
+            if (selBanner) selBanner.style.display = 'none';
+            if (kueBulkJenisEl) kueBulkJenisEl.value = accessState.jenis || 'all';
+            if (kueBulkKelasEl) kueBulkKelasEl.value = accessState.kelas_id > 0 ? String(accessState.kelas_id) : '0';
+            populateKueBulkSendInstrOptions();
+            if (kueBulkInstrEl && accessState.kuesioner_id > 0) {
+                if (kueBulkInstrEl.querySelector(`option[value="${accessState.kuesioner_id}"]`)) {
+                    kueBulkInstrEl.value = String(accessState.kuesioner_id);
+                }
+            }
+        }
+        openAccessModal('modalKueBulkSendKartu');
+        refreshKueBulkSendPreview();
+    }
+
+    document.getElementById('btnOpenKueBulkSendKartu')?.addEventListener('click', () => openKueBulkSendKartuModal(null));
+    document.getElementById('btnKueBulkSwitchToFilter')?.addEventListener('click', () => {
+        if (!kueBulkSendState.isRunning) openKueBulkSendKartuModal(null);
+    });
+    kueBulkJenisEl?.addEventListener('change', () => {
+        if (kueBulkSendState.isRunning) return;
+        populateKueBulkSendInstrOptions();
+        refreshKueBulkSendPreview();
+    });
+    kueBulkKelasEl?.addEventListener('change', () => {
+        if (kueBulkSendState.isRunning) return;
+        populateKueBulkSendInstrOptions();
+        refreshKueBulkSendPreview();
+    });
+    kueBulkInstrEl?.addEventListener('change', () => {
+        if (!kueBulkSendState.isRunning) refreshKueBulkSendPreview();
+    });
+
+    btnStopKueBulk?.addEventListener('click', () => {
+        if (!kueBulkSendState.isRunning) return;
+        kueBulkSendState.stopRequested = true;
+        btnStopKueBulk.disabled = true;
+        const lbl = document.getElementById('kueBulkSendProgressLabel');
+        if (lbl) lbl.textContent = 'Menghentikan setelah pengiriman saat ini selesai...';
+    });
+
+    btnStartKueBulk?.addEventListener('click', async () => {
+        if (kueBulkSendState.isRunning || !kueBulkSendState.targets.length) return;
+        const total = kueBulkSendState.targets.length;
+        const ok = await Ilmuna.confirm('info', 'Konfirmasi Kirim Massal Gmail', `Mulai kirim berkas PDF A5 Kartu Peserta ke ${total} alamat Gmail siswa secara bertahap? Jangan tutup halaman sampai proses selesai.`, `Mulai Kirim (${total})`, 'Batal');
+        if (!ok) return;
+
+        kueBulkSendState.isRunning = true;
+        kueBulkSendState.stopRequested = false;
+
+        const progWrap  = document.getElementById('kueBulkSendProgressWrap');
+        const progBar   = document.getElementById('kueBulkSendProgressBar');
+        const progPct   = document.getElementById('kueBulkSendProgressPct');
+        const progLbl   = document.getElementById('kueBulkSendProgressLabel');
+        const elOk      = document.getElementById('kueBulkSentOk');
+        const elFail    = document.getElementById('kueBulkSentFail');
+        const elLeft    = document.getElementById('kueBulkSentLeft');
+        const elQuota   = document.getElementById('kueBulkQuotaBadge');
+        const logList   = document.getElementById('kueBulkSendLogList');
+        const relayWarn = document.getElementById('kueBulkSendRelayWarnBox');
+
+        if (progWrap) progWrap.style.display = 'block';
+        if (progBar) progBar.style.width = '0%';
+        if (progPct) progPct.textContent = '0%';
+        if (elOk) elOk.textContent = '0';
+        if (elFail) elFail.textContent = '0';
+        if (elLeft) elLeft.textContent = String(total);
+        if (logList) logList.innerHTML = '';
+        if (relayWarn) relayWarn.style.display = 'none';
+
+        btnStartKueBulk.disabled = true;
+        if (btnStopKueBulk) { btnStopKueBulk.style.display = 'inline-flex'; btnStopKueBulk.disabled = false; }
+        if (btnCloseKueBulk) btnCloseKueBulk.disabled = true;
+        if (kueBulkJenisEl) kueBulkJenisEl.disabled = true;
+        if (kueBulkKelasEl) kueBulkKelasEl.disabled = true;
+        if (kueBulkInstrEl) kueBulkInstrEl.disabled = true;
+
+        let okCount = 0;
+        let failCount = 0;
+        let pdfWarnShown = false;
+        const queue = kueBulkSendState.targets.slice();
+
+        function appendKueLogItem(item, status, detailMsg) {
+            if (!logList) return;
+            const badgeColor = status === 'ok' ? '#059669' : (status === 'warn' ? '#D97706' : '#DC2626');
+            const badgeBg    = status === 'ok' ? '#ECFDF5' : (status === 'warn' ? '#FEF3C7' : '#FEF2F2');
+            const statusTxt  = status === 'ok' ? 'PDF A5 Terkirim' : (status === 'warn' ? 'Terkirim (Tanpa PDF)' : 'Gagal');
+            const rowEl = document.createElement('div');
+            rowEl.style.cssText = 'background:#FFFFFF;border:1px solid #E2E8F0;border-radius:8px;padding:7px 10px;font-size:11.5px;display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;';
+            rowEl.innerHTML =
+                `<div style="min-width:0;flex:1;">
+                    <div style="font-weight:700;color:#1D3B5E;word-break:break-word;">${esc(item.nama_siswa)} <span style="font-weight:500;color:#64748B;">(${esc(item.nama_kelas)})</span></div>
+                    <div style="font-size:11px;color:#475569;word-break:break-all;">${esc(item.gmail)} &bull; <span style="color:#0D7A87;font-weight:700;">${esc(item.jenis_label)}</span></div>
+                    ${detailMsg ? `<div style="font-size:10.5px;color:${badgeColor};margin-top:2px;">${esc(detailMsg)}</div>` : ''}
+                </div>
+                <span style="background:${badgeBg};color:${badgeColor};font-weight:700;padding:2px 8px;border-radius:999px;font-size:10.5px;white-space:nowrap;">${statusTxt}</span>`;
+            logList.prepend(rowEl);
+        }
+
+        function finishQueue(stopped) {
+            kueBulkSendState.isRunning = false;
+            if (btnStopKueBulk) btnStopKueBulk.style.display = 'none';
+            if (btnCloseKueBulk) btnCloseKueBulk.disabled = false;
+            if (kueBulkJenisEl) kueBulkJenisEl.disabled = false;
+            if (kueBulkKelasEl) kueBulkKelasEl.disabled = false;
+            if (kueBulkInstrEl) kueBulkInstrEl.disabled = false;
+            btnStartKueBulk.disabled = false;
+            if (progLbl) {
+                progLbl.textContent = stopped
+                    ? `Dihentikan oleh pengguna (${okCount} berhasil, ${failCount} gagal).`
+                    : `Selesai! ${okCount} berhasil dikirim, ${failCount} gagal.`;
+            }
+            if (okCount > 0) {
+                Ilmuna.toast('success', 'Pengiriman Selesai', `${okCount} kartu peserta berhasil dikirim ke Gmail siswa.`);
+            }
+        }
+
+        async function processIndex(idx) {
+            if (kueBulkSendState.stopRequested || idx >= total) {
+                finishQueue(kueBulkSendState.stopRequested);
+                return;
+            }
+            const item = queue[idx];
+            if (progLbl) progLbl.textContent = `Mengirim (${idx + 1}/${total}): ${item.nama_siswa}...`;
+
+            try {
+                const res = await apiFetch({ action: 'send_access_kartu_email', id_akses: item.id_akses }, true);
+                const data = (res && res.data) ? res.data : {};
+                if (data.sent_via && elQuota) {
+                    elQuota.textContent = 'Jalur: ' + data.sent_via;
+                    elQuota.style.display = 'inline-block';
+                }
+                if (res && res.success) {
+                    okCount++;
+                    if (data.pdf_warning) {
+                        appendKueLogItem(item, 'warn', res.message);
+                        if (!pdfWarnShown && relayWarn) {
+                            pdfWarnShown = true;
+                            relayWarn.innerHTML = '<strong>Google Apps Script Relay Versi Lama:</strong> Email terkirim namun lampiran PDF A5 memerlukan pembaruan Apps Script Relay.';
+                            relayWarn.style.display = 'block';
+                        }
+                    } else {
+                        appendKueLogItem(item, 'ok', '');
+                    }
+                } else {
+                    failCount++;
+                    appendKueLogItem(item, 'fail', (res && res.message) || 'Gagal mengirim email.');
+                }
+            } catch (_) {
+                failCount++;
+                appendKueLogItem(item, 'fail', 'Koneksi terputus / timeout ke server.');
+            }
+
+            const done = idx + 1;
+            const pct = Math.round((done / total) * 100);
+            if (progBar) progBar.style.width = pct + '%';
+            if (progPct) progPct.textContent = pct + '%';
+            if (elOk) elOk.textContent = String(okCount);
+            if (elFail) elFail.textContent = String(failCount);
+            if (elLeft) elLeft.textContent = String(Math.max(0, total - done));
+
+            setTimeout(() => processIndex(idx + 1), 250);
+        }
+
+        processIndex(0);
+    });
+
+
 
     // =========================================================================
     // TAB 4: REKAP & ANALISIS PSIKOMETRIK + KALKULATOR N-GAIN SCORE
@@ -1105,11 +2691,15 @@ document.addEventListener('DOMContentLoaded', function () {
         loadAnalytics();
     });
     document.getElementById('btnRefreshAnalytics')?.addEventListener('click', loadAnalytics);
-    document.getElementById('btnExportResultsXlsx')?.addEventListener('click', () => {
+    document.getElementById('btnExportResultsXlsx')?.addEventListener('click', function () {
         const kueId = parseInt(document.getElementById('anaSelectKuesioner').value || '0', 10);
         const clsId = parseInt(document.getElementById('anaFilterKelas').value || '0', 10);
         if (!kueId) { Ilmuna.toast('warning', 'Pilih Instrumen', 'Pilih instrumen kuesioner terlebih dahulu.'); return; }
-        window.location.href = `${TPL_URL}?action=export_results_xlsx&kuesioner_id=${kueId}&kelas_id=${clsId}`;
+        downloadKuesionerBlob(
+            { action: 'export_results_xlsx', kuesioner_id: kueId, kelas_id: clsId },
+            `Hasil_Analisis_Kuesioner_${kueId}.xlsx`,
+            this
+        );
     });
 
     // N-Gain Listeners
@@ -1131,7 +2721,7 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     });
     document.getElementById('btnCalcNGain')?.addEventListener('click', loadNGainAnalytics);
-    document.getElementById('btnExportNGainXlsx')?.addEventListener('click', () => {
+    document.getElementById('btnExportNGainXlsx')?.addEventListener('click', function () {
         const preId = parseInt(document.getElementById('ngainSelectPre')?.value || '0', 10);
         const postId = parseInt(document.getElementById('ngainSelectPost')?.value || '0', 10);
         const clsId = parseInt(document.getElementById('ngainFilterKelas')?.value || '0', 10);
@@ -1141,15 +2731,15 @@ document.addEventListener('DOMContentLoaded', function () {
             Ilmuna.toast('warning', 'Pilih Pre & Post', 'Pilih instrumen Pre-Test dan Post-Test terlebih dahulu.');
             return;
         }
-        const qs = new URLSearchParams({
+        const params = {
             action: 'export_ngain_xlsx',
-            pre_kuesioner_id: String(preId),
-            post_kuesioner_id: String(postId),
-            kelas_id: String(clsId),
+            pre_kuesioner_id: preId,
+            post_kuesioner_id: postId,
+            kelas_id: clsId,
             basis,
-        });
-        if (smVal !== '' && parseFloat(smVal) > 0) qs.set('skor_maks', smVal);
-        window.location.href = `${TPL_URL}?${qs.toString()}`;
+        };
+        if (smVal !== '' && parseFloat(smVal) > 0) params.skor_maks = smVal;
+        downloadKuesionerBlob(params, `Laporan_NGain_${preId}_vs_${postId}.xlsx`, this);
     });
 
     async function loadNGainAnalytics() {
@@ -1292,8 +2882,14 @@ document.addEventListener('DOMContentLoaded', function () {
             <div class="kue-metric-tile">
                 <div class="kue-metric-label">Net Promoter Score (NPS)</div>
                 <div class="kue-metric-val" style="color:${s.nps.score >= 30 ? '#059669' : (s.nps.score >= 0 ? '#D97706' : '#DC2626')};">${s.nps.score > 0 ? '+' : ''}${s.nps.score}</div>
-                <div class="kue-metric-sub">${esc(s.nps.kategori)} (Pro ${s.nps.pct_pro}% • Det ${s.nps.pct_det}%)</div>
+                <div class="kue-metric-sub"><strong>${esc(s.nps.kategori)}</strong> • Pro ${s.nps.pct_pro}% | Pas ${s.nps.pct_pas}% | Det ${s.nps.pct_det}%</div>
             </div>` : '';
+
+        const alphaVal = s.cronbach_alpha;
+        const alphaColor = alphaVal === null ? '#64748B' : (alphaVal >= 0.70 ? '#059669' : (alphaVal >= 0.60 ? '#D97706' : '#DC2626'));
+        const meanDetail = s.is_multi_scale
+            ? `Skor ${s.avg_skor_total ?? 0}/${s.skor_maksimal_ngain ?? 100} • Mean ${s.avg_skor}`
+            : `Mean ${s.avg_skor}`;
 
         const dimHtml = (d.dimensi || []).map(dm => `
             <div class="kue-dim-card">
@@ -1395,7 +2991,7 @@ document.addEventListener('DOMContentLoaded', function () {
                     <div class="kue-metric-tile">
                         <div class="kue-metric-label">Indeks Capaian Kelas</div>
                         <div class="kue-metric-val" style="color:${esc(s.warna_kelas)};">${s.avg_persen}%</div>
-                        <div class="kue-metric-sub"><strong>${esc(s.kategori_kelas)}</strong> (Mean ${s.avg_skor})</div>
+                        <div class="kue-metric-sub"><strong>${esc(s.kategori_kelas)}</strong> (${meanDetail})</div>
                     </div>
                     <div class="kue-metric-tile">
                         <div class="kue-metric-label">Skor Maks Ideal (N-Gain)</div>
@@ -1404,7 +3000,7 @@ document.addEventListener('DOMContentLoaded', function () {
                     </div>
                     <div class="kue-metric-tile">
                         <div class="kue-metric-label">Reliabilitas Cronbach's Alpha</div>
-                        <div class="kue-metric-val" style="font-size:20px;">${s.cronbach_alpha !== null ? 'α = ' + s.cronbach_alpha : 'N/A'}</div>
+                        <div class="kue-metric-val" style="font-size:20px; color:${alphaColor};">${alphaVal !== null ? 'α = ' + alphaVal : 'N/A'}</div>
                         <div class="kue-metric-sub">${esc(s.cronbach_label)}</div>
                     </div>
                     ${npsTile}

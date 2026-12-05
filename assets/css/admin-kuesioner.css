@@ -747,3 +747,237 @@
     .ilmuna-nav-btn { flex: 1 1 auto; }
     .kue-scale-grid { grid-template-columns: 1fr; }
 }
+
+/* ==============================================================================
+ * TAB 3 AKSES EXAM — 100% IDENTIK DENGAN ASSESSMENT-ACCESS.PHP + MODAL STYLES
+ * ============================================================================== */
+#pane-access .ilmuna-filter-box {
+    padding: 12px 14px !important;
+    gap: 10px !important;
+    border-radius: 14px !important;
+    margin-bottom: 18px !important;
+}
+#pane-access .ilmuna-filter-topline {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    width: 100%;
+    justify-content: flex-start;
+}
+#pane-access .ilmuna-pill-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 3px !important;
+    background: #F1F5F9;
+    border-radius: 10px !important;
+    flex-shrink: 0;
+}
+#pane-access .ilmuna-pill-btn {
+    padding: 5px 10px !important;
+    font-size: 12px !important;
+    min-height: 28px !important;
+    border-radius: 7px !important;
+    white-space: nowrap;
+}
+#pane-access .ilmuna-search-wrap {
+    flex: 1 1 180px;
+    min-width: 160px;
+    max-width: 280px;
+}
+#pane-access .ilmuna-search-input {
+    height: 36px !important;
+    padding: 0 12px 0 34px !important;
+    font-size: 12.5px !important;
+    border-radius: 9px !important;
+    background: #FFFFFF;
+}
+#pane-access .ilmuna-filter-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    margin-left: auto;
+    flex-shrink: 0;
+}
+#pane-access .ilmuna-nav-stat-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 36px;
+    padding: 0 10px;
+    background: #FFFBEB;
+    border: 1px solid #FDE68A;
+    border-radius: 9px;
+    font-size: 12px;
+    color: #92400E;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+#pane-access .ilmuna-nav-stat-inline strong {
+    font-size: 13px;
+    font-weight: 800;
+    color: #D97706;
+}
+#pane-access .ilmuna-nav-btn {
+    height: 36px;
+    padding: 0 13px;
+    border-radius: 9px;
+    font-size: 12.5px;
+}
+#pane-access .ilmuna-nav-btn--primary {
+    background: linear-gradient(135deg, #F59E0B 0%, #D97706 100%);
+    color: #FFFFFF;
+    box-shadow: 0 3px 10px rgba(217, 119, 6, 0.28);
+}
+#pane-access .ilmuna-nav-btn--primary:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 5px 14px rgba(217, 119, 6, 0.38);
+}
+#pane-access .ilmuna-nav-btn--ghost {
+    background: #FFFFFF;
+    color: #334155;
+    border: 1px solid #CBD5E1;
+}
+#pane-access .ilmuna-nav-btn--ghost:hover {
+    background: #F8FAFC;
+    border-color: #94A3B8;
+    color: #1D3B5E;
+}
+#pane-access .ilmuna-filter-bottomline {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-top: 8px;
+    border-top: 1px dashed #E2E8F0;
+    width: 100%;
+}
+#pane-access .ilmuna-filter-bottomline::-webkit-scrollbar { display: none; }
+#pane-access .ilmuna-filter-bottomline .ilmuna-select {
+    height: 32px !important;
+    padding: 0 10px !important;
+    font-size: 12px !important;
+    border-radius: 8px !important;
+    min-width: 130px;
+    max-width: 240px;
+    flex-shrink: 0;
+    background: #FFFFFF;
+}
+#pane-access #accessSelectKuesioner {
+    max-width: 340px;
+    flex: 1 1 220px;
+}
+#pane-access .ilmuna-filter-bottomline .ilmuna-btn {
+    height: 32px !important;
+    padding: 0 10px !important;
+    font-size: 12px !important;
+    flex-shrink: 0;
+    white-space: nowrap;
+    border-radius: 8px !important;
+}
+
+#tableKueAccess tbody tr td {
+    transition: background-color 0.4s ease, color 0.3s ease;
+}
+
+.ilmuna-badge--sky {
+    background: #E0F2FE;
+    color: #0369A1;
+    border: 1px solid #BAE6FD;
+}
+
+/* Modal Header / Body / Footer & Ghost Button (Parity admin-assessments.css) */
+.ilmuna-assess-modal__head {
+    flex-shrink: 0;
+    padding: 18px 24px;
+    background: linear-gradient(135deg, #1D3B5E 0%, #0D7A87 100%);
+    color: #FFFFFF;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+.ilmuna-assess-modal__head h3 {
+    margin: 0;
+    font-size: 16.5px;
+    font-weight: 800;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: #FFFFFF;
+}
+.ilmuna-assess-modal__close {
+    background: rgba(255, 255, 255, 0.16);
+    border: none;
+    color: #FFFFFF;
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: background 0.15s ease;
+}
+.ilmuna-assess-modal__close:hover {
+    background: rgba(255, 255, 255, 0.3);
+}
+.ilmuna-assess-modal__body {
+    padding: 22px 24px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    flex: 1;
+    min-height: 0;
+    scrollbar-width: thin;
+    scrollbar-color: #CBD5E1 transparent;
+}
+.ilmuna-assess-modal__foot {
+    flex-shrink: 0;
+    padding: 15px 24px;
+    background: #F8FAFC;
+    border-top: 1px solid #E2E8F0;
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+}
+.ilmuna-btn--ghost {
+    background: #F1F5F9;
+    color: #334155;
+    border: 1px solid #E2E8F0;
+}
+.ilmuna-btn--ghost:hover:not(:disabled) {
+    background: #E2E8F0;
+    color: #0F172A;
+}
+.ilmuna-spin {
+    animation: kueSpinIcon 0.75s linear infinite;
+}
+@keyframes kueSpinIcon {
+    to { transform: rotate(360deg); }
+}
+
+@media (max-width: 900px) {
+    #pane-access .ilmuna-filter-actions {
+        width: 100%;
+        justify-content: flex-end;
+        margin-left: 0;
+    }
+    #pane-access .ilmuna-search-wrap {
+        max-width: 100%;
+    }
+    #kueBulkActionBar {
+        width: calc(100% - 24px);
+        border-radius: 16px;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 10px;
+        padding: 12px 14px;
+    }
+    #kueBulkActionBar .ilmuna-bulk-bar__actions {
+        flex-wrap: wrap;
+        justify-content: center;
+    }
+}

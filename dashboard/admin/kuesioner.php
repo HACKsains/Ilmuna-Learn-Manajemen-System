@@ -89,6 +89,183 @@ function kueGenToken($len = 6) {
     return $out;
 }
 
+function kueAccessSelectBase() {
+    return "
+        SELECT
+            'kuesioner' AS tipe_kategori,
+            ak.id,
+            ak.id_kuesioner,
+            ak.id_kuesioner AS id_asesmen,
+            ak.nomor_peserta,
+            ak.username_ujian,
+            ak.password_ujian,
+            ak.token_sesi,
+            CASE
+                WHEN COALESCE(csu.status_sesi, '') = 'Selesai' OR ak.status_akses = 'Selesai' THEN 'Selesai'
+                WHEN COALESCE(csu.is_frozen, 0) = 1 OR COALESCE(csu.is_locked_admin, 0) = 1 OR COALESCE(csu.status_sesi, '') = 'Terkunci / Freeze' OR ak.status_akses = 'Terkunci' THEN 'Terkunci'
+                WHEN COALESCE(csu.status_sesi, '') = 'Sedang Mengerjakan' OR ak.status_akses = 'Sedang Mengerjakan' THEN 'Sedang Mengerjakan'
+                ELSE ak.status_akses
+            END AS status_akses,
+            COALESCE(csu.status_sesi, ak.status_akses) AS status_sesi,
+            ak.waktu_mulai,
+            COALESCE(ak.waktu_selesai, csu.waktu_selesai) AS waktu_selesai,
+            CASE
+                WHEN COALESCE(csu.status_sesi, '') = 'Selesai' OR ak.status_akses = 'Selesai' THEN 0
+                WHEN (ak.status_akses IN ('Sedang Mengerjakan', 'Terkunci') OR COALESCE(csu.status_sesi, '') IN ('Sedang Mengerjakan', 'Terkunci / Freeze') OR COALESCE(csu.is_frozen, 0) = 1 OR COALESCE(csu.is_locked_admin, 0) = 1)
+                     AND COALESCE(csu.sisa_waktu_detik, ak.sisa_waktu_detik) > 0
+                     AND COALESCE(csu.updated_at, csu.waktu_freeze, ak.updated_at, csu.waktu_mulai, ak.waktu_mulai) IS NOT NULL THEN
+                    GREATEST(0, CAST(COALESCE(csu.sisa_waktu_detik, ak.sisa_waktu_detik) AS SIGNED) - TIMESTAMPDIFF(SECOND, COALESCE(csu.updated_at, csu.waktu_freeze, ak.updated_at, csu.waktu_mulai, ak.waktu_mulai), NOW()))
+                ELSE
+                    COALESCE(csu.sisa_waktu_detik, ak.sisa_waktu_detik)
+            END AS sisa_waktu_detik,
+            ak.ip_address,
+            s.id AS id_siswa,
+            s.nama_lengkap AS nama_siswa,
+            s.nama_lengkap,
+            s.nis,
+            s.nisn,
+            s.gmail,
+            s.foto,
+            ak.id_kelas,
+            k.nama_kelas,
+            COALESCE(q.tahun_pelajaran, k.tahun_pelajaran, '2026/2027') AS tahun_pelajaran,
+            COALESCE(q.semester, 'Ganjil') AS semester,
+            q.kode_kuesioner,
+            q.jenis_instrumen,
+            q.judul AS judul_kuesioner,
+            q.judul AS judul_asesmen,
+            q.durasi_menit,
+            q.skala_default,
+            q.tanggal_mulai,
+            q.jam_mulai,
+            q.jam_selesai,
+            COALESCE(mp.nama_mata_pelajaran, 'Umum') AS nama_mata_pelajaran,
+            csu.id AS id_cbt_sesi,
+            COALESCE(csu.is_frozen, 0) AS is_frozen,
+            COALESCE(csu.is_locked_admin, 0) AS is_locked_admin,
+            COALESCE(csu.total_pelanggaran, 0) AS total_pelanggaran,
+            csu.alasan_freeze,
+            csu.waktu_freeze,
+            csu.device_model,
+            kr.total_terjawab,
+            kr.total_item
+        FROM akses_kuesioner ak
+        JOIN siswa s ON ak.id_siswa = s.id
+        JOIN kelas k ON ak.id_kelas = k.id
+        JOIN kuesioner q ON ak.id_kuesioner = q.id
+        LEFT JOIN mata_pelajaran mp ON q.id_mata_pelajaran = mp.id
+        LEFT JOIN cbt_sesi_ujian csu ON (csu.tipe_asesmen = 'kuesioner' AND csu.id_asesmen = ak.id_kuesioner AND csu.id_siswa = ak.id_siswa)
+        LEFT JOIN kuesioner_respon kr ON (kr.id_kuesioner = ak.id_kuesioner AND kr.id_siswa = ak.id_siswa)
+    ";
+}
+
+function kueReconcileExpiredAccessRows(PDO $pdo, array &$rows) {
+    foreach ($rows as &$rItem) {
+        $stAkses = $rItem['status_akses'] ?? '';
+        $sisaSec = isset($rItem['sisa_waktu_detik']) && $rItem['sisa_waktu_detik'] !== null ? (int)$rItem['sisa_waktu_detik'] : null;
+        if (in_array($stAkses, ['Sedang Mengerjakan', 'Terkunci'], true) && $sisaSec !== null && $sisaSec <= 0 && !empty($rItem['waktu_mulai'])) {
+            $idKue = (int)($rItem['id_kuesioner'] ?? 0);
+            $idSw  = (int)($rItem['id_siswa'] ?? 0);
+            if ($idKue > 0 && $idSw > 0) {
+                $pdo->prepare("UPDATE `cbt_sesi_ujian` SET `status_sesi` = 'Selesai', `is_frozen` = 0, `is_locked_admin` = 0, `sisa_waktu_detik` = 0, `waktu_selesai` = COALESCE(`waktu_selesai`, NOW()), `updated_at` = NOW() WHERE `tipe_asesmen` = 'kuesioner' AND `id_asesmen` = ? AND `id_siswa` = ?")->execute([$idKue, $idSw]);
+                $pdo->prepare("UPDATE `akses_kuesioner` SET `status_akses` = 'Selesai', `sisa_waktu_detik` = 0, `waktu_selesai` = COALESCE(`waktu_selesai`, NOW()), `updated_at` = NOW() WHERE `id_kuesioner` = ? AND `id_siswa` = ?")->execute([$idKue, $idSw]);
+                $rItem['status_akses']    = 'Selesai';
+                $rItem['status_sesi']     = 'Selesai';
+                $rItem['is_frozen']       = 0;
+                $rItem['is_locked_admin'] = 0;
+                $rItem['sisa_waktu_detik']= 0;
+            }
+        }
+    }
+    unset($rItem);
+}
+
+function kueComputeAccessStats(PDO $pdo) {
+    $row = $pdo->query("
+        SELECT
+            COUNT(*) AS total,
+            COALESCE(SUM(
+                CASE
+                    WHEN COALESCE(csu.status_sesi, '') = 'Selesai' OR ak.status_akses = 'Selesai' THEN 0
+                    WHEN COALESCE(csu.is_frozen, 0) = 1 OR COALESCE(csu.is_locked_admin, 0) = 1 OR COALESCE(csu.status_sesi, '') = 'Terkunci / Freeze' OR ak.status_akses = 'Terkunci' THEN 0
+                    WHEN COALESCE(csu.status_sesi, '') = 'Sedang Mengerjakan' OR ak.status_akses = 'Sedang Mengerjakan' THEN 1
+                    ELSE 0
+                END
+            ), 0) AS active_now,
+            COALESCE(SUM(
+                CASE
+                    WHEN COALESCE(csu.status_sesi, '') = 'Selesai' OR ak.status_akses = 'Selesai' THEN 0
+                    WHEN COALESCE(csu.is_frozen, 0) = 1 OR COALESCE(csu.is_locked_admin, 0) = 1 OR COALESCE(csu.status_sesi, '') = 'Terkunci / Freeze' OR ak.status_akses = 'Terkunci' THEN 1
+                    ELSE 0
+                END
+            ), 0) AS locked,
+            COALESCE(SUM(
+                CASE
+                    WHEN COALESCE(csu.status_sesi, '') = 'Selesai' OR ak.status_akses = 'Selesai' THEN 1
+                    ELSE 0
+                END
+            ), 0) AS completed
+        FROM akses_kuesioner ak
+        LEFT JOIN cbt_sesi_ujian csu ON (csu.tipe_asesmen = 'kuesioner' AND csu.id_asesmen = ak.id_kuesioner AND csu.id_siswa = ak.id_siswa)
+    ")->fetch(PDO::FETCH_ASSOC) ?: ['total' => 0, 'active_now' => 0, 'locked' => 0, 'completed' => 0];
+
+    $total     = (int)($row['total'] ?? 0);
+    $active    = (int)($row['active_now'] ?? 0);
+    $locked    = (int)($row['locked'] ?? 0);
+    $completed = (int)($row['completed'] ?? 0);
+    return [
+        'total'       => $total,
+        'active_now'  => $active,
+        'locked'      => $locked,
+        'completed'   => $completed,
+        'not_started' => max(0, $total - $active - $locked - $completed),
+    ];
+}
+
+function kueFetchAccessRowById(PDO $pdo, $idAkses) {
+    $st = $pdo->prepare(kueAccessSelectBase() . " WHERE ak.id = ? LIMIT 1");
+    $st->execute([(int)$idAkses]);
+    $row = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$row) return null;
+    $tmp = [$row];
+    kueReconcileExpiredAccessRows($pdo, $tmp);
+    return $tmp[0];
+}
+
+function kueGetCardDataForTicket(PDO $pdo, $idAkses) {
+    $st = $pdo->prepare("
+        SELECT
+            ak.id, ak.nomor_peserta, ak.username_ujian, ak.password_ujian,
+            s.id AS id_siswa, s.nama_lengkap AS nama_siswa, s.nis, s.nisn, s.gmail, s.foto,
+            k.nama_kelas,
+            COALESCE(q.tahun_pelajaran, k.tahun_pelajaran, '2026/2027') AS tahun_pelajaran,
+            COALESCE(q.semester, 'Ganjil') AS semester,
+            COALESCE(mp.nama_mata_pelajaran, 'Umum') AS nama_mata_pelajaran,
+            q.id AS id_kuesioner,
+            q.judul AS judul_asesmen,
+            q.jenis_instrumen,
+            q.kode_kuesioner,
+            q.durasi_menit,
+            q.tanggal_mulai AS tanggal_pelaksanaan,
+            q.jam_mulai,
+            q.jam_selesai
+        FROM akses_kuesioner ak
+        JOIN siswa s ON ak.id_siswa = s.id
+        JOIN kelas k ON ak.id_kelas = k.id
+        JOIN kuesioner q ON ak.id_kuesioner = q.id
+        LEFT JOIN mata_pelajaran mp ON q.id_mata_pelajaran = mp.id
+        WHERE ak.id = ?
+        LIMIT 1
+    ");
+    $st->execute([(int)$idAkses]);
+    $row = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$row) return null;
+    $row['tipe_kategori']  = 'kuesioner';
+    $row['jenis_remedial'] = $row['jenis_instrumen'] ?? 'Kuesioner';
+    $row['pertemuan_ke']   = 0;
+    return $row;
+}
+
 /* ==============================================================================
  * 1. PRINT VIEW KARTU AKSES EXAM KUESIONER PER KELAS (A4 4-UP)
  * ============================================================================== */
@@ -187,6 +364,16 @@ if (isset($_GET['action']) && $_GET['action'] === 'print_access_cards') {
  * ============================================================================== */
 if (isset($_REQUEST['action'])) {
     $act = trim((string)$_REQUEST['action']);
+
+    // Delegasikan unduhan Excel/Word & Impor langsung in-process pada endpoint terverifikasi ini
+    // agar unduhan berjalan via AJAX POST Blob tanpa navigasi GET/reload atau tersela Guardian Dome.
+    if (in_array($act, ['export_results_xlsx', 'export_ngain_xlsx', 'download_template_docx', 'download_template_xlsx', 'download_panduan_docx', 'import_file'], true)) {
+        if (!defined('KUESIONER_TEMPLATES_EMBEDDED')) {
+            define('KUESIONER_TEMPLATES_EMBEDDED', true);
+        }
+        require __DIR__ . '/kuesioner-templates.php';
+        exit;
+    }
 
     try {
         // 2.1 LIST MASTER KUESIONER
@@ -287,10 +474,13 @@ if (isset($_REQUEST['action'])) {
             $allInstrumentRows = $pdo->query("
                 SELECT q.id, q.kode_kuesioner, q.jenis_instrumen, q.judul, q.skala_default,
                        q.skala_pengukuran_json, q.skor_maksimal_ngain, q.tahap_pengukuran,
-                       q.id_kuesioner_pretest,
+                       q.id_kuesioner_pretest, q.token_sesi, q.durasi_menit, q.status,
+                       q.tahun_pelajaran, q.semester,
+                       COALESCE(mp.nama_mata_pelajaran, 'Umum') AS nama_mata_pelajaran,
                        (SELECT COUNT(*) FROM kuesioner_item ki WHERE ki.id_kuesioner = q.id) AS total_item,
                        (SELECT COUNT(*) FROM kuesioner_respon kr WHERE kr.id_kuesioner = q.id AND kr.status_respon = 'Selesai') AS total_selesai
                 FROM kuesioner q
+                LEFT JOIN mata_pelajaran mp ON q.id_mata_pelajaran = mp.id
                 ORDER BY q.id DESC
             ")->fetchAll(PDO::FETCH_ASSOC);
             foreach ($allInstrumentRows as &$ai) {
@@ -725,203 +915,868 @@ if (isset($_REQUEST['action'])) {
             kueJson(true, ['id' => $id], 'Butir pernyataan dihapus.');
         }
 
-        // 2.9 LIST AKSES EXAM PER KELAS
+        // 2.9 LIST AKSES EXAM PER KELAS (PARITY PENUH ASSESSMENT-ACCESS.PHP + LAZY LOAD)
         if ($act === 'list_access') {
             $kuesionerId = (int)($_REQUEST['kuesioner_id'] ?? 0);
             $kelasId     = (int)($_REQUEST['kelas_id'] ?? 0);
+            $jenis       = trim((string)($_REQUEST['jenis'] ?? 'all'));
             $status      = trim((string)($_REQUEST['status'] ?? 'all'));
             $search      = trim((string)($_REQUEST['search'] ?? ''));
+            $page        = max(1, (int)($_REQUEST['page'] ?? 1));
+            $perPage     = max(10, min(100, (int)($_REQUEST['per_page'] ?? 20)));
+            $offset      = ($page - 1) * $perPage;
+            $clientHash  = trim((string)($_REQUEST['last_hash'] ?? ''));
 
-            if ($kuesionerId <= 0) kueJson(true, ['rows' => [], 'kuesioner' => null], 'Pilih instrumen kuesioner.');
-
-            $stK = $pdo->prepare("SELECT * FROM kuesioner WHERE id = ? LIMIT 1");
-            $stK->execute([$kuesionerId]);
-            $kue = $stK->fetch(PDO::FETCH_ASSOC);
-            if ($kue) {
-                $catAll = getKuesionerScaleCatalog();
-                $kKeys = parseKuesionerScales($kue);
-                $kue['skala_keys'] = $kKeys;
-                $kue['scales'] = array_map(function($sk) use ($catAll) {
-                    $scObj = $catAll[$sk] ?? $catAll['likert_5'];
-                    return [
-                        'key'        => $scObj['key'],
-                        'name'       => $scObj['short_name'],
-                        'short_name' => $scObj['short_name'],
-                        'color'      => $scObj['badge_color'],
-                    ];
-                }, $kKeys);
+            $where  = ['1=1'];
+            $params = [];
+            if ($kuesionerId > 0) {
+                $where[]  = 'ak.id_kuesioner = ?';
+                $params[] = $kuesionerId;
             }
-
-            $where = ['ak.id_kuesioner = ?'];
-            $params = [$kuesionerId];
             if ($kelasId > 0) {
-                $where[] = 'ak.id_kelas = ?';
+                $where[]  = 'ak.id_kelas = ?';
                 $params[] = $kelasId;
             }
+            if ($jenis !== '' && $jenis !== 'all') {
+                $where[]  = 'q.jenis_instrumen = ?';
+                $params[] = $jenis;
+            }
             if ($status !== '' && $status !== 'all') {
-                $where[] = 'ak.status_akses = ?';
-                $params[] = $status;
+                if ($status === 'Terkunci') {
+                    $where[] = "(ak.status_akses = 'Terkunci' OR COALESCE(csu.is_frozen, 0) = 1 OR COALESCE(csu.is_locked_admin, 0) = 1 OR COALESCE(csu.status_sesi, '') = 'Terkunci / Freeze') AND ak.status_akses != 'Selesai' AND COALESCE(csu.status_sesi, '') != 'Selesai'";
+                } elseif ($status === 'Selesai') {
+                    $where[] = "(ak.status_akses = 'Selesai' OR COALESCE(csu.status_sesi, '') = 'Selesai')";
+                } elseif ($status === 'Sedang Mengerjakan') {
+                    $where[] = "(ak.status_akses = 'Sedang Mengerjakan' OR COALESCE(csu.status_sesi, '') = 'Sedang Mengerjakan') AND COALESCE(csu.is_frozen, 0) = 0 AND COALESCE(csu.is_locked_admin, 0) = 0 AND ak.status_akses != 'Terkunci' AND ak.status_akses != 'Selesai' AND COALESCE(csu.status_sesi, '') != 'Selesai'";
+                } elseif ($status === 'Belum Mulai') {
+                    $where[] = "ak.status_akses = 'Belum Mulai' AND (csu.status_sesi IS NULL OR csu.status_sesi = '' OR csu.status_sesi = 'Belum Mulai') AND COALESCE(csu.is_frozen, 0) = 0 AND COALESCE(csu.is_locked_admin, 0) = 0";
+                } else {
+                    $where[]  = '(ak.status_akses = ? OR csu.status_sesi = ?)';
+                    $params[] = $status;
+                    $params[] = $status;
+                }
             }
             if ($search !== '') {
-                $where[] = '(s.nama_lengkap LIKE ? OR s.nis LIKE ? OR ak.nomor_peserta LIKE ? OR ak.username_ujian LIKE ?)';
                 $like = "%{$search}%";
-                $params[] = $like; $params[] = $like; $params[] = $like; $params[] = $like;
+                $where[] = '(s.nama_lengkap LIKE ? OR s.nis LIKE ? OR s.nisn LIKE ? OR ak.nomor_peserta LIKE ? OR ak.username_ujian LIKE ? OR q.judul LIKE ? OR q.kode_kuesioner LIKE ? OR k.nama_kelas LIKE ? OR mp.nama_mata_pelajaran LIKE ?)';
+                $params  = array_merge($params, [$like, $like, $like, $like, $like, $like, $like, $like, $like]);
             }
 
-            $sql = "
-                SELECT ak.*, s.nama_lengkap, s.nis, s.nisn, k.nama_kelas,
-                       cs.is_frozen, cs.is_locked_admin, cs.alasan_freeze, cs.total_pelanggaran,
-                       kr.skor_persen, kr.kategori_interpretasi, kr.total_terjawab, kr.total_item
+            $whereSql = implode(' AND ', $where);
+
+            $cStmt = $pdo->prepare("
+                SELECT COUNT(*)
                 FROM akses_kuesioner ak
                 JOIN siswa s ON ak.id_siswa = s.id
                 JOIN kelas k ON ak.id_kelas = k.id
-                LEFT JOIN cbt_sesi_ujian cs ON (cs.tipe_asesmen = 'kuesioner' AND cs.id_asesmen = ak.id_kuesioner AND cs.id_siswa = ak.id_siswa)
-                LEFT JOIN kuesioner_respon kr ON (kr.id_kuesioner = ak.id_kuesioner AND kr.id_siswa = ak.id_siswa)
-                WHERE " . implode(' AND ', $where) . "
-                ORDER BY k.nama_kelas ASC, s.nama_lengkap ASC
-            ";
-            $st = $pdo->prepare($sql);
+                JOIN kuesioner q ON ak.id_kuesioner = q.id
+                LEFT JOIN mata_pelajaran mp ON q.id_mata_pelajaran = mp.id
+                LEFT JOIN cbt_sesi_ujian csu ON (csu.tipe_asesmen = 'kuesioner' AND csu.id_asesmen = ak.id_kuesioner AND csu.id_siswa = ak.id_siswa)
+                WHERE {$whereSql}
+            ");
+            $cStmt->execute($params);
+            $total = (int)$cStmt->fetchColumn();
+            $pages = max(1, (int)ceil($total / $perPage));
+
+            $sql = kueAccessSelectBase() . " WHERE {$whereSql} ORDER BY ak.id DESC LIMIT {$perPage} OFFSET {$offset}";
+            $st  = $pdo->prepare($sql);
             $st->execute($params);
-            kueJson(true, ['kuesioner' => $kue, 'rows' => $st->fetchAll(PDO::FETCH_ASSOC)], 'Data akses dimuat.');
+            $rows = $st->fetchAll(PDO::FETCH_ASSOC);
+
+            kueReconcileExpiredAccessRows($pdo, $rows);
+            $statsPayload = kueComputeAccessStats($pdo);
+
+            $hashData = [
+                't' => $total,
+                'p' => $page,
+                's' => $statsPayload,
+                'r' => array_map(function($r) {
+                    $quantizedSec = (int)(((int)($r['sisa_waktu_detik'] ?? 0)) / 5);
+                    return 'kuesioner_' . $r['id'] . ':' . $r['status_akses'] . ':' . $r['is_frozen'] . ':' . $r['total_pelanggaran'] . ':' . $quantizedSec . ':' . $r['token_sesi'];
+                }, $rows),
+            ];
+            $currentHash = md5(json_encode($hashData));
+
+            if ($clientHash !== '' && $clientHash === $currentHash) {
+                kueJson(true, [
+                    'unchanged' => true,
+                    'hash'      => $currentHash,
+                    'stats'     => $statsPayload,
+                ], 'Tidak ada perubahan.');
+            }
+
+            $kue = null;
+            if ($kuesionerId > 0) {
+                $stK = $pdo->prepare("SELECT * FROM kuesioner WHERE id = ? LIMIT 1");
+                $stK->execute([$kuesionerId]);
+                $kue = $stK->fetch(PDO::FETCH_ASSOC) ?: null;
+            }
+
+            kueJson(true, [
+                'unchanged' => false,
+                'hash'      => $currentHash,
+                'kuesioner' => $kue,
+                'rows'      => $rows,
+                'total'     => $total,
+                'page'      => $page,
+                'per_page'  => $perPage,
+                'pages'     => $pages,
+                'has_more'  => ($page < $pages),
+                'stats'     => $statsPayload,
+            ], 'Data akses dimuat.');
         }
 
-        // 2.10 GENERATE AKSES EXAM OTOMATIS PER KELAS
+        // 2.10 GENERATE AKSES MASSAL EXAM PER ROMBEL (PARITY PENUH ASSESSMENT-ACCESS.PHP)
         if ($act === 'generate_access' && $_SERVER['REQUEST_METHOD'] === 'POST') {
-            $kuesionerId = (int)($_POST['kuesioner_id'] ?? 0);
-            $kelasId     = (int)($_POST['kelas_id'] ?? 0);
-            if ($kuesionerId <= 0) kueJson(false, [], 'Pilih instrumen kuesioner terlebih dahulu.');
-
-            $stK = $pdo->prepare("SELECT * FROM kuesioner WHERE id = ? LIMIT 1");
-            $stK->execute([$kuesionerId]);
-            $kue = $stK->fetch(PDO::FETCH_ASSOC);
-            if ($kue) {
-                $catAll = getKuesionerScaleCatalog();
-                $kKeys = parseKuesionerScales($kue);
-                $kue['skala_keys'] = $kKeys;
-                $kue['scales'] = array_map(function($sk) use ($catAll) {
-                    $scObj = $catAll[$sk] ?? $catAll['likert_5'];
-                    return [
-                        'key'        => $scObj['key'],
-                        'name'       => $scObj['short_name'],
-                        'short_name' => $scObj['short_name'],
-                        'color'      => $scObj['badge_color'],
-                    ];
-                }, $kKeys);
-            }
-            if (!$kue) kueJson(false, [], 'Instrumen tidak ditemukan.');
-
-            $tokenSesi = $kue['token_sesi'] ?: kueGenToken(6);
-            if (empty($kue['token_sesi'])) {
-                $pdo->prepare("UPDATE kuesioner SET token_sesi = ? WHERE id = ?")->execute([$tokenSesi, $kuesionerId]);
+            @set_time_limit(0);
+            $rawIds     = $_POST['ids_kuesioner'] ?? $_POST['kuesioner_id'] ?? '';
+            $kelasId    = (int)($_POST['kelas_id'] ?? 0);
+            $userOption = in_array($_POST['user_option'] ?? '', ['nis', 'custom', 'nisn'], true) ? $_POST['user_option'] : 'nis';
+            $passOption = in_array($_POST['pass_option'] ?? '', ['pin6', 'prefix_nisn', 'nis'], true) ? $_POST['pass_option'] : 'pin6';
+            $prefixPass = preg_replace('/[^a-zA-Z0-9]/', '', (string)($_POST['prefix_pass'] ?? 'kue')) ?: 'kue';
+            $tokenInput = strtoupper(trim((string)($_POST['token_sesi'] ?? '')));
+            if ($tokenInput === '[OTOMATIS DI-MAPPING SISTEM BERBEDA TIAP INSTRUMEN]') {
+                $tokenInput = '';
             }
 
-            $sqlSw = "SELECT s.id, s.id_kelas, s.nis, s.nisn, s.nama_lengkap FROM siswa s WHERE ";
-            $pSw = [];
-            if ($kelasId > 0) {
-                $sqlSw .= "s.id_kelas = ?";
-                $pSw[] = $kelasId;
+            if ($rawIds === 'all') {
+                $kueIdList = array_map('intval', $pdo->query("SELECT id FROM kuesioner WHERE status IN ('Aktif','Draft') ORDER BY id DESC")->fetchAll(PDO::FETCH_COLUMN));
+            } elseif (is_array($rawIds)) {
+                $kueIdList = array_values(array_unique(array_filter(array_map('intval', $rawIds))));
             } else {
-                $sqlSw .= "s.id_kelas IN (SELECT id_kelas FROM kuesioner_kelas WHERE id_kuesioner = ?)";
-                $pSw[] = $kuesionerId;
-            }
-            $sqlSw .= " ORDER BY s.id_kelas ASC, s.nama_lengkap ASC";
-            $stSw = $pdo->prepare($sqlSw);
-            $stSw->execute($pSw);
-            $students = $stSw->fetchAll(PDO::FETCH_ASSOC);
-
-            if (empty($students)) {
-                kueJson(false, [], 'Tidak ada siswa ditemukan pada rombel kelas yang dipilih.');
+                $kueIdList = array_values(array_unique(array_filter(array_map('intval', explode(',', (string)$rawIds)))));
             }
 
-            $durasiDetik = max(600, ((int)$kue['durasi_menit'] ?: 30) * 60);
-            $created = 0;
-            $skipped = 0;
+            if (empty($kueIdList)) {
+                kueJson(false, [], 'Silakan pilih minimal 1 instrumen kuesioner/angket/survei terlebih dahulu.');
+            }
 
+            $totalCreated = 0;
+            $totalUpdated = 0;
+            $summary      = [];
+            $usedTokens   = [];
+
+            $stKue = $pdo->prepare("SELECT * FROM kuesioner WHERE id = ? LIMIT 1");
             $stChk = $pdo->prepare("SELECT id FROM akses_kuesioner WHERE id_kuesioner = ? AND id_siswa = ? LIMIT 1");
+            $stUpd = $pdo->prepare("UPDATE akses_kuesioner SET token_sesi = ?, updated_at = NOW() WHERE id = ?");
             $stIns = $pdo->prepare("
                 INSERT INTO akses_kuesioner
                 (id_kuesioner, id_siswa, id_kelas, nomor_peserta, username_ujian, password_ujian, token_sesi, status_akses, sisa_waktu_detik)
                 VALUES (?, ?, ?, ?, ?, ?, ?, 'Belum Mulai', ?)
             ");
 
-            $seq = 1;
-            foreach ($students as $sw) {
-                $stChk->execute([$kuesionerId, $sw['id']]);
-                if ($stChk->fetchColumn()) {
-                    $skipped++;
-                    $seq++;
-                    continue;
-                }
-                $noPeserta = sprintf('KUE-%d-K%d-%03d', $kuesionerId, (int)$sw['id_kelas'], $seq);
-                $nisClean = preg_replace('/[^0-9A-Za-z]/', '', (string)($sw['nis'] ?: $sw['nisn'] ?: $sw['id']));
-                $username = 'kue' . $kuesionerId . '_' . ($nisClean ?: $sw['id']);
-                $pin = (string)random_int(100000, 999999);
+            foreach ($kueIdList as $qid) {
+                $stKue->execute([$qid]);
+                $kue = $stKue->fetch(PDO::FETCH_ASSOC);
+                if (!$kue) continue;
 
-                $stIns->execute([
-                    $kuesionerId, (int)$sw['id'], (int)$sw['id_kelas'],
-                    $noPeserta, $username, $pin,
-                    $tokenSesi,
-                    $durasiDetik
-                ]);
-                $created++;
-                $seq++;
+                // Tentukan token sesi unik per instrumen (wajib token per kebijakan paten)
+                if (count($kueIdList) === 1 && $tokenInput !== '') {
+                    $thisToken = $tokenInput;
+                } elseif (!empty($kue['token_sesi'])) {
+                    $thisToken = strtoupper(trim((string)$kue['token_sesi']));
+                } else {
+                    do { $thisToken = kueGenToken(6); } while (in_array($thisToken, $usedTokens, true));
+                }
+                $usedTokens[] = $thisToken;
+
+                $pdo->prepare("UPDATE kuesioner SET token_sesi = ?, wajib_token = 1 WHERE id = ?")->execute([$thisToken, $qid]);
+
+                // Kumpulkan siswa sasaran (berdasarkan kelas spesifik jika dipilih, atau seluruh rombel pada kuesioner_kelas)
+                $sqlSw = "SELECT s.id, s.id_kelas, s.nis, s.nisn, s.nama_lengkap FROM siswa s WHERE ";
+                $pSw   = [];
+                if ($kelasId > 0) {
+                    $sqlSw .= "s.id_kelas = ?";
+                    $pSw[]  = $kelasId;
+                } else {
+                    $sqlSw .= "(s.id_kelas IN (SELECT id_kelas FROM kuesioner_kelas WHERE id_kuesioner = ?) OR s.id_kelas = ?)";
+                    $pSw[]  = $qid;
+                    $pSw[]  = (int)($kue['id_kelas'] ?? 0);
+                }
+                $sqlSw .= " ORDER BY s.id_kelas ASC, s.nama_lengkap ASC";
+                $stSw = $pdo->prepare($sqlSw);
+                $stSw->execute($pSw);
+                $students = $stSw->fetchAll(PDO::FETCH_ASSOC);
+                if (empty($students)) continue;
+
+                $durasiDetik = max(600, ((int)$kue['durasi_menit'] ?: 30) * 60);
+                $prefixCode  = ($kue['jenis_instrumen'] === 'Angket') ? 'ANG' : (($kue['jenis_instrumen'] === 'Survey') ? 'SRV' : 'KUE');
+                $tahunClean  = substr(explode('/', (string)($kue['tahun_pelajaran'] ?: date('Y')))[0], -4);
+
+                $createdThis = 0;
+                $updatedThis = 0;
+                $seqPerKelas = [];
+
+                foreach ($students as $sw) {
+                    $cId = (int)$sw['id_kelas'];
+                    $seqPerKelas[$cId] = ($seqPerKelas[$cId] ?? 0) + 1;
+                    $seqNum = $seqPerKelas[$cId];
+
+                    $stChk->execute([$qid, (int)$sw['id']]);
+                    $existingId = (int)$stChk->fetchColumn();
+                    if ($existingId > 0) {
+                        $stUpd->execute([$thisToken, $existingId]);
+                        $updatedThis++;
+                        continue;
+                    }
+
+                    $noPeserta = sprintf('%s%d-%s-K%d-%03d', $prefixCode, $qid, $tahunClean, $cId, $seqNum);
+
+                    if ($userOption === 'nisn' && !empty($sw['nisn'])) {
+                        $baseUser = preg_replace('/[^0-9A-Za-z]/', '', (string)$sw['nisn']);
+                    } elseif ($userOption === 'nis' && !empty($sw['nis'])) {
+                        $baseUser = preg_replace('/[^0-9A-Za-z]/', '', (string)$sw['nis']);
+                    } else {
+                        $cleanName = strtolower(preg_replace('/[^a-zA-Z0-9]/', '', explode(' ', (string)$sw['nama_lengkap'])[0]));
+                        $suffix    = !empty($sw['nis']) ? substr((string)$sw['nis'], -3) : substr((string)($sw['nisn'] ?? random_int(100, 999)), -3);
+                        $baseUser  = strtolower($prefixCode) . '_' . ($cleanName ?: 'siswa') . $suffix;
+                    }
+                    $username = ($userOption === 'custom')
+                        ? ($baseUser . '_' . $qid)
+                        : ('kue' . $qid . '_' . ($baseUser ?: $sw['id']));
+
+                    if ($passOption === 'pin6') {
+                        $password = (string)random_int(100000, 999999);
+                    } elseif ($passOption === 'prefix_nisn') {
+                        $last4 = !empty($sw['nisn']) ? substr((string)$sw['nisn'], -4) : substr((string)($sw['nis'] ?: '1234'), -4);
+                        $password = $prefixPass . $last4;
+                    } else {
+                        $password = !empty($sw['nis']) ? trim((string)$sw['nis']) : (string)random_int(100000, 999999);
+                    }
+
+                    $stIns->execute([
+                        $qid, (int)$sw['id'], $cId,
+                        $noPeserta, $username, $password,
+                        $thisToken,
+                        $durasiDetik,
+                    ]);
+                    $createdThis++;
+                }
+
+                $totalCreated += $createdThis;
+                $totalUpdated += $updatedThis;
+                $summary[] = [
+                    'id_kuesioner' => $qid,
+                    'judul'        => $kue['judul'],
+                    'token'        => $thisToken,
+                    'created'      => $createdThis,
+                    'updated'      => $updatedThis,
+                ];
             }
 
-            kueJson(true, ['created' => $created, 'skipped' => $skipped, 'token' => $tokenSesi], "Berhasil membuat {$created} tiket akses Exam Browser ({$skipped} sudah terdaftar).");
+            if (empty($summary)) {
+                kueJson(false, [], 'Tidak ada siswa ditemukan pada rombel kelas sasaran instrumen yang dipilih.');
+            }
+
+            if (function_exists('recordCbtEvent')) {
+                recordCbtEvent();
+            }
+
+            $statsPayload = kueComputeAccessStats($pdo);
+            $cntInstr = count($summary);
+            if ($cntInstr === 1) {
+                $first = $summary[0];
+                $msg = "Berhasil membuat {$first['created']} tiket baru ({$first['updated']} diperbarui token) untuk \"{$first['judul']}\". Token Sesi: {$first['token']}";
+            } else {
+                $msg = "Berhasil men-generate {$totalCreated} tiket baru ({$totalUpdated} diperbarui) untuk {$cntInstr} instrumen sekaligus!";
+            }
+
+            kueJson(true, [
+                'created'         => $totalCreated,
+                'skipped'         => $totalUpdated,
+                'count_instrumen' => $cntInstr,
+                'summary'         => $summary,
+                'token'           => ($cntInstr === 1) ? $summary[0]['token'] : null,
+                'stats'           => $statsPayload,
+            ], $msg);
         }
 
         // 2.11 UPDATE TOKEN MASSAL
         if ($act === 'update_access_token' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             $kuesionerId = (int)($_POST['kuesioner_id'] ?? 0);
             $kelasId     = (int)($_POST['kelas_id'] ?? 0);
-            $newToken    = strtoupper(trim((string)($_POST['token_sesi'] ?? ''))) ?: kueGenToken(6);
+            $tokenRaw    = trim((string)($_POST['token_baru'] ?? $_POST['token_sesi'] ?? ''));
+            $newToken    = strtoupper($tokenRaw) ?: kueGenToken(6);
+
+            if ($kuesionerId <= 0) {
+                kueJson(false, [], 'Pilih instrumen kuesioner sasaran terlebih dahulu.');
+            }
 
             $pdo->prepare("UPDATE kuesioner SET token_sesi = ?, wajib_token = 1 WHERE id = ?")->execute([$newToken, $kuesionerId]);
             if ($kelasId > 0) {
-                $pdo->prepare("UPDATE akses_kuesioner SET token_sesi = ? WHERE id_kuesioner = ? AND id_kelas = ?")->execute([$newToken, $kuesionerId, $kelasId]);
+                $stUpd = $pdo->prepare("UPDATE akses_kuesioner SET token_sesi = ?, updated_at = NOW() WHERE id_kuesioner = ? AND id_kelas = ?");
+                $stUpd->execute([$newToken, $kuesionerId, $kelasId]);
             } else {
-                $pdo->prepare("UPDATE akses_kuesioner SET token_sesi = ? WHERE id_kuesioner = ?")->execute([$newToken, $kuesionerId]);
+                $stUpd = $pdo->prepare("UPDATE akses_kuesioner SET token_sesi = ?, updated_at = NOW() WHERE id_kuesioner = ?");
+                $stUpd->execute([$newToken, $kuesionerId]);
             }
-            kueJson(true, ['token' => $newToken], "Token sesi berhasil diperbarui menjadi: {$newToken}");
+            $affected = $stUpd->rowCount();
+            if (function_exists('recordCbtEvent')) {
+                recordCbtEvent();
+            }
+
+            kueJson(true, [
+                'token'        => $newToken,
+                'kuesioner_id' => $kuesionerId,
+                'affected'     => $affected,
+                'stats'        => kueComputeAccessStats($pdo),
+            ], "Token sesi berhasil diperbarui menjadi '{$newToken}' ({$affected} tiket peserta terupdate)!");
         }
 
-        // 2.12 UNFREEZE / BUKA KUNCI SESI EXAM BROWSER
+        // 2.12 UNFREEZE / BUKA KUNCI SESI EXAM BROWSER (DEDUCT ELAPSED FREEZE TIME + RETURN ROW)
         if ($act === 'unfreeze_access' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             $idAkses = (int)($_POST['id_akses'] ?? 0);
+            $adminId = (int)($currentUser['id'] ?? 1);
+            if ($idAkses <= 0) kueJson(false, [], 'ID akses tidak valid.');
+
+            $pdo->beginTransaction();
             $st = $pdo->prepare("SELECT id_kuesioner, id_siswa FROM akses_kuesioner WHERE id = ? LIMIT 1");
             $st->execute([$idAkses]);
             $ak = $st->fetch(PDO::FETCH_ASSOC);
-            if (!$ak) kueJson(false, [], 'Data akses tidak ditemukan.');
+            if (!$ak) {
+                $pdo->rollBack();
+                kueJson(false, [], 'Data akses tidak ditemukan.');
+            }
 
-            $pdo->prepare("UPDATE akses_kuesioner SET status_akses = 'Sedang Mengerjakan', updated_at = NOW() WHERE id = ?")->execute([$idAkses]);
+            $idKue   = (int)$ak['id_kuesioner'];
+            $idSiswa = (int)$ak['id_siswa'];
+
             $pdo->prepare("
-                UPDATE cbt_sesi_ujian SET
-                    status_sesi = 'Sedang Mengerjakan', is_frozen = 0, is_locked_admin = 0,
-                    dibuka_oleh = ?, waktu_buka_kunci = NOW(), updated_at = NOW()
-                WHERE tipe_asesmen = 'kuesioner' AND id_asesmen = ? AND id_siswa = ?
-            ")->execute([$currentUser['id'] ?? null, (int)$ak['id_kuesioner'], (int)$ak['id_siswa']]);
+                UPDATE `cbt_sesi_ujian`
+                SET `sisa_waktu_detik` = CASE
+                        WHEN `sisa_waktu_detik` > 0 AND COALESCE(`updated_at`, `waktu_freeze`, `waktu_mulai`) IS NOT NULL THEN
+                            GREATEST(0, CAST(`sisa_waktu_detik` AS SIGNED) - TIMESTAMPDIFF(SECOND, COALESCE(`updated_at`, `waktu_freeze`, `waktu_mulai`), NOW()))
+                        ELSE `sisa_waktu_detik`
+                    END,
+                    `status_sesi` = 'Sedang Mengerjakan',
+                    `is_frozen` = 0,
+                    `is_locked_admin` = 0,
+                    `dibuka_oleh` = ?,
+                    `waktu_buka_kunci` = NOW(),
+                    `updated_at` = NOW(),
+                    `catatan_proktor` = 'Dibuka kunci manual oleh Administrator/Pengawas'
+                WHERE `tipe_asesmen` = 'kuesioner' AND `id_asesmen` = ? AND `id_siswa` = ?
+            ")->execute([$adminId, $idKue, $idSiswa]);
 
-            kueJson(true, ['id_akses' => $idAkses], 'Kunci sesi Exam Browser siswa berhasil dibuka.');
+            $stNewSec = $pdo->prepare("SELECT sisa_waktu_detik FROM `cbt_sesi_ujian` WHERE `tipe_asesmen` = 'kuesioner' AND `id_asesmen` = ? AND `id_siswa` = ? LIMIT 1");
+            $stNewSec->execute([$idKue, $idSiswa]);
+            $newSec = $stNewSec->fetchColumn();
+            if ($newSec !== false) {
+                $pdo->prepare("UPDATE `akses_kuesioner` SET `status_akses` = 'Sedang Mengerjakan', `sisa_waktu_detik` = ?, `updated_at` = NOW() WHERE id = ?")->execute([(int)$newSec, $idAkses]);
+            } else {
+                $pdo->prepare("UPDATE `akses_kuesioner` SET `status_akses` = 'Sedang Mengerjakan', `updated_at` = NOW() WHERE id = ?")->execute([$idAkses]);
+            }
+
+            if (function_exists('recordCbtEvent')) {
+                recordCbtEvent();
+            }
+            $pdo->commit();
+
+            kueJson(true, [
+                'id_akses' => $idAkses,
+                'row'      => kueFetchAccessRowById($pdo, $idAkses),
+                'stats'    => kueComputeAccessStats($pdo),
+            ], 'Sesi ujian kuesioner siswa berhasil dibuka kunci (Unfreeze).');
         }
 
-        // 2.13 RESET / BUKA ULANG PENGISIAN SISWA
+        // 2.13 RESET STATUS / BUKA ULANG PENGISIAN SISWA (PARITY ASSESSMENT-ACCESS.PHP)
         if ($act === 'reset_access' && $_SERVER['REQUEST_METHOD'] === 'POST') {
-            $idAkses = (int)($_POST['id_akses'] ?? 0);
-            $st = $pdo->prepare("SELECT ak.id_kuesioner, ak.id_siswa, k.durasi_menit FROM akses_kuesioner ak JOIN kuesioner k ON ak.id_kuesioner = k.id WHERE ak.id = ? LIMIT 1");
+            $idAkses   = (int)($_POST['id_akses'] ?? 0);
+            $newStatus = trim((string)($_POST['status_baru'] ?? 'Belum Mulai'));
+            if (!in_array($newStatus, ['Belum Mulai', 'Sedang Mengerjakan', 'Selesai', 'Terkunci'], true)) {
+                $newStatus = 'Belum Mulai';
+            }
+            if ($idAkses <= 0) kueJson(false, [], 'ID akses tidak valid.');
+
+            $st = $pdo->prepare("SELECT ak.id_kuesioner, ak.id_siswa, q.durasi_menit FROM akses_kuesioner ak JOIN kuesioner q ON ak.id_kuesioner = q.id WHERE ak.id = ? LIMIT 1");
             $st->execute([$idAkses]);
             $ak = $st->fetch(PDO::FETCH_ASSOC);
             if (!$ak) kueJson(false, [], 'Data akses tidak ditemukan.');
 
-            $durSec = max(600, ((int)$ak['durasi_menit'] ?: 30) * 60);
+            $idKue   = (int)$ak['id_kuesioner'];
+            $idSiswa = (int)$ak['id_siswa'];
+
             $pdo->beginTransaction();
-            $pdo->prepare("DELETE FROM kuesioner_jawaban WHERE id_kuesioner = ? AND id_siswa = ?")->execute([$ak['id_kuesioner'], $ak['id_siswa']]);
-            $pdo->prepare("DELETE FROM kuesioner_respon WHERE id_kuesioner = ? AND id_siswa = ?")->execute([$ak['id_kuesioner'], $ak['id_siswa']]);
-            $pdo->prepare("DELETE FROM cbt_jawaban_siswa WHERE tipe_asesmen = 'kuesioner' AND id_asesmen = ? AND id_siswa = ?")->execute([$ak['id_kuesioner'], $ak['id_siswa']]);
-            $pdo->prepare("UPDATE cbt_sesi_ujian SET status_sesi = 'Dibuka Ulang', is_frozen = 0, is_locked_admin = 0, sisa_waktu_detik = ? WHERE tipe_asesmen = 'kuesioner' AND id_asesmen = ? AND id_siswa = ?")->execute([$durSec, $ak['id_kuesioner'], $ak['id_siswa']]);
-            $pdo->prepare("UPDATE akses_kuesioner SET status_akses = 'Belum Mulai', sisa_waktu_detik = ?, waktu_mulai = NULL, waktu_selesai = NULL WHERE id = ?")->execute([$durSec, $idAkses]);
+            if ($newStatus === 'Belum Mulai') {
+                $pdo->prepare("DELETE FROM kuesioner_jawaban WHERE id_kuesioner = ? AND id_siswa = ?")->execute([$idKue, $idSiswa]);
+                $pdo->prepare("DELETE FROM kuesioner_respon WHERE id_kuesioner = ? AND id_siswa = ?")->execute([$idKue, $idSiswa]);
+                $pdo->prepare("DELETE FROM cbt_jawaban_siswa WHERE tipe_asesmen = 'kuesioner' AND id_asesmen = ? AND id_siswa = ?")->execute([$idKue, $idSiswa]);
+                $pdo->prepare("DELETE FROM cbt_log_pelanggaran_exambro WHERE tipe_asesmen = 'kuesioner' AND id_asesmen = ? AND id_siswa = ?")->execute([$idKue, $idSiswa]);
+                $pdo->prepare("DELETE FROM cbt_sesi_ujian WHERE tipe_asesmen = 'kuesioner' AND id_asesmen = ? AND id_siswa = ?")->execute([$idKue, $idSiswa]);
+                $pdo->prepare("UPDATE akses_kuesioner SET status_akses = 'Belum Mulai', sisa_waktu_detik = NULL, waktu_mulai = NULL, waktu_selesai = NULL, ip_address = NULL, user_agent = NULL, updated_at = NOW() WHERE id = ?")->execute([$idAkses]);
+            } else {
+                $pdo->prepare("UPDATE akses_kuesioner SET status_akses = ?, updated_at = NOW() WHERE id = ?")->execute([$newStatus, $idAkses]);
+                if ($newStatus === 'Selesai') {
+                    $pdo->prepare("UPDATE cbt_sesi_ujian SET status_sesi = 'Selesai', is_frozen = 0, is_locked_admin = 0, sisa_waktu_detik = 0, waktu_selesai = NOW(), updated_at = NOW() WHERE tipe_asesmen = 'kuesioner' AND id_asesmen = ? AND id_siswa = ?")->execute([$idKue, $idSiswa]);
+                } elseif ($newStatus === 'Sedang Mengerjakan') {
+                    $pdo->prepare("UPDATE cbt_sesi_ujian SET status_sesi = 'Sedang Mengerjakan', is_frozen = 0, is_locked_admin = 0, updated_at = NOW() WHERE tipe_asesmen = 'kuesioner' AND id_asesmen = ? AND id_siswa = ?")->execute([$idKue, $idSiswa]);
+                } elseif ($newStatus === 'Terkunci') {
+                    $pdo->prepare("UPDATE cbt_sesi_ujian SET status_sesi = 'Terkunci / Freeze', is_frozen = 1, is_locked_admin = 1, updated_at = NOW() WHERE tipe_asesmen = 'kuesioner' AND id_asesmen = ? AND id_siswa = ?")->execute([$idKue, $idSiswa]);
+                }
+            }
+            if (function_exists('recordCbtEvent')) {
+                recordCbtEvent();
+            }
             $pdo->commit();
 
-            kueJson(true, ['id_akses' => $idAkses], 'Sesi pengisian siswa berhasil direset dan dibuka ulang.');
+            kueJson(true, [
+                'id_akses' => $idAkses,
+                'row'      => kueFetchAccessRowById($pdo, $idAkses),
+                'stats'    => kueComputeAccessStats($pdo),
+            ], "Status akses & data sesi CBT siswa berhasil di-reset menjadi '{$newStatus}'.");
+        }
+
+        // 2.13B HAPUS TIKET AKSES TUNGGAL
+        if ($act === 'delete_access' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+            $idAkses = (int)($_POST['id_akses'] ?? 0);
+            if ($idAkses <= 0) kueJson(false, [], 'ID tiket tidak valid.');
+
+            $pdo->beginTransaction();
+            $stInfo = $pdo->prepare("SELECT id_siswa, id_kuesioner FROM akses_kuesioner WHERE id = ? LIMIT 1");
+            $stInfo->execute([$idAkses]);
+            $rowInfo = $stInfo->fetch(PDO::FETCH_ASSOC);
+
+            $pdo->prepare("DELETE FROM akses_kuesioner WHERE id = ?")->execute([$idAkses]);
+            if ($rowInfo) {
+                $idSiswa = (int)$rowInfo['id_siswa'];
+                $idKue   = (int)$rowInfo['id_kuesioner'];
+                $pdo->prepare("DELETE FROM cbt_jawaban_siswa WHERE tipe_asesmen = 'kuesioner' AND id_asesmen = ? AND id_siswa = ?")->execute([$idKue, $idSiswa]);
+                $pdo->prepare("DELETE FROM cbt_log_pelanggaran_exambro WHERE tipe_asesmen = 'kuesioner' AND id_asesmen = ? AND id_siswa = ?")->execute([$idKue, $idSiswa]);
+                $pdo->prepare("DELETE FROM cbt_sesi_ujian WHERE tipe_asesmen = 'kuesioner' AND id_asesmen = ? AND id_siswa = ?")->execute([$idKue, $idSiswa]);
+            }
+            if (function_exists('recordCbtEvent')) {
+                recordCbtEvent();
+            }
+            $pdo->commit();
+
+            kueJson(true, [
+                'id_akses' => $idAkses,
+                'stats'    => kueComputeAccessStats($pdo),
+            ], 'Tiket akses & sesi CBT berhasil dihapus.');
+        }
+
+        // 2.13C AKSI MASSAL (UNFREEZE / RESET_STATUS / DELETE)
+        if ($act === 'bulk_access_action' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+            $bulkAct   = trim((string)($_POST['bulk_action_type'] ?? ''));
+            $rawIds    = json_decode((string)($_POST['selected_ids'] ?? '[]'), true);
+            $targetIds = [];
+            if (is_array($rawIds)) {
+                foreach ($rawIds as $item) {
+                    $s = (string)$item;
+                    if (strpos($s, 'kuesioner_') === 0) $s = substr($s, 10);
+                    $n = (int)$s;
+                    if ($n > 0) $targetIds[] = $n;
+                }
+            }
+            $targetIds = array_values(array_unique($targetIds));
+            if (empty($targetIds)) kueJson(false, [], 'Tidak ada tiket terpilih.');
+
+            $adminId      = (int)($currentUser['id'] ?? 1);
+            $countUpdated = 0;
+            $patchedRows  = [];
+            $deletedIds   = [];
+
+            $stRowInfo = $pdo->prepare("SELECT id_siswa, id_kuesioner FROM akses_kuesioner WHERE id = ? LIMIT 1");
+            $pdo->beginTransaction();
+
+            if ($bulkAct === 'unfreeze') {
+                foreach ($targetIds as $uId) {
+                    $stRowInfo->execute([$uId]);
+                    $row = $stRowInfo->fetch(PDO::FETCH_ASSOC);
+                    if (!$row) continue;
+                    $idKue   = (int)$row['id_kuesioner'];
+                    $idSiswa = (int)$row['id_siswa'];
+                    $pdo->prepare("
+                        UPDATE `cbt_sesi_ujian`
+                        SET `sisa_waktu_detik` = CASE
+                                WHEN `sisa_waktu_detik` > 0 AND COALESCE(`updated_at`, `waktu_freeze`, `waktu_mulai`) IS NOT NULL THEN
+                                    GREATEST(0, CAST(`sisa_waktu_detik` AS SIGNED) - TIMESTAMPDIFF(SECOND, COALESCE(`updated_at`, `waktu_freeze`, `waktu_mulai`), NOW()))
+                                ELSE `sisa_waktu_detik`
+                            END,
+                            `status_sesi` = 'Sedang Mengerjakan',
+                            `is_frozen` = 0,
+                            `is_locked_admin` = 0,
+                            `dibuka_oleh` = ?,
+                            `waktu_buka_kunci` = NOW(),
+                            `updated_at` = NOW()
+                        WHERE `tipe_asesmen` = 'kuesioner' AND `id_asesmen` = ? AND `id_siswa` = ?
+                    ")->execute([$adminId, $idKue, $idSiswa]);
+                    $stSec = $pdo->prepare("SELECT sisa_waktu_detik FROM `cbt_sesi_ujian` WHERE `tipe_asesmen` = 'kuesioner' AND `id_asesmen` = ? AND `id_siswa` = ? LIMIT 1");
+                    $stSec->execute([$idKue, $idSiswa]);
+                    $newSec = $stSec->fetchColumn();
+                    if ($newSec !== false) {
+                        $pdo->prepare("UPDATE `akses_kuesioner` SET `status_akses` = 'Sedang Mengerjakan', `sisa_waktu_detik` = ?, `updated_at` = NOW() WHERE id = ?")->execute([(int)$newSec, $uId]);
+                    } else {
+                        $pdo->prepare("UPDATE `akses_kuesioner` SET `status_akses` = 'Sedang Mengerjakan', `updated_at` = NOW() WHERE id = ?")->execute([$uId]);
+                    }
+                    $countUpdated++;
+                }
+                if (function_exists('recordCbtEvent')) recordCbtEvent();
+                $pdo->commit();
+                foreach ($targetIds as $uId) {
+                    $pr = kueFetchAccessRowById($pdo, $uId);
+                    if ($pr) $patchedRows[] = $pr;
+                }
+                kueJson(true, ['updated' => $countUpdated, 'rows' => $patchedRows, 'stats' => kueComputeAccessStats($pdo)], "{$countUpdated} siswa berhasil dibuka kuncinya (Unfreeze).");
+            } elseif ($bulkAct === 'reset_status') {
+                $statusVal = trim((string)($_POST['status_baru'] ?? 'Belum Mulai'));
+                if (!in_array($statusVal, ['Belum Mulai', 'Sedang Mengerjakan', 'Selesai', 'Terkunci'], true)) {
+                    $statusVal = 'Belum Mulai';
+                }
+                foreach ($targetIds as $uId) {
+                    $stRowInfo->execute([$uId]);
+                    $row = $stRowInfo->fetch(PDO::FETCH_ASSOC);
+                    if (!$row) continue;
+                    $idKue   = (int)$row['id_kuesioner'];
+                    $idSiswa = (int)$row['id_siswa'];
+                    if ($statusVal === 'Belum Mulai') {
+                        $pdo->prepare("DELETE FROM kuesioner_jawaban WHERE id_kuesioner = ? AND id_siswa = ?")->execute([$idKue, $idSiswa]);
+                        $pdo->prepare("DELETE FROM kuesioner_respon WHERE id_kuesioner = ? AND id_siswa = ?")->execute([$idKue, $idSiswa]);
+                        $pdo->prepare("DELETE FROM cbt_jawaban_siswa WHERE tipe_asesmen = 'kuesioner' AND id_asesmen = ? AND id_siswa = ?")->execute([$idKue, $idSiswa]);
+                        $pdo->prepare("DELETE FROM cbt_log_pelanggaran_exambro WHERE tipe_asesmen = 'kuesioner' AND id_asesmen = ? AND id_siswa = ?")->execute([$idKue, $idSiswa]);
+                        $pdo->prepare("DELETE FROM cbt_sesi_ujian WHERE tipe_asesmen = 'kuesioner' AND id_asesmen = ? AND id_siswa = ?")->execute([$idKue, $idSiswa]);
+                        $pdo->prepare("UPDATE akses_kuesioner SET status_akses = 'Belum Mulai', sisa_waktu_detik = NULL, waktu_mulai = NULL, waktu_selesai = NULL, ip_address = NULL, user_agent = NULL, updated_at = NOW() WHERE id = ?")->execute([$uId]);
+                    } else {
+                        $pdo->prepare("UPDATE akses_kuesioner SET status_akses = ?, updated_at = NOW() WHERE id = ?")->execute([$statusVal, $uId]);
+                    }
+                    $countUpdated++;
+                }
+                if (function_exists('recordCbtEvent')) recordCbtEvent();
+                $pdo->commit();
+                foreach ($targetIds as $uId) {
+                    $pr = kueFetchAccessRowById($pdo, $uId);
+                    if ($pr) $patchedRows[] = $pr;
+                }
+                kueJson(true, ['updated' => $countUpdated, 'rows' => $patchedRows, 'stats' => kueComputeAccessStats($pdo)], "{$countUpdated} tiket berhasil direset ke '{$statusVal}'.");
+            } elseif ($bulkAct === 'delete') {
+                foreach ($targetIds as $uId) {
+                    $stRowInfo->execute([$uId]);
+                    $row = $stRowInfo->fetch(PDO::FETCH_ASSOC);
+                    $pdo->prepare("DELETE FROM akses_kuesioner WHERE id = ?")->execute([$uId]);
+                    if ($row) {
+                        $idKue   = (int)$row['id_kuesioner'];
+                        $idSiswa = (int)$row['id_siswa'];
+                        $pdo->prepare("DELETE FROM cbt_jawaban_siswa WHERE tipe_asesmen = 'kuesioner' AND id_asesmen = ? AND id_siswa = ?")->execute([$idKue, $idSiswa]);
+                        $pdo->prepare("DELETE FROM cbt_log_pelanggaran_exambro WHERE tipe_asesmen = 'kuesioner' AND id_asesmen = ? AND id_siswa = ?")->execute([$idKue, $idSiswa]);
+                        $pdo->prepare("DELETE FROM cbt_sesi_ujian WHERE tipe_asesmen = 'kuesioner' AND id_asesmen = ? AND id_siswa = ?")->execute([$idKue, $idSiswa]);
+                    }
+                    $deletedIds[] = $uId;
+                    $countUpdated++;
+                }
+                if (function_exists('recordCbtEvent')) recordCbtEvent();
+                $pdo->commit();
+                kueJson(true, ['updated' => $countUpdated, 'deleted_ids' => $deletedIds, 'stats' => kueComputeAccessStats($pdo)], "{$countUpdated} tiket berhasil dihapus permanen.");
+            }
+
+            $pdo->rollBack();
+            kueJson(false, [], 'Aksi massal tidak dikenali.');
+        }
+
+        // 2.13D RIWAYAT AUDIT PELANGGARAN EXAM BROWSER
+        if ($act === 'get_access_violations') {
+            $idSiswa = (int)($_REQUEST['id_siswa'] ?? 0);
+            $idKue   = (int)($_REQUEST['id_kuesioner'] ?? $_REQUEST['id_asesmen'] ?? 0);
+            $st = $pdo->prepare("
+                SELECT clp.*, s.nama_lengkap, s.nis
+                FROM cbt_log_pelanggaran_exambro clp
+                JOIN siswa s ON clp.id_siswa = s.id
+                WHERE clp.id_siswa = ? AND clp.id_asesmen = ? AND clp.tipe_asesmen = 'kuesioner'
+                ORDER BY clp.waktu_kejadian DESC
+            ");
+            $st->execute([$idSiswa, $idKue]);
+            $logs = $st->fetchAll(PDO::FETCH_ASSOC);
+            kueJson(true, ['logs' => $logs, 'total' => count($logs)], 'Log pelanggaran dimuat.');
+        }
+
+        // 2.13E PENGATURAN KEAMANAN EXAM BROWSER
+        if ($act === 'get_exambro_settings') {
+            $row = $pdo->query("SELECT * FROM cbt_pengaturan_exambro WHERE kode_pengaturan = 'default_kiosk' LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+            if (!$row) {
+                $row = [
+                    'wajib_exambro' => 1, 'blokir_screenshot' => 1, 'blokir_copy_paste' => 1,
+                    'auto_freeze_on_leave' => 1, 'auto_logout_on_leave' => 1,
+                    'butuh_buka_manual_admin' => 1, 'maks_toleransi_pelanggaran' => 3,
+                    'pin_pengawas_kiosk' => '123456',
+                ];
+            }
+            kueJson(true, $row, 'Pengaturan Exam Browser dimuat.');
+        }
+
+        if ($act === 'save_exambro_settings' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+            $wajibExambro     = !empty($_POST['wajib_exambro']) ? 1 : 0;
+            $blokirScreenshot = !empty($_POST['blokir_screenshot']) ? 1 : 0;
+            $blokirCopyPaste  = !empty($_POST['blokir_copy_paste']) ? 1 : 0;
+            $autoFreeze       = !empty($_POST['auto_freeze_on_leave']) ? 1 : 0;
+            $autoLogout       = !empty($_POST['auto_logout_on_leave']) ? 1 : 0;
+            $butuhBukaManual  = !empty($_POST['butuh_buka_manual_admin']) ? 1 : 0;
+            $toleransi        = max(0, (int)($_POST['maks_toleransi_pelanggaran'] ?? 3));
+            $pinPengawas      = trim((string)($_POST['pin_pengawas_kiosk'] ?? '123456')) ?: '123456';
+
+            $pdo->prepare("
+                INSERT INTO `cbt_pengaturan_exambro`
+                (`kode_pengaturan`, `nama_pengaturan`, `wajib_exambro`, `blokir_screenshot`, `blokir_copy_paste`, `auto_freeze_on_leave`, `auto_logout_on_leave`, `butuh_buka_manual_admin`, `maks_toleransi_pelanggaran`, `pin_pengawas_kiosk`)
+                VALUES ('default_kiosk', 'Standar Keamanan Ilmuna Exam Browser', ?, ?, ?, ?, ?, ?, ?, ?)
+                ON DUPLICATE KEY UPDATE
+                    `wajib_exambro` = VALUES(`wajib_exambro`),
+                    `blokir_screenshot` = VALUES(`blokir_screenshot`),
+                    `blokir_copy_paste` = VALUES(`blokir_copy_paste`),
+                    `auto_freeze_on_leave` = VALUES(`auto_freeze_on_leave`),
+                    `auto_logout_on_leave` = VALUES(`auto_logout_on_leave`),
+                    `butuh_buka_manual_admin` = VALUES(`butuh_buka_manual_admin`),
+                    `maks_toleransi_pelanggaran` = VALUES(`maks_toleransi_pelanggaran`),
+                    `pin_pengawas_kiosk` = VALUES(`pin_pengawas_kiosk`),
+                    `updated_at` = NOW()
+            ")->execute([$wajibExambro, $blokirScreenshot, $blokirCopyPaste, $autoFreeze, $autoLogout, $butuhBukaManual, $toleransi, $pinPengawas]);
+
+            if (function_exists('recordCbtEvent')) recordCbtEvent();
+            kueJson(true, [], 'Konfigurasi keamanan Exam Browser berhasil disimpan!');
+        }
+
+        // 2.13F KIRIM KARTU PESERTA KE GMAIL (SINGLE)
+        if ($act === 'send_access_kartu_email' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+            @set_time_limit(60);
+            require_once __DIR__ . '/../../includes/email-kartu-ujian-template.php';
+
+            $idAkses = (int)($_POST['id_akses'] ?? 0);
+            if ($idAkses <= 0) kueJson(false, [], 'ID akses tidak valid.');
+
+            $cardData = kueGetCardDataForTicket($pdo, $idAkses);
+            if (!$cardData) kueJson(false, [], 'Data tiket kartu peserta tidak ditemukan.');
+
+            $gmail = trim((string)($cardData['gmail'] ?? ''));
+            if ($gmail === '' || !filter_var($gmail, FILTER_VALIDATE_EMAIL)) {
+                kueJson(false, [], 'Siswa ini belum memiliki alamat Gmail yang valid di data profil siswa.');
+            }
+
+            $res = ilmuna_send_kartu_ujian_email($gmail, $cardData);
+            if (!empty($res['success'])) {
+                kueJson(true, [
+                    'pdf_attached'  => !empty($res['pdf_attached']),
+                    'pdf_warning'   => !empty($res['pdf_warning']),
+                    'sent_via'      => $res['sent_via'] ?? 'GoogleRelay',
+                    'relay_version' => $res['relay_version'] ?? null,
+                ], $res['message'] ?? 'Kartu peserta PDF A5 berhasil dikirimkan ke Gmail siswa!');
+            }
+            kueJson(false, [], $res['message'] ?? 'Gagal mengirimkan email kartu peserta.');
+        }
+
+        // 2.13G PREVIEW TARGET KIRIM MASSAL KARTU PESERTA KE GMAIL
+        if ($act === 'preview_bulk_send_access_kartu') {
+            $reqJenis    = trim((string)($_POST['jenis'] ?? 'all'));
+            $reqKelas    = (int)($_POST['id_kelas'] ?? 0);
+            $reqKue      = (int)($_POST['id_kuesioner'] ?? 0);
+            $selectedRaw = $_POST['selected_ids'] ?? '';
+            $selectedIds = !empty($selectedRaw) ? json_decode((string)$selectedRaw, true) : null;
+
+            $targets        = [];
+            $missingSamples = [];
+            $missingCount   = 0;
+            $totalTickets   = 0;
+            $countsByJenis  = ['Kuesioner' => 0, 'Angket' => 0, 'Survey' => 0];
+
+            if (is_array($selectedIds) && count($selectedIds) > 0) {
+                foreach ($selectedIds as $rawKey) {
+                    $sKey = (string)$rawKey;
+                    if (strpos($sKey, 'kuesioner_') === 0) $sKey = substr($sKey, 10);
+                    $idAkses = (int)$sKey;
+                    if ($idAkses <= 0) continue;
+                    $card = kueGetCardDataForTicket($pdo, $idAkses);
+                    if (!$card) continue;
+
+                    $totalTickets++;
+                    $gmail = trim((string)($card['gmail'] ?? ''));
+                    $jLbl  = $card['jenis_instrumen'] ?? 'Kuesioner';
+                    if ($gmail !== '' && filter_var($gmail, FILTER_VALIDATE_EMAIL)) {
+                        $countsByJenis[$jLbl] = ($countsByJenis[$jLbl] ?? 0) + 1;
+                        $targets[] = [
+                            'id_akses'      => (int)$card['id'],
+                            'nama_siswa'    => $card['nama_siswa'],
+                            'nis'           => $card['nis'] ?? '-',
+                            'nama_kelas'    => $card['nama_kelas'] ?? '-',
+                            'nama_mapel'    => $card['nama_mata_pelajaran'] ?? 'Umum',
+                            'judul_asesmen' => $card['judul_asesmen'] ?? 'Kuesioner',
+                            'nomor_peserta' => $card['nomor_peserta'] ?? '-',
+                            'gmail'         => $gmail,
+                            'jenis_label'   => $jLbl,
+                        ];
+                    } else {
+                        $missingCount++;
+                        if (count($missingSamples) < 10) {
+                            $missingSamples[] = $card['nama_siswa'] . ' (' . ($card['nama_kelas'] ?? '-') . ')';
+                        }
+                    }
+                }
+            } else {
+                $conds  = ['1=1'];
+                $params = [];
+                if ($reqJenis !== '' && $reqJenis !== 'all') {
+                    $conds[]  = 'q.jenis_instrumen = ?';
+                    $params[] = $reqJenis;
+                }
+                if ($reqKelas > 0) {
+                    $conds[]  = 'ak.id_kelas = ?';
+                    $params[] = $reqKelas;
+                }
+                if ($reqKue > 0) {
+                    $conds[]  = 'ak.id_kuesioner = ?';
+                    $params[] = $reqKue;
+                }
+                $st = $pdo->prepare("
+                    SELECT ak.id, ak.nomor_peserta,
+                           s.nama_lengkap AS nama_siswa, s.nis, s.gmail,
+                           k.nama_kelas,
+                           COALESCE(mp.nama_mata_pelajaran, 'Umum') AS nama_mapel,
+                           q.judul AS judul_asesmen, q.jenis_instrumen
+                    FROM akses_kuesioner ak
+                    JOIN siswa s ON ak.id_siswa = s.id
+                    JOIN kelas k ON ak.id_kelas = k.id
+                    JOIN kuesioner q ON ak.id_kuesioner = q.id
+                    LEFT JOIN mata_pelajaran mp ON q.id_mata_pelajaran = mp.id
+                    WHERE " . implode(' AND ', $conds) . "
+                    ORDER BY k.nama_kelas ASC, s.nama_lengkap ASC
+                ");
+                $st->execute($params);
+                foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                    $totalTickets++;
+                    $gmail = trim((string)($r['gmail'] ?? ''));
+                    $jLbl  = $r['jenis_instrumen'] ?? 'Kuesioner';
+                    if ($gmail !== '' && filter_var($gmail, FILTER_VALIDATE_EMAIL)) {
+                        $countsByJenis[$jLbl] = ($countsByJenis[$jLbl] ?? 0) + 1;
+                        $targets[] = [
+                            'id_akses'      => (int)$r['id'],
+                            'nama_siswa'    => $r['nama_siswa'],
+                            'nis'           => $r['nis'] ?? '-',
+                            'nama_kelas'    => $r['nama_kelas'] ?? '-',
+                            'nama_mapel'    => $r['nama_mapel'] ?? 'Umum',
+                            'judul_asesmen' => $r['judul_asesmen'] ?? 'Kuesioner',
+                            'nomor_peserta' => $r['nomor_peserta'] ?? '-',
+                            'gmail'         => $gmail,
+                            'jenis_label'   => $jLbl,
+                        ];
+                    } else {
+                        $missingCount++;
+                        if (count($missingSamples) < 10) {
+                            $missingSamples[] = $r['nama_siswa'] . ' (' . ($r['nama_kelas'] ?? '-') . ')';
+                        }
+                    }
+                }
+            }
+
+            kueJson(true, [
+                'total_tickets'       => $totalTickets,
+                'valid_email_count'   => count($targets),
+                'missing_email_count' => $missingCount,
+                'missing_samples'     => $missingSamples,
+                'counts_by_jenis'     => $countsByJenis,
+                'targets'             => $targets,
+            ], 'Preview target pengiriman dimuat.');
+        }
+
+        // 2.13H DOWNLOAD DAFTAR TOKEN KUESIONER PDF (DIRECT BLOB DOWNLOAD + HTML PRINT FALLBACK)
+        if ($act === 'download_access_token_pdf') {
+            @set_time_limit(0);
+            @ignore_user_abort(true);
+            while (ob_get_level()) ob_end_clean();
+
+            require_once __DIR__ . '/../../includes/daftar-token-asesmen-pdf.php';
+            if (file_exists(__DIR__ . '/../../includes/kartu-ujian-sumatif-pdf.php')) {
+                require_once __DIR__ . '/../../includes/kartu-ujian-sumatif-pdf.php';
+            }
+
+            $kuesionerId = (int)($_POST['kuesioner_id'] ?? 0);
+            $kelasId     = (int)($_POST['kelas_id'] ?? 0);
+            $jenis       = trim((string)($_POST['jenis'] ?? 'all'));
+
+            $conds  = ['1=1'];
+            $params = [];
+            if ($kuesionerId > 0) {
+                $conds[]  = 'q.id = ?';
+                $params[] = $kuesionerId;
+            }
+            if ($kelasId > 0) {
+                $conds[]  = '(q.id_kelas = ? OR EXISTS (SELECT 1 FROM kuesioner_kelas kk WHERE kk.id_kuesioner = q.id AND kk.id_kelas = ?))';
+                $params[] = $kelasId;
+                $params[] = $kelasId;
+            }
+            if ($jenis !== '' && $jenis !== 'all') {
+                $conds[]  = 'q.jenis_instrumen = ?';
+                $params[] = $jenis;
+            }
+
+            $stTok = $pdo->prepare("
+                SELECT
+                    'kuesioner' AS tipe_kategori,
+                    q.id AS id_asesmen,
+                    q.judul AS judul_asesmen,
+                    q.jenis_instrumen AS jenis_sumatif,
+                    q.durasi_menit,
+                    0 AS pertemuan_ke,
+                    q.tanggal_mulai AS tanggal_pelaksanaan,
+                    q.jam_mulai,
+                    q.jam_selesai,
+                    COALESCE(q.semester, 'Ganjil') AS semester,
+                    COALESCE(q.tahun_pelajaran, '2026/2027') AS tahun_pelajaran,
+                    COALESCE(NULLIF(q.token_sesi, ''), (SELECT ak2.token_sesi FROM akses_kuesioner ak2 WHERE ak2.id_kuesioner = q.id AND ak2.token_sesi IS NOT NULL AND ak2.token_sesi != '' LIMIT 1), '-') AS token_sesi,
+                    COALESCE((SELECT COUNT(*) FROM akses_kuesioner ak WHERE ak.id_kuesioner = q.id" . ($kelasId > 0 ? " AND ak.id_kelas = " . (int)$kelasId : "") . "), 0) AS total_peserta,
+                    COALESCE((SELECT GROUP_CONCAT(DISTINCT k2.nama_kelas ORDER BY k2.nama_kelas SEPARATOR ', ') FROM kuesioner_kelas kk2 JOIN kelas k2 ON kk2.id_kelas = k2.id WHERE kk2.id_kuesioner = q.id), k.nama_kelas, 'Semua Kelas') AS nama_kelas,
+                    COALESCE(mp.nama_mata_pelajaran, 'Umum') AS nama_mata_pelajaran
+                FROM kuesioner q
+                LEFT JOIN kelas k ON q.id_kelas = k.id
+                LEFT JOIN mata_pelajaran mp ON q.id_mata_pelajaran = mp.id
+                WHERE " . implode(' AND ', $conds) . "
+                ORDER BY q.id DESC
+            ");
+            $stTok->execute($params);
+            $tokensData = $stTok->fetchAll(PDO::FETCH_ASSOC);
+
+            if (empty($tokensData)) {
+                header('Content-Type: application/json; charset=utf-8');
+                echo json_encode(['success' => false, 'message' => 'Tidak ada data instrumen/token yang sesuai dengan filter yang dipilih.']);
+                exit;
+            }
+
+            $namaKelasTxt = 'Semua Rombel';
+            if ($kelasId > 0) {
+                $stKl = $pdo->prepare("SELECT nama_kelas FROM kelas WHERE id = ? LIMIT 1");
+                $stKl->execute([$kelasId]);
+                $namaKelasTxt = $stKl->fetchColumn() ?: ('Kelas #' . $kelasId);
+            }
+
+            $metaInfo = [
+                'tipe'            => 'kuesioner',
+                'tahun_pelajaran' => $tokensData[0]['tahun_pelajaran'] ?? '2026/2027',
+                'semester'        => $tokensData[0]['semester'] ?? 'Ganjil',
+                'jenis_sumatif'   => ($jenis !== '' && $jenis !== 'all') ? $jenis : 'Kuesioner / Angket / Survei',
+                'nama_kelas'      => $namaKelasTxt,
+            ];
+
+            $pdfResult = ilmuna_generate_daftar_token_pdf($tokensData, $metaInfo);
+            if (!is_array($pdfResult) || empty($pdfResult['ok']) || empty($pdfResult['path']) || !file_exists($pdfResult['path'])) {
+                $htmlContent = ilmuna_render_daftar_token_pdf_html($tokensData, $metaInfo);
+                if (function_exists('ilmuna_inject_print_toolbar')) {
+                    $htmlContent = ilmuna_inject_print_toolbar($htmlContent, 'Daftar Token Sesi Kuesioner (CBT)');
+                }
+                header('Content-Type: application/json; charset=utf-8');
+                echo json_encode([
+                    'success'  => true,
+                    'fallback' => 'html_print',
+                    'html'     => $htmlContent,
+                    'filename' => 'Daftar_Token_KUESIONER_' . date('Ymd_His'),
+                    'message'  => 'Membuka pratinjau cetak / simpan PDF daftar token...',
+                ]);
+                exit;
+            }
+
+            $pdfPath  = $pdfResult['path'];
+            $filename = 'Daftar_Token_KUESIONER_' . date('Ymd_His') . '.pdf';
+            header('Content-Type: application/pdf');
+            header('Content-Disposition: attachment; filename="' . $filename . '"');
+            header('Content-Length: ' . filesize($pdfPath));
+            header('Cache-Control: private, max-age=0, must-revalidate');
+            header('Pragma: public');
+            readfile($pdfPath);
+            @unlink($pdfPath);
+            exit;
         }
 
         // 2.14 ANALISIS & REKAP SKOR PER KELAS
@@ -1016,6 +1871,7 @@ $pageIcon  = 'solar:clipboard-check-bold';
 require_once BASE_PATH . '/includes/header.php';
 loadCentralTemplates(['modal', 'calendar', 'table']);
 ?>
+<link rel="stylesheet" href="<?= BASE_URL ?>/assets/css/admin-assessment-access.css?v=<?= @filemtime(BASE_PATH . '/assets/css/admin-assessment-access.css') ?: 1 ?>">
 <link rel="stylesheet" href="<?= BASE_URL ?>/assets/css/admin-kuesioner.css?v=<?= @filemtime(BASE_PATH . '/assets/css/admin-kuesioner.css') ?: 1 ?>">
 
 <!-- ==========================================================================
@@ -1247,70 +2103,196 @@ loadCentralTemplates(['modal', 'calendar', 'table']);
 
     <!-- ======================================================================
          TAB 3: AKSES EXAM BROWSER CBT & TIKET SISWA PER KELAS
+         (IDENTIK 100% DENGAN ASSESSMENT-ACCESS.PHP — REALTIME LAZY LOAD TANPA REFRESH BERKALA)
          ====================================================================== -->
     <section class="kue-tab-pane" id="pane-access">
+        <!-- FILTER & SEARCH TOOLBAR + ACTION BUTTONS INLINE -->
         <div class="ilmuna-filter-box">
             <div class="ilmuna-filter-topline">
                 <div class="ilmuna-pill-group" id="accessStatusPills">
-                    <button type="button" class="ilmuna-pill-btn is-active" data-status="all">Semua</button>
-                    <button type="button" class="ilmuna-pill-btn" data-status="Belum Mulai">Belum</button>
-                    <button type="button" class="ilmuna-pill-btn" data-status="Sedang Mengerjakan" style="color:#D97706;">Mengisi</button>
-                    <button type="button" class="ilmuna-pill-btn" data-status="Selesai" style="color:#059669;">Selesai</button>
-                    <button type="button" class="ilmuna-pill-btn" data-status="Terkunci" style="color:#DC2626;">Terkunci</button>
+                    <button type="button" class="ilmuna-pill-btn is-active" data-status="all">
+                        <iconify-icon icon="solar:layers-minimalistic-bold" width="13"></iconify-icon> Semua
+                    </button>
+                    <button type="button" class="ilmuna-pill-btn" data-status="Sedang Mengerjakan" style="color: #D97706;">
+                        <iconify-icon icon="solar:clock-circle-bold" width="13"></iconify-icon> Mengerjakan
+                    </button>
+                    <button type="button" class="ilmuna-pill-btn" data-status="Terkunci" style="color: #EF4444;">
+                        <iconify-icon icon="solar:lock-bold" width="13"></iconify-icon> Terkunci
+                    </button>
+                    <button type="button" class="ilmuna-pill-btn" data-status="Selesai" style="color: #10B981;">
+                        <iconify-icon icon="solar:check-circle-bold" width="13"></iconify-icon> Selesai
+                    </button>
+                    <button type="button" class="ilmuna-pill-btn" data-status="Belum Mulai">
+                        <iconify-icon icon="solar:play-circle-bold" width="13"></iconify-icon> Belum
+                    </button>
                 </div>
 
                 <div class="ilmuna-search-wrap">
                     <iconify-icon icon="solar:magnifer-bold"></iconify-icon>
-                    <input type="text" id="accessSearch" class="ilmuna-search-input" placeholder="Cari siswa, NIS, nomor peserta..." autocomplete="off">
+                    <input type="text" id="accessSearch" class="ilmuna-search-input" placeholder="Cari siswa, NIS, username..." autocomplete="off">
                 </div>
 
                 <div class="ilmuna-filter-actions">
-                    <button type="button" class="ilmuna-nav-btn ilmuna-nav-btn--primary" id="btnGenerateAccess">
+                    <div class="ilmuna-nav-stat-inline" id="accessNavStatInline" title="Status pengerjaan kuesioner saat ini">
+                        <iconify-icon icon="solar:user-clock-bold" width="14"></iconify-icon>
+                        <strong id="accessKpiActiveNow">0</strong>
+                        <span>Mengerjakan</span>
+                    </div>
+
+                    <button type="button" class="ilmuna-nav-btn ilmuna-nav-btn--primary" id="btnOpenKueGenModal" title="Generate Otomatis Tiket &amp; Akun Kuesioner Per Rombel Kelas">
                         <iconify-icon icon="solar:magic-stick-3-bold" width="16"></iconify-icon>
-                        <span>Generate Akses Per Kelas</span>
+                        <span>Generate Akses</span>
                     </button>
-                    <button type="button" class="ilmuna-nav-btn ilmuna-nav-btn--gold" id="btnUpdateToken">
-                        <iconify-icon icon="solar:shield-keyhole-bold" width="16"></iconify-icon>
-                        <span>Update Token</span>
-                    </button>
-                    <button type="button" class="ilmuna-nav-btn ilmuna-nav-btn--ghost" id="btnPrintCards">
-                        <iconify-icon icon="solar:printer-bold" width="16"></iconify-icon>
-                        <span>Cetak Kartu</span>
-                    </button>
+
+                    <div class="ilmuna-nav-menu-wrap">
+                        <button type="button" class="ilmuna-nav-btn ilmuna-nav-btn--ghost" id="btnToggleAccessMenu" title="Menu Navigasi &amp; Pengaturan">
+                            <iconify-icon icon="solar:widget-5-bold" width="15"></iconify-icon>
+                            <span>Menu</span>
+                            <iconify-icon icon="solar:alt-arrow-down-bold" width="12"></iconify-icon>
+                        </button>
+                        <div class="ilmuna-nav-dropdown" id="accessQuickDropdown">
+                            <button type="button" class="ilmuna-nav-drop-item" id="btnOpenKueUpdateToken">
+                                <iconify-icon icon="solar:shield-keyhole-bold" width="18" style="color: #0D7A87;"></iconify-icon>
+                                <span>Update Token Sesi</span>
+                            </button>
+                            <button type="button" class="ilmuna-nav-drop-item" id="btnOpenKueBulkSendKartu">
+                                <iconify-icon icon="solar:letter-bold" width="18" style="color: #0D7A87;"></iconify-icon>
+                                <span>Kirim Massal Kartu (Gmail)</span>
+                            </button>
+                            <button type="button" class="ilmuna-nav-drop-item" id="btnKueTriggerPrintAll">
+                                <iconify-icon icon="solar:printer-bold" width="18" style="color: #0284C7;"></iconify-icon>
+                                <span>Cetak Kartu Peserta</span>
+                            </button>
+                            <button type="button" class="ilmuna-nav-drop-item" id="btnKueDownloadTokenPdf">
+                                <iconify-icon icon="solar:key-square-bold" width="18" style="color: #10B981;"></iconify-icon>
+                                <span>Download Daftar Token (PDF)</span>
+                            </button>
+                            <button type="button" class="ilmuna-nav-drop-item" id="btnOpenKueExambroSettings">
+                                <iconify-icon icon="solar:shield-warning-bold" width="18" style="color: #D97706;"></iconify-icon>
+                                <span>Keamanan Exam Browser</span>
+                            </button>
+                        </div>
+                    </div>
                 </div>
             </div>
 
             <div class="ilmuna-filter-bottomline">
-                <select id="accessFilterKelas" class="ilmuna-select">
-                    <option value="0">-- Semua Rombel Kelas --</option>
+                <select id="accessFilterJenis" class="ilmuna-select" title="Filter Jenis Instrumen">
+                    <option value="all">Semua Jenis</option>
+                    <option value="Kuesioner">Kuesioner</option>
+                    <option value="Angket">Angket</option>
+                    <option value="Survey">Survey</option>
+                </select>
+
+                <select id="accessFilterKelas" class="ilmuna-select" title="Filter Rombel Kelas">
+                    <option value="0">Semua Kelas</option>
                     <?php foreach ($kelasList as $kl): ?>
-                        <option value="<?= (int)$kl['id'] ?>"><?= htmlspecialchars($kl['nama_kelas']) ?></option>
+                        <option value="<?= (int)$kl['id'] ?>"><?= htmlspecialchars($kl['nama_kelas']) ?> (<?= htmlspecialchars($kl['tahun_pelajaran']) ?>)</option>
                     <?php endforeach; ?>
                 </select>
-                <select id="accessSelectKuesioner" class="ilmuna-select" style="flex: 1 1 280px;">
-                    <option value="0">-- Pilih Instrumen Kuesioner / Angket / Survei --</option>
+
+                <select id="accessSelectKuesioner" class="ilmuna-select" title="Filter Instrumen Kuesioner">
+                    <option value="0">Semua Instrumen</option>
                 </select>
-                <span class="kue-badge kue-badge--gold" id="accessTokenBadge" style="display:none;">Token: -</span>
+
+                <select id="accessFilterPerPage" class="ilmuna-select" title="Jumlah baris per batch lazy load">
+                    <option value="20" selected>20/Batch</option>
+                    <option value="50">50/Batch</option>
+                    <option value="100">100/Batch</option>
+                </select>
+
+                <button type="button" class="ilmuna-btn ilmuna-btn--light-outline" id="btnAccessResetFilter" title="Reset Semua Filter">
+                    <iconify-icon icon="solar:restart-bold"></iconify-icon>
+                </button>
             </div>
         </div>
 
-        <div class="kue-card">
-            <div class="kue-table-wrap">
-                <table class="kue-table">
+        <!-- MAIN DATA TABLE CARD (PERSIS ASSESSMENT-ACCESS.PHP) -->
+        <div class="ilmuna-table-card">
+            <div class="ilmuna-top-progress" id="accessTopProgress"><div class="ilmuna-top-progress__bar"></div></div>
+            <div class="ilmuna-table-wrap">
+                <table class="ilmuna-table" id="tableKueAccess">
                     <thead>
                         <tr>
-                            <th width="42">No</th>
-                            <th>Peserta Didik &amp; Kelas</th>
-                            <th>Kredensial Exam Browser</th>
-                            <th>Token Sesi</th>
-                            <th>Status &amp; Progres</th>
-                            <th width="130">Aksi</th>
+                            <th style="width: 44px; text-align: center;">
+                                <input type="checkbox" id="checkAllKueAccessRows" style="cursor: pointer; width: 16px; height: 16px;">
+                            </th>
+                            <th style="width: 50px; text-align: center;">No</th>
+                            <th style="width: 150px;">No. Peserta</th>
+                            <th style="min-width: 180px;">Siswa &amp; Rombel</th>
+                            <th style="min-width: 250px;">Instrumen, Jenis &amp; Mapel</th>
+                            <th style="width: 140px;">Username Login</th>
+                            <th style="width: 130px;">Password / PIN</th>
+                            <th style="width: 130px; text-align: center;">Token Sesi</th>
+                            <th style="width: 130px; text-align: center;">Status Akses</th>
+                            <th style="width: 150px; text-align: center;">Aksi</th>
                         </tr>
                     </thead>
                     <tbody id="accessTableBody">
-                        <tr><td colspan="6" class="kue-empty">Pilih instrumen dan kelas lalu klik "Generate Akses Per Kelas" untuk membuat kredensial Exam Browser.</td></tr>
+                        <?php for ($sk = 0; $sk < 5; $sk++): ?>
+                        <tr class="ilmuna-skeleton-row">
+                            <td style="text-align: center;"><div class="ilmuna-skeleton-box" style="width: 16px; height: 16px;"></div></td>
+                            <td style="text-align: center;"><div class="ilmuna-skeleton-box" style="width: 22px;"></div></td>
+                            <td><div class="ilmuna-skeleton-box" style="width: 110px;"></div></td>
+                            <td>
+                                <div style="display: flex; align-items: center; gap: 10px;">
+                                    <div class="ilmuna-skeleton-circle"></div>
+                                    <div>
+                                        <div class="ilmuna-skeleton-box" style="width: 140px; margin-bottom: 4px;"></div><br>
+                                        <div class="ilmuna-skeleton-box" style="width: 90px; height: 10px;"></div>
+                                    </div>
+                                </div>
+                            </td>
+                            <td>
+                                <div class="ilmuna-skeleton-box" style="width: 120px; margin-bottom: 4px;"></div><br>
+                                <div class="ilmuna-skeleton-box" style="width: 80px; height: 10px;"></div>
+                            </td>
+                            <td><div class="ilmuna-skeleton-box" style="width: 85px;"></div></td>
+                            <td><div class="ilmuna-skeleton-box" style="width: 75px;"></div></td>
+                            <td style="text-align: center;"><div class="ilmuna-skeleton-box" style="width: 65px;"></div></td>
+                            <td style="text-align: center;"><div class="ilmuna-skeleton-box" style="width: 90px;"></div></td>
+                            <td style="text-align: center;"><div class="ilmuna-skeleton-box" style="width: 95px;"></div></td>
+                        </tr>
+                        <?php endfor; ?>
                     </tbody>
                 </table>
+            </div>
+
+            <!-- REAL-TIME LAZY LOAD FOOTER (APPEND INCREMENTAL TANPA RENDER ULANG) -->
+            <div class="ilmuna-pagination-bar" id="accessLazyFooter">
+                <div class="ilmuna-pagination-info" id="accessPaginationInfo">Memuat data tiket akses...</div>
+                <div class="ilmuna-pagination-btns" id="accessLazyControls">
+                    <span id="accessLazyStatus" style="font-size: 12px; color: #64748B; font-weight: 600;"></span>
+                    <button type="button" class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" id="btnAccessLoadMore" style="display: none;">
+                        <iconify-icon icon="solar:double-alt-arrow-down-bold" width="15"></iconify-icon>
+                        <span>Muat Lebih Banyak</span>
+                    </button>
+                </div>
+            </div>
+            <div id="accessLazySentinel" style="height: 2px; width: 100%;" aria-hidden="true"></div>
+        </div>
+
+        <!-- FLOATING BULK ACTIONS BAR (PERSIS ASSESSMENT-ACCESS.PHP) -->
+        <div class="ilmuna-bulk-bar" id="kueBulkActionBar">
+            <div class="ilmuna-bulk-bar__count">
+                <span id="kueBulkSelectedCount">0</span> Tiket Terpilih
+            </div>
+            <div class="ilmuna-bulk-bar__actions">
+                <button type="button" class="ilmuna-btn ilmuna-btn--teal ilmuna-btn--sm" id="btnKueBulkSendEmail" style="background:#0D7A87; color:#FFFFFF;">
+                    <iconify-icon icon="solar:letter-bold" width="16"></iconify-icon> Kirim Kartu ke Gmail
+                </button>
+                <button type="button" class="ilmuna-btn ilmuna-btn--teal ilmuna-btn--sm" id="btnKueBulkUnfreeze">
+                    <iconify-icon icon="solar:lock-unlocked-bold" width="16"></iconify-icon> Buka Kunci Terpilih
+                </button>
+                <button type="button" class="ilmuna-btn ilmuna-btn--sky ilmuna-btn--sm" id="btnKueBulkPrint">
+                    <iconify-icon icon="solar:printer-bold" width="16"></iconify-icon> Cetak Kartu Terpilih
+                </button>
+                <button type="button" class="ilmuna-btn ilmuna-btn--danger ilmuna-btn--sm" id="btnKueBulkDelete">
+                    <iconify-icon icon="solar:trash-bin-trash-bold" width="16"></iconify-icon> Hapus Terpilih
+                </button>
+                <button type="button" class="ilmuna-btn ilmuna-btn--outline ilmuna-btn--sm" id="btnKueBulkCancel">
+                    Batal
+                </button>
             </div>
         </div>
     </section>
@@ -1918,6 +2900,456 @@ loadCentralTemplates(['modal', 'calendar', 'table']);
             <button type="button" class="ilm-modal-btn ilm-modal-btn--secondary" data-close-modal="modalRespondenDetail">Tutup</button>
         </div>
     </div>
+</div>
+
+<!-- ==========================================================================
+     MODAL 5: GENERATE AKSES MASSAL KUESIONER (PERSIS ASSESSMENT-ACCESS.PHP)
+     ========================================================================== -->
+<div class="ilmuna-assess-modal" id="modalKueGenerateMassal">
+    <div class="ilmuna-assess-modal__backdrop" data-close-access-modal="modalKueGenerateMassal"></div>
+    <div class="ilmuna-assess-modal__dialog" style="max-width: 580px;">
+        <div class="ilmuna-assess-modal__head" style="background: linear-gradient(135deg, #1D3B5E 0%, #0D7A87 100%);">
+            <h3>
+                <iconify-icon icon="solar:magic-stick-3-bold" width="22" style="color: #F59E0B;"></iconify-icon>
+                <span>Generate Tiket &amp; Akses Kuesioner Rombel</span>
+            </h3>
+            <button type="button" class="ilmuna-assess-modal__close" data-close-access-modal="modalKueGenerateMassal">
+                <iconify-icon icon="solar:close-square-bold" width="20"></iconify-icon>
+            </button>
+        </div>
+        <form id="formKueGenerateMassal" onsubmit="return false;" style="display: flex; flex-direction: column; flex: 1; min-height: 0;">
+            <div class="ilmuna-assess-modal__body">
+                <p style="margin: 0 0 14px; font-size: 13px; color: #64748B; line-height: 1.5;">
+                    Sistem akan membuatkan Nomor Peserta, Username, dan Password/PIN unik bagi seluruh siswa di rombel sasaran instrumen kuesioner/angket/survei.
+                </p>
+
+                <div class="ilmuna-form-field">
+                    <label>Pilih Instrumen Kuesioner / Angket / Survei <span class="req">*</span></label>
+                    <select id="kueGenIdSelect" class="ilmuna-input">
+                        <option value="">Memuat daftar instrumen...</option>
+                    </select>
+                </div>
+
+                <div class="ilmuna-form-field">
+                    <label>Filter Rombel / Kelas Sasaran</label>
+                    <select id="kueGenKelasSelect" class="ilmuna-input">
+                        <option value="0">Otomatis Seluruh Rombel Terdaftar pada Instrumen</option>
+                        <?php foreach ($kelasList as $kl): ?>
+                            <option value="<?= (int)$kl['id'] ?>"><?= htmlspecialchars($kl['nama_kelas']) ?> (<?= htmlspecialchars($kl['tahun_pelajaran']) ?>)</option>
+                        <?php endforeach; ?>
+                    </select>
+                    <div id="kueGenAutoKelasBox" style="margin-top: 8px; background: #F8FAFC; border: 1px solid #CBD5E1; border-radius: 8px; padding: 9px 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px;">
+                        <div style="display: flex; align-items: center; gap: 8px; min-width: 0;">
+                            <iconify-icon icon="solar:users-group-two-rounded-bold" width="18" style="color: #0D7A87; flex-shrink: 0;"></iconify-icon>
+                            <span id="kueGenDisplayKelas" style="font-size: 12.5px; font-weight: 700; color: #1E293B; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Pilih instrumen di atas</span>
+                        </div>
+                        <span class="ilmuna-badge ilmuna-badge--teal" style="font-size: 10.5px; flex-shrink: 0;">
+                            <iconify-icon icon="solar:check-circle-bold" width="12"></iconify-icon> Wajib APK Exam
+                        </span>
+                    </div>
+                </div>
+
+                <div class="ilmuna-form-row">
+                    <div class="ilmuna-form-field">
+                        <label>Formula Username</label>
+                        <select id="kueGenUserOption" class="ilmuna-input">
+                            <option value="nis" selected>Nomor Induk Siswa (NIS)</option>
+                            <option value="custom">Format [kue/ang/srv]_[nama]_[3digit]</option>
+                            <option value="nisn">Nomor Induk Siswa Nasional (NISN)</option>
+                        </select>
+                    </div>
+                    <div class="ilmuna-form-field">
+                        <label>Formula Password / PIN</label>
+                        <select id="kueGenPassOption" class="ilmuna-input">
+                            <option value="pin6" selected>PIN 6 Angka Acak Unik (CBT Resmi)</option>
+                            <option value="prefix_nisn">Prefix + 4 Digit Akhir NISN</option>
+                            <option value="nis">Sama dengan NIS Siswa</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="ilmuna-form-field" style="margin-bottom: 0;">
+                    <label id="kueLabelGenToken">Token Sesi Kuesioner (Wajib)</label>
+                    <div style="display: flex; gap: 8px;">
+                        <input type="text" id="kueGenTokenSesi" class="ilmuna-input" placeholder="Otomatis ditentukan sistem" style="text-transform: uppercase; font-family: monospace; font-weight: 700;">
+                        <button type="button" class="ilmuna-btn ilmuna-btn--light-outline" id="btnKueGenRandomToken" title="Generate Token Acak 6 Karakter">
+                            <iconify-icon icon="solar:refresh-bold"></iconify-icon> Acak
+                        </button>
+                    </div>
+                    <small style="color: #94A3B8; font-size: 11px; margin-top: 4px; display: block;">Token sesi tidak dicetak pada kartu peserta fisik maupun email demi keamanan APK Exam Browser.</small>
+                </div>
+            </div>
+            <div class="ilmuna-assess-modal__foot">
+                <button type="button" class="ilmuna-btn ilmuna-btn--ghost" data-close-access-modal="modalKueGenerateMassal">Batal</button>
+                <button type="button" class="ilmuna-btn ilmuna-btn--gold" id="btnKueSubmitGenerate">
+                    <iconify-icon icon="solar:check-circle-bold" width="16"></iconify-icon>
+                    Generate Akses Sekarang
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- ==========================================================================
+     MODAL 6: UPDATE TOKEN SESI MASSAL (PERSIS ASSESSMENT-ACCESS.PHP)
+     ========================================================================== -->
+<div class="ilmuna-assess-modal" id="modalKueUpdateToken">
+    <div class="ilmuna-assess-modal__backdrop" data-close-access-modal="modalKueUpdateToken"></div>
+    <div class="ilmuna-assess-modal__dialog" style="max-width: 520px;">
+        <div class="ilmuna-assess-modal__head" style="background: linear-gradient(135deg, #1D3B5E 0%, #0D7A87 100%);">
+            <h3>
+                <iconify-icon icon="solar:shield-keyhole-bold" width="22" style="color: #52B2DC;"></iconify-icon>
+                <span>Perbarui Token Sesi Massal</span>
+            </h3>
+            <button type="button" class="ilmuna-assess-modal__close" data-close-access-modal="modalKueUpdateToken">
+                <iconify-icon icon="solar:close-square-bold" width="20"></iconify-icon>
+            </button>
+        </div>
+        <form onsubmit="return false;" style="display: flex; flex-direction: column; flex: 1; min-height: 0;">
+            <div class="ilmuna-assess-modal__body">
+                <p style="margin: 0 0 14px; font-size: 13px; color: #64748B;">
+                    Ganti atau pasang token sesi dinamis baru untuk seluruh siswa peserta instrumen kuesioner secara serentak.
+                </p>
+
+                <div class="ilmuna-form-field">
+                    <label>Pilih Instrumen Target <span class="req">*</span></label>
+                    <select id="kueTokenTargetSelect" class="ilmuna-input">
+                        <option value="">Memuat daftar instrumen...</option>
+                    </select>
+                </div>
+
+                <div class="ilmuna-form-field" style="margin-bottom: 14px;">
+                    <div style="font-size: 12px; color: #0D7A87; background: #F0FDFA; padding: 10px 12px; border-radius: 8px; border: 1px solid #99F6E4; line-height: 1.5;">
+                        <strong>Aturan Token Kuesioner:</strong> Token sesi wajib aktif pada setiap instrumen dan diterapkan serentak ke seluruh rombel peserta instrumen ini.
+                    </div>
+                </div>
+
+                <div class="ilmuna-form-field" style="margin-bottom: 0;">
+                    <label>Token Sesi Baru</label>
+                    <div style="display: flex; gap: 8px;">
+                        <input type="text" id="kueTokenInputBaru" class="ilmuna-input" placeholder="Ketik token atau klik acak" style="text-transform: uppercase; font-family: monospace; font-weight: 700;">
+                        <button type="button" class="ilmuna-btn ilmuna-btn--light-outline" id="btnKueAcakTokenMassal">
+                            <iconify-icon icon="solar:refresh-bold"></iconify-icon> Acak
+                        </button>
+                    </div>
+                </div>
+            </div>
+            <div class="ilmuna-assess-modal__foot" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+                <button type="button" class="ilmuna-btn ilmuna-btn--ghost" id="btnKueDownloadTokenFromModal" style="color: #0D7A87; border-color: #99F6E4; background: #F0FDFA;">
+                    <iconify-icon icon="solar:download-square-bold" width="16"></iconify-icon>
+                    <span>Download PDF Token</span>
+                </button>
+                <div style="display: flex; gap: 8px;">
+                    <button type="button" class="ilmuna-btn ilmuna-btn--ghost" data-close-access-modal="modalKueUpdateToken">Batal</button>
+                    <button type="button" class="ilmuna-btn ilmuna-btn--teal" id="btnKueSaveUpdateToken">
+                        <iconify-icon icon="solar:check-circle-bold" width="16"></iconify-icon>
+                        Simpan &amp; Terapkan
+                    </button>
+                </div>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- ==========================================================================
+     MODAL 7: PRATINJAU & CETAK KARTU PESERTA (PERSIS ASSESSMENT-ACCESS.PHP)
+     ========================================================================== -->
+<div class="ilmuna-assess-modal" id="modalKuePrintCards">
+    <div class="ilmuna-assess-modal__backdrop" data-close-access-modal="modalKuePrintCards"></div>
+    <div class="ilmuna-assess-modal__dialog ilmuna-assess-modal__dialog--lg">
+        <div class="ilmuna-assess-modal__head" style="background: linear-gradient(135deg, #0284C7 0%, #0369A1 100%);">
+            <h3>
+                <iconify-icon icon="solar:printer-bold" width="22"></iconify-icon>
+                <span>Pratinjau Kartu Peserta Kuesioner Siswa</span>
+            </h3>
+            <button type="button" class="ilmuna-assess-modal__close" data-close-access-modal="modalKuePrintCards">
+                <iconify-icon icon="solar:close-square-bold" width="20"></iconify-icon>
+            </button>
+        </div>
+        <div class="ilmuna-assess-modal__body" style="background: #F8FAFC; max-height: 70vh;">
+            <div style="background: #EFF6FF; border: 1px solid #BFDBFE; border-radius: 12px; padding: 12px 16px; margin-bottom: 16px; font-size: 12.5px; color: #1E40AF; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;">
+                <div>
+                    <strong>Petunjuk Cetak:</strong> Kartu ditata 2 kolom per halaman A4. Token Sesi tidak dicantumkan pada kartu demi keamanan APK Exam Browser.
+                </div>
+                <button type="button" class="ilmuna-btn ilmuna-btn--sky" id="btnKueExecPrint" style="flex-shrink: 0;">
+                    <iconify-icon icon="solar:printer-bold" width="16"></iconify-icon> Cetak Sekarang (Print / PDF)
+                </button>
+            </div>
+            <div id="kuePrintPreviewWrap" class="ilmuna-cards-grid"></div>
+        </div>
+        <div class="ilmuna-assess-modal__foot">
+            <button type="button" class="ilmuna-btn ilmuna-btn--ghost" data-close-access-modal="modalKuePrintCards">Tutup</button>
+            <button type="button" class="ilmuna-btn ilmuna-btn--sky" id="btnKueExecPrintFoot">
+                <iconify-icon icon="solar:printer-bold" width="16"></iconify-icon> Cetak Sekarang
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- ==========================================================================
+     MODAL 8: PENGATURAN KEAMANAN EXAM BROWSER (PERSIS ASSESSMENT-ACCESS.PHP)
+     ========================================================================== -->
+<div class="ilmuna-assess-modal" id="modalKueExambroSettings">
+    <div class="ilmuna-assess-modal__backdrop" data-close-access-modal="modalKueExambroSettings"></div>
+    <div class="ilmuna-assess-modal__dialog" style="max-width: 660px;">
+        <div class="ilmuna-assess-modal__head" style="background: linear-gradient(135deg, #0284C7 0%, #0369A1 100%);">
+            <h3>
+                <iconify-icon icon="solar:shield-warning-bold" width="22"></iconify-icon>
+                <span>Kebijakan Keamanan Ilmuna Exam Browser</span>
+            </h3>
+            <button type="button" class="ilmuna-assess-modal__close" data-close-access-modal="modalKueExambroSettings">
+                <iconify-icon icon="solar:close-square-bold" width="20"></iconify-icon>
+            </button>
+        </div>
+        <form id="formKueExambroSettings" onsubmit="return false;" style="display: flex; flex-direction: column; flex: 1; min-height: 0;">
+            <div class="ilmuna-assess-modal__body">
+                <p style="margin: 0 0 14px; font-size: 13px; color: #64748B; line-height: 1.5;">
+                    Konfigurasikan aturan ketat pengawasan Kiosk untuk aplikasi Android <strong>Ilmuna Exam Browser</strong>.
+                </p>
+
+                <div style="display: flex; flex-direction: column; gap: 12px;">
+                    <label style="display: flex; align-items: flex-start; gap: 12px; cursor: pointer; padding: 12px; background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px;">
+                        <input type="checkbox" id="kueSetWajibExambro" value="1" style="width: 18px; height: 18px; margin-top: 2px;">
+                        <div>
+                            <strong style="color: #1D3B5E; font-size: 13.5px;">Wajib Menggunakan Exam Browser Resmi</strong>
+                            <div style="font-size: 12px; color: #64748B;">Hanya izinkan pengerjaan dari aplikasi Android resmi Ilmuna Exam Browser.</div>
+                        </div>
+                    </label>
+
+                    <label style="display: flex; align-items: flex-start; gap: 12px; cursor: pointer; padding: 12px; background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px;">
+                        <input type="checkbox" id="kueSetBlokirScreenshot" value="1" style="width: 18px; height: 18px; margin-top: 2px;">
+                        <div>
+                            <strong style="color: #1D3B5E; font-size: 13.5px;">Anti-Screenshot &amp; Screen Recording (FLAG_SECURE)</strong>
+                            <div style="font-size: 12px; color: #64748B;">Blokir tangkapan layar dan perekam video layar.</div>
+                        </div>
+                    </label>
+
+                    <label style="display: flex; align-items: flex-start; gap: 12px; cursor: pointer; padding: 12px; background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px;">
+                        <input type="checkbox" id="kueSetBlokirCopyPaste" value="1" style="width: 18px; height: 18px; margin-top: 2px;">
+                        <div>
+                            <strong style="color: #1D3B5E; font-size: 13.5px;">Anti Copy-Paste &amp; Seleksi Teks</strong>
+                            <div style="font-size: 12px; color: #64748B;">Matikan menu seleksi teks Android dan blokir klik kanan.</div>
+                        </div>
+                    </label>
+
+                    <label style="display: flex; align-items: flex-start; gap: 12px; cursor: pointer; padding: 12px; background: #FEF3C7; border: 1px solid #FDE68A; border-radius: 10px;">
+                        <input type="checkbox" id="kueSetAutoFreeze" value="1" style="width: 18px; height: 18px; margin-top: 2px;">
+                        <div>
+                            <strong style="color: #92400E; font-size: 13.5px;">Bekukan Waktu (Auto Freeze) Saat Siswa Keluar Aplikasi</strong>
+                            <div style="font-size: 12px; color: #B45309;">Sisa waktu detik dibekukan &amp; jawaban tersimpan aman.</div>
+                        </div>
+                    </label>
+
+                    <label style="display: flex; align-items: flex-start; gap: 12px; cursor: pointer; padding: 12px; background: #FEE2E2; border: 1px solid #FECACA; border-radius: 10px;">
+                        <input type="checkbox" id="kueSetAutoLogout" value="1" style="width: 18px; height: 18px; margin-top: 2px;">
+                        <div>
+                            <strong style="color: #991B1B; font-size: 13.5px;">Otomatis Logout Akun Saat Keluar</strong>
+                            <div style="font-size: 12px; color: #B91C1C;">Sesi cookies di HP dihapus otomatis.</div>
+                        </div>
+                    </label>
+
+                    <label style="display: flex; align-items: flex-start; gap: 12px; cursor: pointer; padding: 12px; background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px;">
+                        <input type="checkbox" id="kueSetButuhBukaManual" value="1" style="width: 18px; height: 18px; margin-top: 2px;">
+                        <div>
+                            <strong style="color: #1D3B5E; font-size: 13.5px;">Wajib Dibuka Manual oleh Admin/Proktor</strong>
+                            <div style="font-size: 12px; color: #64748B;">Siswa ter-freeze tidak bisa login sebelum proktor unfreeze.</div>
+                        </div>
+                    </label>
+
+                    <div class="ilmuna-form-row">
+                        <div class="ilmuna-form-field">
+                            <label>Batas Toleransi Pelanggaran</label>
+                            <input type="number" id="kueSetMaksToleransi" class="ilmuna-input" min="0" max="10" placeholder="Contoh: 3">
+                            <small style="color:#64748B;">0 = Tanpa toleransi, langsung terkunci.</small>
+                        </div>
+                        <div class="ilmuna-form-field">
+                            <label>PIN Pengawas Kiosk</label>
+                            <input type="password" id="kueSetPinPengawas" class="ilmuna-input" maxlength="10" placeholder="Default: 123456">
+                            <small style="color:#64748B;">Untuk menutup mode Kiosk di HP siswa.</small>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="ilmuna-assess-modal__foot">
+                <button type="button" class="ilmuna-btn ilmuna-btn--ghost" data-close-access-modal="modalKueExambroSettings">Batal</button>
+                <button type="button" class="ilmuna-btn ilmuna-btn--sky" id="btnKueSaveExambroSettings">
+                    <iconify-icon icon="solar:check-circle-bold" width="16"></iconify-icon> Simpan Kebijakan
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- ==========================================================================
+     MODAL 9: AUDIT TRAIL LOG PELANGGARAN (PERSIS ASSESSMENT-ACCESS.PHP)
+     ========================================================================== -->
+<div class="ilmuna-assess-modal" id="modalKueViolationLogs">
+    <div class="ilmuna-assess-modal__backdrop" data-close-access-modal="modalKueViolationLogs"></div>
+    <div class="ilmuna-assess-modal__dialog ilmuna-assess-modal__dialog--lg">
+        <div class="ilmuna-assess-modal__head" style="background: linear-gradient(135deg, #EF4444 0%, #B91C1C 100%);">
+            <h3>
+                <iconify-icon icon="solar:history-bold" width="22"></iconify-icon>
+                <span>Riwayat Audit Pelanggaran Exam Browser</span>
+            </h3>
+            <button type="button" class="ilmuna-assess-modal__close" data-close-access-modal="modalKueViolationLogs">
+                <iconify-icon icon="solar:close-square-bold" width="20"></iconify-icon>
+            </button>
+        </div>
+        <div class="ilmuna-assess-modal__body">
+            <div style="background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 12px; padding: 14px 18px; margin-bottom: 14px;">
+                <div style="font-size: 15px; font-weight: 800; color: #1D3B5E;" id="kueViolStudentName">-</div>
+                <div style="font-size: 12px; color: #64748B; margin-top: 2px;" id="kueViolStudentSub">-</div>
+            </div>
+
+            <div class="ilmuna-table-wrap" style="max-height: 50vh; overflow-y: auto; border: 1px solid #E2E8F0; border-radius: 12px;">
+                <table class="ilmuna-table" style="font-size: 12.5px; min-width: 640px;">
+                    <thead>
+                        <tr>
+                            <th style="width: 40px; text-align: center;">Ke</th>
+                            <th style="width: 140px;">Waktu</th>
+                            <th>Jenis Pelanggaran</th>
+                            <th>Keterangan</th>
+                            <th style="width: 110px; text-align: center;">Sisa Waktu</th>
+                            <th style="width: 120px;">IP / Info</th>
+                        </tr>
+                    </thead>
+                    <tbody id="kueViolationLogsBody">
+                        <tr><td colspan="6" style="text-align: center; padding: 24px; color: #64748B;">Memuat riwayat...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+        <div class="ilmuna-assess-modal__foot">
+            <button type="button" class="ilmuna-btn ilmuna-btn--ghost" data-close-access-modal="modalKueViolationLogs">Tutup</button>
+            <button type="button" class="ilmuna-btn ilmuna-btn--gold" id="btnKueViolUnfreezeNow">
+                <iconify-icon icon="solar:lock-unlocked-bold" width="16"></iconify-icon> Buka Kunci Siswa Ini Sekarang
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- ==========================================================================
+     MODAL 10: KIRIM MASSAL KARTU PESERTA KE GMAIL (PERSIS ASSESSMENT-ACCESS.PHP)
+     ========================================================================== -->
+<div class="ilmuna-assess-modal" id="modalKueBulkSendKartu">
+    <div class="ilmuna-assess-modal__backdrop" data-close-access-modal="modalKueBulkSendKartu"></div>
+    <div class="ilmuna-assess-modal__dialog" style="max-width: 620px;">
+        <div class="ilmuna-assess-modal__head" style="background: linear-gradient(135deg, #1D3B5E 0%, #0D7A87 100%);">
+            <h3>
+                <iconify-icon icon="solar:letter-bold" width="22" style="color: #52B2DC;"></iconify-icon>
+                <span>Kirim Massal Kartu Peserta (Gmail)</span>
+            </h3>
+            <button type="button" class="ilmuna-assess-modal__close" data-close-access-modal="modalKueBulkSendKartu">
+                <iconify-icon icon="solar:close-square-bold" width="20"></iconify-icon>
+            </button>
+        </div>
+        <form onsubmit="return false;" style="display: flex; flex-direction: column; flex: 1; min-height: 0;">
+            <div class="ilmuna-assess-modal__body">
+                <div style="background: #F0FDFA; border: 1px solid #99F6E4; border-radius: 10px; padding: 11px 14px; margin-bottom: 14px; font-size: 12.5px; color: #0F766E; line-height: 1.55; display: flex; gap: 10px; align-items: flex-start;">
+                    <iconify-icon icon="solar:document-text-bold" width="20" style="flex-shrink: 0; margin-top: 1px; color: #0D7A87;"></iconify-icon>
+                    <div>
+                        Mengirimkan lampiran resmi <strong>Kartu Peserta Kuesioner PDF A5</strong> ke alamat Gmail masing-masing siswa. Token Sesi tidak dicantumkan demi keamanan APK Exam Browser.
+                    </div>
+                </div>
+
+                <div id="kueBulkSendSelectionBanner" style="display: none; background: #EFF6FF; border: 1px solid #BFDBFE; border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; font-size: 12.5px; color: #1E40AF; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+                    <div style="display: flex; align-items: center; gap: 8px;">
+                        <iconify-icon icon="solar:check-read-bold" width="18"></iconify-icon>
+                        <span id="kueBulkSendSelectionText">Mode tiket terpilih dari tabel</span>
+                    </div>
+                    <button type="button" class="ilmuna-btn ilmuna-btn--ghost" id="btnKueBulkSwitchToFilter" style="padding: 4px 10px; font-size: 11.5px; height: auto;">
+                        Gunakan Filter Kategori
+                    </button>
+                </div>
+
+                <div id="kueBulkSendFilterControls">
+                    <div class="ilmuna-form-row">
+                        <div class="ilmuna-form-field">
+                            <label>Jenis Instrumen</label>
+                            <select id="kueBulkSendJenis" class="ilmuna-input">
+                                <option value="all">Semua (Kuesioner, Angket &amp; Survey)</option>
+                                <option value="Kuesioner">Kuesioner</option>
+                                <option value="Angket">Angket</option>
+                                <option value="Survey">Survey</option>
+                            </select>
+                        </div>
+                        <div class="ilmuna-form-field">
+                            <label>Filter Rombel / Kelas</label>
+                            <select id="kueBulkSendKelas" class="ilmuna-input">
+                                <option value="0">Semua Kelas</option>
+                                <?php foreach ($kelasList as $kl): ?>
+                                    <option value="<?= (int)$kl['id'] ?>"><?= htmlspecialchars($kl['nama_kelas']) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="ilmuna-form-field">
+                        <label>Filter Judul Instrumen Spesifik</label>
+                        <select id="kueBulkSendInstrumen" class="ilmuna-input">
+                            <option value="0">Semua Instrumen pada Filter Terpilih</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px;">
+                    <div style="background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px; padding: 10px 12px; text-align: center;">
+                        <div style="font-size: 11px; color: #64748B; font-weight: 600;">Total Tiket</div>
+                        <div id="kueBulkStatTotal" style="font-size: 20px; font-weight: 800; color: #1D3B5E; margin-top: 2px;">0</div>
+                    </div>
+                    <div style="background: #ECFDF5; border: 1px solid #A7F3D0; border-radius: 10px; padding: 10px 12px; text-align: center;">
+                        <div style="font-size: 11px; color: #047857; font-weight: 600;">Siap Kirim (Gmail)</div>
+                        <div id="kueBulkStatValid" style="font-size: 20px; font-weight: 800; color: #059669; margin-top: 2px;">0</div>
+                    </div>
+                    <div style="background: #FEF3C7; border: 1px solid #FDE68A; border-radius: 10px; padding: 10px 12px; text-align: center;">
+                        <div style="font-size: 11px; color: #B45309; font-weight: 600;">Belum Ada Gmail</div>
+                        <div id="kueBulkStatMissing" style="font-size: 20px; font-weight: 800; color: #D97706; margin-top: 2px;">0</div>
+                    </div>
+                </div>
+
+                <div id="kueBulkSendTypeBreakdown" style="display: none; font-size: 11.5px; color: #475569; margin-bottom: 10px; padding: 7px 10px; background: #F8FAFC; border-radius: 8px; border: 1px solid #E2E8F0; text-align: center;"></div>
+                <div id="kueBulkSendMissingBox" style="display: none; background: #FFFBEB; border: 1px solid #FCD34D; border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; font-size: 12px; color: #92400E; line-height: 1.5;"></div>
+                <div id="kueBulkSendRelayWarnBox" style="display: none; background: #FEF2F2; border: 1px solid #FECACA; border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; font-size: 12px; color: #991B1B; line-height: 1.5;"></div>
+
+                <div id="kueBulkSendProgressWrap" style="display: none; background: #F8FAFC; border: 1px solid #CBD5E1; border-radius: 12px; padding: 14px; margin-top: 6px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap;">
+                        <strong id="kueBulkSendProgressLabel" style="font-size: 12.5px; color: #1D3B5E;">Memproses pengiriman...</strong>
+                        <span id="kueBulkSendProgressPct" style="font-size: 12.5px; font-weight: 800; color: #0D7A87;">0%</span>
+                    </div>
+                    <div style="width: 100%; height: 9px; background: #E2E8F0; border-radius: 999px; overflow: hidden; margin-bottom: 10px;">
+                        <div id="kueBulkSendProgressBar" style="width: 0%; height: 100%; background: linear-gradient(90deg, #0D7A87 0%, #52B2DC 100%); border-radius: 999px; transition: width 0.25s ease;"></div>
+                    </div>
+                    <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: space-between; font-size: 11.5px; margin-bottom: 10px;">
+                        <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                            <span style="color: #059669; font-weight: 700;">Berhasil: <span id="kueBulkSentOk">0</span></span>
+                            <span style="color: #DC2626; font-weight: 700;">Gagal: <span id="kueBulkSentFail">0</span></span>
+                            <span style="color: #64748B; font-weight: 600;">Sisa: <span id="kueBulkSentLeft">0</span></span>
+                        </div>
+                        <span id="kueBulkQuotaBadge" style="display: none; background: #E0F2FE; color: #0369A1; font-weight: 700; padding: 2px 8px; border-radius: 999px; font-size: 11px;"></span>
+                    </div>
+                    <div id="kueBulkSendLogList" style="max-height: 185px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 4px;"></div>
+                </div>
+            </div>
+            <div class="ilmuna-assess-modal__foot" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+                <button type="button" class="ilmuna-btn ilmuna-btn--ghost" id="btnCloseKueBulkSendKartu" data-close-access-modal="modalKueBulkSendKartu">Tutup</button>
+                <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                    <button type="button" class="ilmuna-btn ilmuna-btn--danger" id="btnStopKueBulkSendKartu" style="display: none;">
+                        <iconify-icon icon="solar:stop-circle-bold" width="16"></iconify-icon>
+                        <span>Hentikan</span>
+                    </button>
+                    <button type="button" class="ilmuna-btn ilmuna-btn--teal" id="btnStartKueBulkSendKartu" disabled>
+                        <iconify-icon icon="solar:plain-2-bold" width="16"></iconify-icon>
+                        <span id="btnStartKueBulkSendText">Mulai Kirim ke Gmail</span>
+                    </button>
+                </div>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- PRINTABLE CONTAINER FOR A4 2-COLUMN EXAM CARDS -->
+<div class="ilmuna-print-container" id="kuePrintContainer">
+    <div class="ilmuna-cards-grid" id="kuePrintCardsList"></div>
 </div>
 
 <script>

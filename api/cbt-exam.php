@@ -836,8 +836,8 @@ if ($action === 'get_questions') {
                 'input_mode'          => $scaleDef['input_mode'],
                 'aspek_dimensi'       => $it['aspek_dimensi'] ?: 'Umum',
                 'arah_pernyataan'     => $it['arah_pernyataan'],
-                'label_kiri'          => $it['label_kiri'],
-                'label_kanan'         => $it['label_kanan'],
+                'label_kiri'          => !empty($it['label_kiri']) ? $it['label_kiri'] : ($scaleDef['default_left'] ?? null),
+                'label_kanan'         => !empty($it['label_kanan']) ? $it['label_kanan'] : ($scaleDef['default_right'] ?? null),
                 'wajib_diisi'         => (int)$it['wajib_diisi'],
                 'skor_min'            => (float)$it['skor_min'],
                 'skor_max'            => (float)$it['skor_max'],
@@ -1063,7 +1063,7 @@ function saveSingleCbtAnswer($pdo, array $p) {
             $stKj = $pdo->prepare("SELECT id_opsi, kode_opsi, nilai_skor, jawaban_teks, jawaban_json FROM kuesioner_jawaban WHERE id_kuesioner = ? AND id_item = ? AND id_siswa = ? LIMIT 1");
             $stKj->execute([$idAsesmen, $idSoal, $idSiswa]);
             $kj = $stKj->fetch(PDO::FETCH_ASSOC) ?: [];
-            $kodeMirror = !empty($kj['kode_opsi']) ? substr((string)$kj['kode_opsi'], 0, 10) : null;
+            $kodeMirror = (isset($kj['kode_opsi']) && $kj['kode_opsi'] !== '') ? substr((string)$kj['kode_opsi'], 0, 10) : null;
             $pdo->prepare("
                 INSERT INTO cbt_jawaban_siswa
                 (id_sesi_ujian, tipe_asesmen, id_asesmen, id_soal, id_siswa, nomor_urut_tampil, tipe_soal, id_opsi_dipilih, kode_opsi_dipilih, jawaban_teks, is_ragu, skor_bobot_maks, skor_diperoleh, waktu_simpan)

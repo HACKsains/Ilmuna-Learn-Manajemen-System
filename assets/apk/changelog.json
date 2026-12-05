@@ -1,24 +1,38 @@
 {
-    "versionCode": 14,
-    "versionName": "1.4.0",
+    "versionCode": 15,
+    "versionName": "1.4.1",
     "releaseDate": "2026-12-05",
-    "updatedAt": "2026-12-05 19:21:00",
+    "updatedAt": "2026-12-05 20:23:00",
     "packageName": "id.ilmuna.exambrowser",
     "minSdk": "Android 7.0 (Nougat, API 24)",
     "targetSdk": "Android 15 (API 37)",
-    "fileSize": "5.77 MB",
+    "fileSize": "5.78 MB",
     "fileName": "ilmuna-exam-browser-release.apk",
     "downloadUrl": "https://learn.ilmuna.my.id/assets/apk/ilmuna-exam-browser-release.apk",
-    "sha256": "B71399FF4C67ACAABC145780E6C983FD717EF3F960AB19CE7DF1E279BFEB4D59",
-    "changelog": "- Peningkatan keamanan 10 lapis tingkat lanjut (Hardened Release v1.4.0): pengaburan kode & pemangkasan aset R8 (ukuran APK jauh lebih ramping menjadi 5.77 MB termasuk audio Adzan utuh)\n- Anti-MITM & HTTPS-Only: memblokir sertifikat User CA (Burp Suite / HTTP Canary / Packet Capture) dan deteksi aktif HTTP Proxy pada jaringan\n- Anti-Floating Window, Anti-Tapjacking & Anti-Split-Screen: HIDE_OVERLAY_WINDOWS (Android 12+), filterTouchesWhenObscured, resizeableActivity=false, dan excludeFromRecents saat ujian\n- Deteksi real-time Screenshot Android 14+, Screen Recording Android 15+, Layar Eksternal/Casting/Scrcpy/Miracast (DisplayListener), anti-Frida/Xposed/LSPosed/Debugger/App Cloner, blokir tombol hardware, pembersihan clipboard berkelanjutan, serta verifikasi PIN Pengawas berbasis SHA-256",
+    "sha256": "26782674CCA27258C49A4B6FA1CCE4E7EF4BDAECFA3D509214DB8DD6058E8455",
+    "changelog": "- Rating Scale Horizontal Interaktif (Geser Kiri ↔ Kanan) untuk seluruh skala rating kuesioner tanpa terkecuali: Semantic Differential 5 & 7, Rating 1–10, NPS 0–10, Stapel -5/+5, Likert 4/5/7, Frekuensi 4/5, Kepuasan (CSAT), Kepentingan (IPA), dan Bogardus 1–7\n- Perbaikan tata letak panel soal & jawaban: pertanyaan tidak pernah lagi tertutup oleh pilihan skala 0–10 atau daftar opsi panjang di layar smartphone\n- Pewarnaan semantik otomatis pada slider & titik angka (termasuk zona NPS Detractor/Passive/Promoter dan Stapel negatif/positif) serta ketuk langsung titik angka atau geser halus kiri-kanan",
     "releases": [
+        {
+            "versionCode": 15,
+            "versionName": "1.4.1",
+            "date": "05 Desember 2026",
+            "type": "Feature & UX Release",
+            "badge": "Terbaru",
+            "isLatest": true,
+            "highlights": [
+                "Konversi menyeluruh seluruh 13 skala rating kuesioner (Semantic Differential 5 & 7, Rating 1–10, NPS 0–10, Stapel -5/+5, Likert 4/5/7, Frekuensi 4/5, Kepuasan, Kepentingan, dan Bogardus) dari daftar pilihan ganda vertikal menjadi Rating Scale Horizontal interaktif yang dapat digeser kiri ↔ kanan maupun diketuk langsung pada titik nilainya",
+                "Perbaikan penuh masalah soal tertutup oleh jawaban skala 0–10: panel pernyataan kini memiliki tinggi minimum terlindungi (150dp+) dan panel opsi vertikal dibatasi otomatis agar pernyataan selalu terbaca utuh di semua ukuran layar",
+                "Indikator nilai terpilih real-time dengan warna semantik otomatis (zona NPS 0–6/7–8/9–10, arah Stapel negatif/positif) beserta label kutub kiri & kanan yang selalu terisi akurat"
+            ],
+            "notes": "Pembaruan UX kuesioner v1.4.1 (Build #15) menghadirkan kontrol Rating Scale Horizontal yang dapat digeser kiri-kanan untuk seluruh skala rating sekaligus memastikan teks pernyataan tidak pernah tertutup panel jawaban."
+        },
         {
             "versionCode": 14,
             "versionName": "1.4.0",
             "date": "05 Desember 2026",
             "type": "Major Security Release",
-            "badge": "Terbaru",
-            "isLatest": true,
+            "badge": "Stabil",
+            "isLatest": false,
             "highlights": [
                 "R8 Code Obfuscation & Resource Shrinking aktif penuh pada build Release (menghapus debug log & melindungi kode dari reverse engineering, sekaligus merampingkan ukuran APK dari 9.84 MB menjadi 5.77 MB dengan audio Adzan 3m 57s tetap utuh)",
                 "Keamanan Jaringan Anti-MITM: menghapus kepercayaan User CA pada network_security_config.xml (blokir Burp/HTTP Canary), wajib HTTPS untuk domain publik, dan deteksi HTTP Proxy aktif",

@@ -15,17 +15,19 @@
  * ==============================================================================
  */
 
-require_once __DIR__ . '/../../config.php';
-require_once __DIR__ . '/../../auth.php';
-require_once __DIR__ . '/../../database.php';
-require_once __DIR__ . '/../../includes/kuesioner-schema.php';
+if (!defined('KUESIONER_TEMPLATES_EMBEDDED')) {
+    require_once __DIR__ . '/../../config.php';
+    require_once __DIR__ . '/../../auth.php';
+    require_once __DIR__ . '/../../database.php';
+    require_once __DIR__ . '/../../includes/kuesioner-schema.php';
 
-if (php_sapi_name() !== 'cli') {
-    requireRole(['admin', 'guru']);
+    if (php_sapi_name() !== 'cli') {
+        requireRole(['admin', 'guru']);
+    }
+
+    $pdo = getDBConnection();
+    ensureKuesionerSchema($pdo);
 }
-
-$pdo = getDBConnection();
-ensureKuesionerSchema($pdo);
 
 /* ==============================================================================
  * HELPER: XML ESCAPING & PURE OPENXML XLSX / DOCX BUILDER
@@ -430,9 +432,9 @@ $action = $_REQUEST['action'] ?? '';
 // 1. DOWNLOAD TEMPLATE SOAL WORD (.DOCX)
 // ------------------------------------------------------------------------------
 if ($action === 'download_template_docx') {
-    $kuesionerId = (int)($_GET['kuesioner_id'] ?? 0);
-    $kelasId     = (int)($_GET['kelas_id'] ?? 0);
-    $scaleParam  = trim((string)($_GET['scale'] ?? ($kuesionerId > 0 ? '' : 'all')));
+    $kuesionerId = (int)($_REQUEST['kuesioner_id'] ?? 0);
+    $kelasId     = (int)($_REQUEST['kelas_id'] ?? 0);
+    $scaleParam  = trim((string)($_REQUEST['scale'] ?? ($kuesionerId > 0 ? '' : 'all')));
     $meta = resolveTemplateMeta($pdo, $kuesionerId, $kelasId, $scaleParam);
     if ($scaleParam === '' && !empty($meta['skalaKeys'])) {
         $samples = getSampleItemsForMultiScales($meta['skalaKeys']);
@@ -516,6 +518,8 @@ if ($action === 'download_template_docx') {
         while (ob_get_level()) ob_end_clean();
         header('Content-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document');
         header('Content-Disposition: attachment; filename="' . $filename . '"');
+        header('X-Download-Filename: ' . $filename);
+        header('Cache-Control: no-store, no-cache, must-revalidate');
         header('Content-Length: ' . filesize($file));
         readfile($file);
         @unlink($file);
@@ -591,8 +595,11 @@ if ($action === 'download_panduan_docx') {
     $file = buildKuesionerDocxFile($body);
     if (php_sapi_name() !== 'cli') {
         while (ob_get_level()) ob_end_clean();
+        $pFile = 'Panduan_Lengkap_Skala_dan_Skor_Kuesioner_Ilmuna.docx';
         header('Content-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document');
-        header('Content-Disposition: attachment; filename="Panduan_Lengkap_Skala_dan_Skor_Kuesioner_Ilmuna.docx"');
+        header('Content-Disposition: attachment; filename="' . $pFile . '"');
+        header('X-Download-Filename: ' . $pFile);
+        header('Cache-Control: no-store, no-cache, must-revalidate');
         header('Content-Length: ' . filesize($file));
         readfile($file);
         @unlink($file);
@@ -606,9 +613,9 @@ if ($action === 'download_panduan_docx') {
 // 3. DOWNLOAD TEMPLATE SOAL EXCEL (.XLSX) — 4 SHEET LENGKAP
 // ------------------------------------------------------------------------------
 if ($action === 'download_template_xlsx') {
-    $kuesionerId = (int)($_GET['kuesioner_id'] ?? 0);
-    $kelasId     = (int)($_GET['kelas_id'] ?? 0);
-    $scaleParam  = trim((string)($_GET['scale'] ?? ($kuesionerId > 0 ? '' : 'all')));
+    $kuesionerId = (int)($_REQUEST['kuesioner_id'] ?? 0);
+    $kelasId     = (int)($_REQUEST['kelas_id'] ?? 0);
+    $scaleParam  = trim((string)($_REQUEST['scale'] ?? ($kuesionerId > 0 ? '' : 'all')));
     $meta        = resolveTemplateMeta($pdo, $kuesionerId, $kelasId, $scaleParam);
     if ($scaleParam === '' && !empty($meta['skalaKeys'])) {
         $samples = getSampleItemsForMultiScales($meta['skalaKeys']);
@@ -717,6 +724,8 @@ if ($action === 'download_template_xlsx') {
         while (ob_get_level()) ob_end_clean();
         header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
         header('Content-Disposition: attachment; filename="' . $filename . '"');
+        header('X-Download-Filename: ' . $filename);
+        header('Cache-Control: no-store, no-cache, must-revalidate');
         header('Content-Length: ' . filesize($file));
         readfile($file);
         @unlink($file);
@@ -993,13 +1002,15 @@ if ($action === 'import_file' && $_SERVER['REQUEST_METHOD'] === 'POST') {
 // 5. EKSPOR HASIL & ANALISIS KUESIONER PER KELAS (.XLSX — 5 SHEET LENGKAP)
 // ------------------------------------------------------------------------------
 if ($action === 'export_results_xlsx') {
-    $kuesionerId = (int)($_GET['kuesioner_id'] ?? 0);
-    $kelasId     = (int)($_GET['kelas_id'] ?? 0);
+    $kuesionerId = (int)($_REQUEST['kuesioner_id'] ?? 0);
+    $kelasId     = (int)($_REQUEST['kelas_id'] ?? 0);
 
     $analytics = computeKuesionerClassAnalytics($pdo, $kuesionerId, $kelasId);
     if (!$analytics) {
+        while (ob_get_level()) ob_end_clean();
         http_response_code(404);
-        echo 'Instrumen kuesioner tidak ditemukan.';
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['success' => false, 'message' => 'Instrumen kuesioner tidak ditemukan.']);
         exit;
     }
 
@@ -1015,7 +1026,7 @@ if ($action === 'export_results_xlsx') {
     // Sheet 1: Rekap Responden Per Kelas
     $s1 = [
         ['cells' => ["LAPORAN REKAP HASIL {$kue['jenis_instrumen']}: {$kue['judul']} ({$kelasLabel})"], 'style' => 1, 'height' => 28, 'merge_to' => 11],
-        ['cells' => ["Partisipasi: {$sum['total_selesai']}/{$sum['total_siswa_target']} siswa ({$sum['partisipasi_pct']}%) | Indeks: {$sum['avg_persen']}% ({$sum['kategori_kelas']}) | S_maks (N-Gain): {$sum['skor_maksimal_ngain']} | Cronbach Alpha: " . ($sum['cronbach_alpha'] !== null ? $sum['cronbach_alpha'] : 'N/A') . ($sum['nps'] ? " | NPS: {$sum['nps']['score']}" : '') . " | Mode: Anonim"], 'style' => 5, 'height' => 24, 'merge_to' => 11],
+        ['cells' => ["Partisipasi: {$sum['total_selesai']}/{$sum['total_siswa_target']} siswa ({$sum['partisipasi_pct']}%) | Indeks: {$sum['avg_persen']}% ({$sum['kategori_kelas']}) | S_maks (N-Gain): {$sum['skor_maksimal_ngain']} | Cronbach Alpha: " . ($sum['cronbach_alpha'] !== null ? "α={$sum['cronbach_alpha']} ({$sum['cronbach_label']})" : "N/A ({$sum['cronbach_label']})") . ($sum['nps'] ? " | NPS: {$sum['nps']['score']} (Pro {$sum['nps']['pct_pro']}% / Pas {$sum['nps']['pct_pas']}% / Det {$sum['nps']['pct_det']}%)" : '') . " | Mode: Anonim"], 'style' => 5, 'height' => 28, 'merge_to' => 11],
         ['cells' => ['No', 'Kelas', 'NIS / ID', 'Nama Responden', 'Sumber', 'Status', 'Terjawab', 'Skor Total', 'Skor Maks', 'Indeks (%)', 'Rata-rata', 'Kategori Interpretasi'], 'style' => 2, 'height' => 24],
     ];
     foreach ($analytics['responden'] as $i => $r) {
@@ -1162,6 +1173,8 @@ if ($action === 'export_results_xlsx') {
         while (ob_get_level()) ob_end_clean();
         header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
         header('Content-Disposition: attachment; filename="' . $filename . '"');
+        header('X-Download-Filename: ' . $filename);
+        header('Cache-Control: no-store, no-cache, must-revalidate');
         header('Content-Length: ' . filesize($file));
         readfile($file);
         @unlink($file);
@@ -1175,16 +1188,18 @@ if ($action === 'export_results_xlsx') {
 // 6. EKSPOR HASIL PERHITUNGAN N-GAIN SCORE PER KELAS (.XLSX — 2 SHEET)
 // ------------------------------------------------------------------------------
 if ($action === 'export_ngain_xlsx') {
-    $preId    = (int)($_GET['pre_kuesioner_id'] ?? 0);
-    $postId   = (int)($_GET['post_kuesioner_id'] ?? 0);
-    $kelasId  = (int)($_GET['kelas_id'] ?? 0);
-    $skorMaks = (float)($_GET['skor_maks'] ?? 0);
-    $basis    = trim((string)($_GET['basis'] ?? 'skor'));
+    $preId    = (int)($_REQUEST['pre_kuesioner_id'] ?? 0);
+    $postId   = (int)($_REQUEST['post_kuesioner_id'] ?? 0);
+    $kelasId  = (int)($_REQUEST['kelas_id'] ?? 0);
+    $skorMaks = (float)($_REQUEST['skor_maks'] ?? 0);
+    $basis    = trim((string)($_REQUEST['basis'] ?? 'skor'));
 
     $ngain = computeKuesionerNGainAnalytics($pdo, $preId, $postId, $kelasId, $skorMaks, $basis);
     if (!$ngain) {
+        while (ob_get_level()) ob_end_clean();
         http_response_code(404);
-        echo 'Instrumen Pre-Test atau Post-Test tidak ditemukan.';
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['success' => false, 'message' => 'Instrumen Pre-Test atau Post-Test tidak ditemukan.']);
         exit;
     }
 
@@ -1269,6 +1284,8 @@ if ($action === 'export_ngain_xlsx') {
         while (ob_get_level()) ob_end_clean();
         header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
         header('Content-Disposition: attachment; filename="' . $filename . '"');
+        header('X-Download-Filename: ' . $filename);
+        header('Cache-Control: no-store, no-cache, must-revalidate');
         header('Content-Length: ' . filesize($file));
         readfile($file);
         @unlink($file);
