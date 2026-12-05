@@ -2,5 +2,6 @@
 deployment:
   tasks:
     - export DEPLOYPATH=/home/uofruaju/learn.ilmuna.my.id/
-    - if [ "$(realpath .)" != "$(realpath $DEPLOYPATH)" ]; then /bin/cp -rf * $DEPLOYPATH; /bin/cp -f .htaccess $DEPLOYPATH 2>/dev/null || true; fi
+    - mkdir -p "$DEPLOYPATH"
+    - if [ "$(pwd -P)" != "$(cd "$DEPLOYPATH" && pwd -P)" ]; then /bin/cp -rf * "$DEPLOYPATH"; /bin/cp -f .htaccess "$DEPLOYPATH" 2>/dev/null || true; fi
     - echo "Deployment complete - files deployed to $DEPLOYPATH"

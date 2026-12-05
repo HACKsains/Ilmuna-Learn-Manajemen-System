@@ -16,7 +16,7 @@ require_once __DIR__ . '/config.php';
 function getOfficialTableList() {
     return [
         // 1. Struktur Organisasi Kelas, Sekolah, Guru & Siswa
-        'kelas', 'siswa', 'guru', 'guru_mata_pelajaran', 'identitas_sekolah', 'app_settings',
+        'kelas', 'siswa', 'guru', 'guru_mata_pelajaran', 'identitas_sekolah', 'app_settings', 'pwa_push_subscriptions',
         // 2. User & RBAC Multi-Role & Google SSO
         'users', 'roles', 'user_roles', 'google_link_verifications',
         // 3. Kurikulum CP/TP/ATP/ITP & Mata Pelajaran
@@ -68,7 +68,7 @@ function getOfficialTableList() {
  */
 function getDatabaseClusters() {
     return [
-        'Klaster 1: Struktur Organisasi Kelas, Sekolah, Guru & Siswa' => ['kelas', 'siswa', 'guru', 'guru_mata_pelajaran', 'identitas_sekolah', 'app_settings'],
+        'Klaster 1: Struktur Organisasi Kelas, Sekolah, Guru & Siswa' => ['kelas', 'siswa', 'guru', 'guru_mata_pelajaran', 'identitas_sekolah', 'app_settings', 'pwa_push_subscriptions'],
         'Klaster 2: Pengguna, Multi-Role RBAC & Google SSO' => ['users', 'roles', 'user_roles', 'google_link_verifications'],
         'Klaster 3: Kurikulum Merdeka (Elemen, CP, TP, ATP, ITP)' => ['mata_pelajaran', 'mapel', 'kelas_mata_pelajaran', 'elemen', 'cp', 'tp', 'atp', 'itp'],
         'Klaster 4: Bank Model & Sintaks Pedagogis' => ['model_pembelajaran', 'sintaks_model_pembelajaran', 'metode_pembelajaran'],

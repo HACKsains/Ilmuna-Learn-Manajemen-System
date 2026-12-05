@@ -2,7 +2,7 @@
     "versionCode": 6,
     "versionName": "1.2.0",
     "releaseDate": "2026-12-05",
-    "updatedAt": "2026-12-05 17:38:00",
+    "updatedAt": "2026-12-05 18:10:00",
     "packageName": "id.ilmuna.exambrowser",
     "minSdk": "Android 7.0 (Nougat, API 24)",
     "targetSdk": "Android 15 (API 37)",
@@ -10,15 +10,31 @@
     "fileName": "ilmuna-exam-browser-release.apk",
     "downloadUrl": "https://learn.ilmuna.my.id/assets/apk/ilmuna-exam-browser-release.apk",
     "sha256": "629B3907FE9B958780F74B7EAD508F955AFD4D1142CE9DC5C9FA1F7113791B8A",
-    "changelog": "- Dukungan penuh modul Kuesioner, Angket & Survei Multi-Skala (19 skala lengkap: Likert 4/5/7, Frekuensi, CSAT, IPA, Guttman, Semantic Differential 5/7, Rating 1–10, NPS 0–10, Stapel -5/+5, Thurstone, Bogardus, Pilihan Tunggal, Checkbox Multi, Ranking Prioritas Borda, dan Isian Terbuka)\n- 1 instrumen mendukung lebih dari 1 skala pengukuran sekaligus dengan urutan pernyataan diacak otomatis sementara urutan opsi skala tetap terjaga\n- Penegakan kebijakan paten pengisian wajib melalui APK Ilmuna Exam Browser, wajib Token Sesi, Mode Anonim permanen, dan skor/interpretasi tidak pernah ditampilkan ke siswa\n- Integrasi API CBT Kuesioner (login kredensial + token, autosave lintas mode input, anti-cheat freeze, dan pengumpulan anonim) serta kalkulator N-Gain Score (Hake, 1999) di dashboard Admin",
+    "changelog": "- Notifikasi pop-up bergaya WhatsApp (Heads-Up) otomatis untuk Pembaruan APK (dengan tombol aksi Unduh & Pasang) serta Pengingat Waktu Shalat 5 Waktu yang tetap berjalan meski APK/PWA ditutup penuh\n- Jadwal Shalat 100% berbasis lokasi GPS aktual pengguna (tanpa hardcode daerah) via API Kemenag RI (Aladhan Method 20) dengan penyesuaian otomatis zona waktu lokal WIB/WITA/WIT\n- Integrasi audio Adzan Jiharkah penuh (3 menit 57 detik) yang wajib diputar sampai selesai (Foreground Service AdzanPlaybackService di Android & locked audio banner di PWA) namun tetap Kiosk-Safe saat ujian berlangsung\n- Penambahan Web Push VAPID + Service Worker v3 + Cron Dispatcher untuk PWA tertutup serta perbaikan format Unix LF pada .cpanel.yml untuk kelancaran deployment cPanel",
     "releases": [
+        {
+            "versionCode": 6,
+            "versionName": "1.2.0 (Notif WA, Adzan Jiharkah & Shalat GPS)",
+            "date": "05 Desember 2026",
+            "type": "Feature Patch",
+            "badge": "Terbaru",
+            "isLatest": true,
+            "highlights": [
+                "Notifikasi pop-up bergaya WhatsApp (IMPORTANCE_HIGH) untuk Pembaruan APK Exam Browser lengkap dengan tombol aksi Unduh & Pasang serta pengecekan latar belakang berkala tiap 2 jam meski APK ditutup",
+                "Pengingat Waktu Shalat 5 Waktu (Subuh, Dzuhur, Ashar, Maghrib, Isya) 100% berbasis lokasi GPS aktual pengguna tanpa hardcode daerah (Kemenag RI / Aladhan Method 20) dengan dukungan zona waktu lokal WIB, WITA, dan WIT",
+                "Pemutaran audio Adzan Jiharkah penuh (durasi 3 menit 57 detik) yang wajib disetel sampai habis melalui AdzanPlaybackService + AlarmClock (Android, tetap berbunyi walau APK ditutup & layar mati) serta banner audio terkunci di PWA — tetap Kiosk-Safe dan tertahan otomatis saat sesi ujian CBT berlangsung",
+                "Dukungan penuh Web Push latar belakang (VAPID ES256 + RFC 8291 aes128gcm) pada Service Worker v3, modal pengaturan lonceng shalat di navbar, dan cron dispatcher untuk PWA saat browser ditutup",
+                "Perbaikan normalisasi Unix LF pada .cpanel.yml, penambahan .gitattributes, serta pengabaian berkas runtime cPanel (error_log, .well-known, cgi-bin) di .gitignore agar deployment Git cPanel lebih stabil"
+            ],
+            "notes": "Pembaruan sistem notifikasi latar belakang bergaya WhatsApp, jadwal shalat 100% live GPS pengguna, pemutaran wajib penuh Adzan Jiharkah, Web Push PWA, dan optimasi deployment cPanel. (Catatan: build APK v1.3.0 / Build #7 di Android Studio siap dikompilasi untuk mengaktifkan AdzanPlaybackService native di perangkat.)"
+        },
         {
             "versionCode": 6,
             "versionName": "1.2.0 (Pembaruan Kuesioner & Survei)",
             "date": "05 Desember 2026",
             "type": "Feature Patch",
-            "badge": "Terbaru",
-            "isLatest": true,
+            "badge": "Stabil",
+            "isLatest": false,
             "highlights": [
                 "Dukungan penuh Kuesioner, Angket & Survei per kelas dalam aplikasi Exam Browser untuk 19 skala lengkap (Likert 4/5/7, Frekuensi, CSAT, IPA, Guttman, Semantic Differential 5/7, Rating 1–10, NPS 0–10, Stapel -5/+5, Thurstone, Bogardus, Nominal, Checkbox Multi, Ranking Prioritas Borda, dan Isian Terbuka)",
                 "Mendukung lebih dari 1 skala pengukuran dalam 1 instrumen dengan sinkronisasi otomatis skala dan penskoran proporsional lintas skala",

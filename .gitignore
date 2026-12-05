@@ -17,4 +17,11 @@ composer.phar
 uploads/
 config.local.php
 
+# cPanel / Server Runtime Artifacts (Cegah working tree kotor di cPanel)
+error_log
+**/error_log
+.well-known/
+cgi-bin/
+
+
 

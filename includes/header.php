@@ -804,6 +804,49 @@ if (function_exists('loadCentralTemplates')) {
             max-width: 320px;
         }
     }
+
+    .ilmuna-notif-bell-btn {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 38px;
+        padding: 0 12px;
+        border-radius: 999px;
+        border: 1px solid var(--lumina-border);
+        background: #FFFFFF;
+        color: var(--lumina-navy);
+        font-family: 'Plus Jakarta Sans', sans-serif;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+        transition: all 0.18s ease;
+        box-shadow: var(--lumina-shadow-xs);
+    }
+    .ilmuna-notif-bell-btn:hover {
+        border-color: var(--lumina-teal);
+        color: var(--lumina-teal);
+        background: #F0FAFB;
+    }
+    .ilmuna-notif-bell-btn.is-push-active {
+        border-color: rgba(13, 122, 135, 0.35);
+        background: #F0FAFB;
+        color: var(--lumina-teal);
+    }
+    .ilmuna-notif-dot {
+        position: absolute;
+        top: 6px;
+        right: 7px;
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #10B981;
+        box-shadow: 0 0 0 2px #FFFFFF;
+    }
+    @media (max-width: 768px) {
+        .ilmuna-notif-bell-label { display: none !important; }
+        .ilmuna-notif-bell-btn { padding: 0 10px; }
+    }
     </style>
 
     <?php if (!empty($extraCss)): ?>
@@ -846,6 +889,12 @@ if (function_exists('loadCentralTemplates')) {
         </div>
 
         <div class="ilmuna-nav-right">
+            <button type="button" class="ilmuna-notif-bell-btn" data-pwa-notif title="Pengingat Shalat & Notifikasi Pembaruan" aria-label="Pengingat Shalat dan Notifikasi Pembaruan">
+                <iconify-icon icon="solar:bell-bing-bold-duotone" width="17" style="color:#F59E0B;"></iconify-icon>
+                <span class="ilmuna-notif-bell-label" data-pwa-next-prayer>Shalat</span>
+                <span class="ilmuna-notif-dot" data-pwa-notif-dot hidden></span>
+            </button>
+
             <div class="ilmuna-date-chip">
                 <iconify-icon icon="solar:calendar-bold" width="14"></iconify-icon>
                 <span id="ilmunaDateNow"><?= date('d M Y') ?></span>
@@ -900,6 +949,14 @@ if (function_exists('loadCentralTemplates')) {
                             <span>Pengaturan</span>
                             <iconify-icon icon="solar:alt-arrow-right-bold" width="14" class="ilmuna-profile-item-arrow"></iconify-icon>
                         </a>
+
+                        <button type="button" class="ilmuna-profile-item" data-pwa-notif role="menuitem">
+                            <span class="ilmuna-profile-item-icon">
+                                <iconify-icon icon="solar:bell-bing-bold" width="18"></iconify-icon>
+                            </span>
+                            <span>Notif Shalat &amp; Update</span>
+                            <iconify-icon icon="solar:alt-arrow-right-bold" width="14" class="ilmuna-profile-item-arrow"></iconify-icon>
+                        </button>
 
                         <a href="<?= BASE_URL ?>/gateway" class="ilmuna-profile-item" role="menuitem">
                             <span class="ilmuna-profile-item-icon">
@@ -966,7 +1023,9 @@ if (function_exists('loadCentralTemplates')) {
         });
 
         document.addEventListener('click', function (e) {
-            if (!wrap.contains(e.target)) closeDropdown();
+            if (!wrap.contains(e.target) || (e.target.closest && e.target.closest('[data-pwa-notif]'))) {
+                closeDropdown();
+            }
         });
         document.addEventListener('keydown', function (e) {
             if (e.key === 'Escape') closeDropdown();
