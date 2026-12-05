@@ -1,24 +1,37 @@
 {
-    "versionCode": 10,
-    "versionName": "1.3.3",
+    "versionCode": 11,
+    "versionName": "1.3.4",
     "releaseDate": "2026-12-05",
-    "updatedAt": "2026-12-05 18:49:00",
+    "updatedAt": "2026-12-05 18:58:00",
     "packageName": "id.ilmuna.exambrowser",
     "minSdk": "Android 7.0 (Nougat, API 24)",
     "targetSdk": "Android 15 (API 37)",
-    "fileSize": "9.83 MB",
+    "fileSize": "9.84 MB",
     "fileName": "ilmuna-exam-browser-release.apk",
     "downloadUrl": "https://learn.ilmuna.my.id/assets/apk/ilmuna-exam-browser-release.apk",
-    "sha256": "F1854D8317C0785289703E44960712763FE98027B8E29694DAC678325A820BA3",
-    "changelog": "- Perbaikan sinkronisasi izin POST_NOTIFICATIONS pada peluncuran perdana agar notifikasi pembaruan gaya pesan masuk WhatsApp langsung muncul di bar notifikasi segera setelah izin disetujui\n- Penggabungan optimal: pop-up dialog pembaruan di tengah layar tetap hadir saat APK dibuka, sekaligus notifikasi pesan masuk ala WhatsApp tetap terkirim otomatis di bar notifikasi meski aplikasi ditutup\n- Penyesuaian prioritas channel notifikasi pembaruan agar identik dengan pesan masuk WhatsApp standar Android",
+    "sha256": "96DA7E4516763C180D80C08B8E8DE37ECBDD1A89B566D67DB883827BFB63F7DE",
+    "changelog": "- Ikon notifikasi status bar (bar atas sebelum ditarik) kini memakai siluet Gunungan khas Ilmuna monokrom putih transparan layaknya ikon WhatsApp & TikTok (tersedia lengkap mdpi hingga xxxhdpi)\n- Sinkronisasi badge status bar Gunungan (`badge-gunungan-96.png`) pada notifikasi PWA Service Worker v4 dan Web Push",
     "releases": [
+        {
+            "versionCode": 11,
+            "versionName": "1.3.4",
+            "date": "05 Desember 2026",
+            "type": "Patch Release",
+            "badge": "Terbaru",
+            "isLatest": true,
+            "highlights": [
+                "Penggantian ikon smallIcon notifikasi bar atas (status bar sebelum panel ditarik) dari ikon gembok menjadi siluet Gunungan khas Ilmuna monokrom putih transparan di seluruh kepadatan layar (mdpi, hdpi, xhdpi, xxhdpi, xxxhdpi) seperti gaya ikon WhatsApp & TikTok",
+                "Pembaruan badge status bar notifikasi Web Push PWA ke ikon siluet Gunungan (assets/pwa/badge-gunungan-96.png) pada Service Worker v4"
+            ],
+            "notes": "Pembaruan identitas visual ikon notifikasi status bar menggunakan siluet Gunungan khas Ilmuna untuk notifikasi pembaruan APK maupun pengingat waktu shalat & adzan."
+        },
         {
             "versionCode": 10,
             "versionName": "1.3.3",
             "date": "05 Desember 2026",
             "type": "Patch Release",
-            "badge": "Terbaru",
-            "isLatest": true,
+            "badge": "Stabil",
+            "isLatest": false,
             "highlights": [
                 "Perbaikan race condition izin POST_NOTIFICATIONS pada Android 13–16 sehingga notifikasi pembaruan gaya pesan masuk WhatsApp langsung dikirim begitu pengguna menekan Izinkan",
                 "Mempertahankan pop-up dialog pembaruan di tengah layar saat APK dibuka, sekaligus mengirim notifikasi pesan masuk ala WhatsApp (MessagingStyle) di bar notifikasi baik saat aplikasi terbuka maupun ditutup",

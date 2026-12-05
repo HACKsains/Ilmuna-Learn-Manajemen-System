@@ -14,12 +14,13 @@
  * Naikkan CACHE_VERSION setiap kali ingin memaksa semua cache lama dibuang.
  * =============================================================================
  */
-var CACHE_VERSION = 'v3';
+var CACHE_VERSION = 'v4';
 var STATIC_CACHE  = 'ilmuna-static-' + CACHE_VERSION;
 var META_CACHE    = 'ilmuna-pwa-meta';
 var SCOPE         = self.registration.scope; // mis. https://learn.ilmuna.my.id/
 var OFFLINE_URL   = new URL('offline.html', SCOPE).href;
 var DEFAULT_ICON  = new URL('assets/pwa/icon-192.png', SCOPE).href;
+var DEFAULT_BADGE = new URL('assets/pwa/badge-gunungan-96.png', SCOPE).href;
 var PREFS_KEY_URL = new URL('_ilmuna_pwa_prefs.json', SCOPE).href;
 
 var PRECACHE_URLS = [
@@ -27,6 +28,7 @@ var PRECACHE_URLS = [
     'manifest.json',
     'assets/pwa/icon-192.png',
     'assets/pwa/icon-512.png',
+    'assets/pwa/badge-gunungan-96.png',
     'assets/img/gunungan.png'
 ].map(function (p) { return new URL(p, SCOPE).href; });
 
@@ -110,7 +112,7 @@ function buildNotificationOptions(payload) {
     var isUpdate = (type === 'apk_update' || type === 'app_update');
     var isPrayer = (type === 'prayer' || type === 'prayer_time');
     var icon = payload.icon ? new URL(payload.icon, SCOPE).href : DEFAULT_ICON;
-    var badge = payload.badge ? new URL(payload.badge, SCOPE).href : DEFAULT_ICON;
+    var badge = payload.badge ? new URL(payload.badge, SCOPE).href : DEFAULT_BADGE;
     var url = payload.url ? new URL(payload.url, SCOPE).href : SCOPE;
     var vibrate = Array.isArray(payload.vibrate)
         ? payload.vibrate

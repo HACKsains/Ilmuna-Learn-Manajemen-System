@@ -33,12 +33,12 @@ function pwaPushJson(bool $ok, array $data = [], string $msg = '', int $code = 2
 
 function ilmunaReadLatestApkMeta(): array {
     $path = dirname(__DIR__) . '/assets/apk/changelog.json';
-    $out = ['versionCode' => 10, 'versionName' => '1.3.3', 'changelog' => '', 'fileSize' => ''];
+    $out = ['versionCode' => 11, 'versionName' => '1.3.4', 'changelog' => '', 'fileSize' => ''];
     if (is_file($path)) {
         $j = json_decode((string)@file_get_contents($path), true);
         if (is_array($j)) {
-            $out['versionCode'] = (int)($j['versionCode'] ?? 10);
-            $out['versionName'] = (string)($j['versionName'] ?? '1.3.3');
+            $out['versionCode'] = (int)($j['versionCode'] ?? 11);
+            $out['versionName'] = (string)($j['versionName'] ?? '1.3.4');
             $out['changelog']   = (string)($j['changelog'] ?? '');
             $out['fileSize']    = (string)($j['fileSize'] ?? '');
         }
@@ -77,7 +77,7 @@ function ilmunaDispatchDuePwaPushes(PDO $pdo): array {
                 'tag'     => "ilmuna-update-v{$apkMeta['versionCode']}",
                 'url'     => 'download-exam.php',
                 'icon'    => 'assets/pwa/icon-192.png',
-                'badge'   => 'assets/pwa/icon-192.png',
+                'badge'   => 'assets/pwa/badge-gunungan-96.png',
                 'vibrate' => [180, 100, 180],
             ];
             $res = ilmunaSendWebPush($sub, $payload, $vapid);
@@ -144,7 +144,7 @@ function ilmunaDispatchDuePwaPushes(PDO $pdo): array {
                         'tag'        => "ilmuna-prayer-{$userDateYmd}-{$pName}",
                         'url'        => $adzanUrl,
                         'icon'       => 'assets/pwa/icon-192.png',
-                        'badge'      => 'assets/pwa/icon-192.png',
+                        'badge'      => 'assets/pwa/badge-gunungan-96.png',
                         'vibrate'    => [220, 120, 220, 120, 260],
                     ];
                     $res = ilmunaSendWebPush($sub, $payload, $vapid);
