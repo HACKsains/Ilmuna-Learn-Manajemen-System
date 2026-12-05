@@ -1,24 +1,39 @@
 {
-    "versionCode": 12,
-    "versionName": "1.3.5",
+    "versionCode": 13,
+    "versionName": "1.3.6",
     "releaseDate": "2026-12-05",
-    "updatedAt": "2026-12-05 19:05:00",
+    "updatedAt": "2026-12-05 19:10:00",
     "packageName": "id.ilmuna.exambrowser",
     "minSdk": "Android 7.0 (Nougat, API 24)",
     "targetSdk": "Android 15 (API 37)",
     "fileSize": "9.84 MB",
     "fileName": "ilmuna-exam-browser-release.apk",
     "downloadUrl": "https://learn.ilmuna.my.id/assets/apk/ilmuna-exam-browser-release.apk",
-    "sha256": "6AE7E607A271D7746F41EC75D352E3CF02CB5DA6AC4625B85C8DB4582EF5E7F3",
-    "changelog": "- Perbaikan penuh suara Adzan Jiharkah pada notifikasi waktu shalat: kini melewati mode Dibisukan/Senyap/Getar (bypass mute via auto-unmute & boost STREAM_ALARM) dan melewati mode Jangan Ganggu (bypass Do Not Disturb via setBypassDnd + INTERRUPTION_FILTER_ALARMS), lalu mengembalikan volume & DND semula otomatis setelah adzan selesai\n- Penambahan izin USE_EXACT_ALARM & MODIFY_AUDIO_SETTINGS agar alarm shalat presisi (setAlarmClock) diizinkan otomatis pada Android 14–16+ untuk menjalankan AdzanPlaybackService dari latar belakang\n- Penambahan fallback AdzanAudioEngine langsung dan perlindungan noCompress untuk audio M4A agar Adzan Jiharkah (3m 57s) tetap berkumandang penuh meski OEM membatasi foreground service",
+    "sha256": "4148CB2EC4F8F6B342B7E327495467861892009EB76ADF053C5A4B14F68CAD2D",
+    "changelog": "- Mesin sinkronisasi notifikasi ganda di latar belakang agar notifikasi gaya chat WhatsApp (pembaruan APK maupun pesan/pengumuman server lainnya) tetap muncul cepat walau APK ditutup penuh dan layar HP mati\n- Penambahan PARTIAL_WAKE_LOCK 25 detik pada BackgroundSyncRunner + AlarmManager berantai (30 detik setelah app ditutup lalu tiap 3 menit) digabung JobScheduler OS persisten lintas reboot (BackgroundSyncJobService)\n- Endpoint terpadu /api/exam-notifications.php dan NotificationHelper.showGeneralWaNotification untuk menerima notifikasi update maupun broadcast server bergaya chat WA dengan ikon Gunungan di status bar",
     "releases": [
+        {
+            "versionCode": 13,
+            "versionName": "1.3.6",
+            "date": "05 Desember 2026",
+            "type": "Minor Release",
+            "badge": "Terbaru",
+            "isLatest": true,
+            "highlights": [
+                "Mesin latar belakang ganda agar notifikasi gaya chat WhatsApp (update APK maupun pengumuman/pesan server lainnya) selalu masuk meski APK tidak dibuka / ditutup penuh dan layar HP mati",
+                "BackgroundUpdateReceiver kini memegang PARTIAL_WAKE_LOCK singkat (25 detik) sehingga koneksi HTTP selesai utuh saat layar terkunci (cek pertama 30 detik setelah app ditutup, lalu berantai tiap 3 menit)",
+                "Penambahan BackgroundSyncJobService (Android JobScheduler persisten dengan NETWORK_TYPE_ANY & persisted=true) yang otomatis aktif kembali saat jaringan tersambung maupun setelah HP di-restart",
+                "Penambahan API terpadu /api/exam-notifications.php dan showGeneralWaNotification (MessagingStyle + ikon siluet Gunungan di bar atas) untuk seluruh notifikasi pembaruan dan broadcast server"
+            ],
+            "notes": "Peningkatan besar keandalan notifikasi latar belakang saat APK ditutup penuh menggunakan kombinasi PARTIAL_WAKE_LOCK, AlarmManager berantai, JobScheduler persisten, dan endpoint terpadu /api/exam-notifications.php."
+        },
         {
             "versionCode": 12,
             "versionName": "1.3.5",
             "date": "05 Desember 2026",
             "type": "Patch Release",
-            "badge": "Terbaru",
-            "isLatest": true,
+            "badge": "Stabil",
+            "isLatest": false,
             "highlights": [
                 "Bypass Mode Dibisukan / Senyap / Getar: AdzanAudioEngine memutar Adzan Jiharkah pada jalur USAGE_ALARM (STREAM_ALARM), otomatis melepas bisu (ADJUST_UNMUTE) & menaikkan volume alarm minimal 85% saat adzan berkumandang, lalu mengembalikannya ke volume semula setelah selesai",
                 "Bypass Mode Jangan Ganggu (Do Not Disturb / DND): channel baru ilmuna_prayer_adzan_v3 mengaktifkan setBypassDnd(true) serta sementara mengalihkan filter Total Silence ke INTERRUPTION_FILTER_ALARMS saat adzan berlangsung",
