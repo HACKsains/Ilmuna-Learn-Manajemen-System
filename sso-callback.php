@@ -64,23 +64,30 @@ try {
         'site_host'       => $isLocalLearn ? 'learn.ilmuna.my.id' : ($currHost ?: 'learn.ilmuna.my.id'),
     ]);
 
-    $tokenData = $client->exchangeCode($code, $state);
-    $claims    = $tokenData['id_token_claims'];
-    $userId    = (int)($claims['sub'] ?? 0);
+    $tokenData  = $client->exchangeCode($code, $state);
+    $claims     = $tokenData['id_token_claims'];
+    $userId     = (int)($claims['sub'] ?? 0);
+    $claimUser  = strtolower(trim((string)($claims['preferred_username'] ?? ($claims['username'] ?? ''))));
     $claimEmail = strtolower(trim((string)($claims['email'] ?? '')));
     $claimNisn  = trim((string)($claims['nisn_nip'] ?? ''));
 
-    if ($userId <= 0 && $claimEmail === '' && $claimNisn === '') {
+    if ($userId <= 0 && $claimUser === '' && $claimEmail === '' && $claimNisn === '') {
         throw new RuntimeException('Identitas pengguna pada token SSO tidak valid.');
     }
 
-    // Pencocokan akun lokal Ilmuna Learn secara terpisah (tabel users SSO & Learn terpisah total;
-    // TIDAK menyalin username/password/foto/google_id dari SSO ke Learn).
+    // Pencocokan akun lokal Ilmuna Learn (cocokkan username -> email -> nisn_nip -> id)
     $pdo  = getDBConnection();
     $user = null;
 
+    // 0. Cocokkan berdasarkan username exact (1:1 mirror SSO <-> Learn)
+    if ($claimUser !== '') {
+        $stUn = $pdo->prepare("SELECT * FROM users WHERE LOWER(username) = ? LIMIT 1");
+        $stUn->execute([$claimUser]);
+        $user = $stUn->fetch(PDO::FETCH_ASSOC) ?: null;
+    }
+
     // 1. Cocokkan berdasarkan email/Gmail terdaftar di Learn (users, siswa, guru)
-    if ($claimEmail !== '') {
+    if (!$user && $claimEmail !== '') {
         $stEm = $pdo->prepare("SELECT * FROM users WHERE LOWER(email_google) = ? OR LOWER(email) = ? LIMIT 1");
         $stEm->execute([$claimEmail, $claimEmail]);
         $user = $stEm->fetch(PDO::FETCH_ASSOC) ?: null;
