@@ -12,6 +12,7 @@
 
 require_once __DIR__ . '/../../config.php';
 require_once __DIR__ . '/../../auth.php';
+require_once __DIR__ . '/../../includes/mapel-sync-helper.php';
 
 requireRole('admin');
 
@@ -214,7 +215,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 
                 // Hubungkan secara otomatis ke mata pelajaran pertama (PAI) jika belum ada relasi
                 try {
-                    $firstMapelId = $pdo->query("SELECT id FROM mata_pelajaran LIMIT 1")->fetchColumn();
+                    $syncedCatalog = ilmuna_get_synced_mapel_catalog($pdo);
+                    $firstMapelId = !empty($syncedCatalog) ? (int)$syncedCatalog[0]['id'] : 0;
                     if ($firstMapelId) {
                         $pdo->prepare("INSERT IGNORE INTO kelas_mata_pelajaran (id_kelas, id_mata_pelajaran) VALUES (?, ?)")->execute([$id, $firstMapelId]);
                     }
@@ -362,11 +364,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             exit;
         }
 
-        $all_mapel = $pdo->query("
-            SELECT id, nama_mata_pelajaran, semester, tahun_pelajaran 
-            FROM mata_pelajaran 
-            ORDER BY nama_mata_pelajaran ASC
-        ")->fetchAll(PDO::FETCH_ASSOC);
+        $all_mapel = ilmuna_get_synced_mapel_catalog($pdo, true);
+        usort($all_mapel, function($a, $b) {
+            return strcasecmp((string)($a['nama_mata_pelajaran'] ?? ''), (string)($b['nama_mata_pelajaran'] ?? ''));
+        });
 
         $kmp_rows = $pdo->query("
             SELECT id_mata_pelajaran, id_guru_mata_pelajaran, kode_kelas_mapel 

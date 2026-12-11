@@ -13,6 +13,7 @@
 
 require_once __DIR__ . '/../../config.php';
 require_once __DIR__ . '/../../auth.php';
+require_once __DIR__ . '/../../includes/mapel-sync-helper.php';
 
 if (php_sapi_name() !== 'cli') {
     requireRole('admin');
@@ -399,7 +400,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         }
 
         try {
+            $oldMapelRow = null;
             if ($id > 0) {
+                $stOld = $pdo->prepare("SELECT kode_mapel, nama_mapel FROM mapel WHERE id = ? LIMIT 1");
+                $stOld->execute([$id]);
+                $oldMapelRow = $stOld->fetch(PDO::FETCH_ASSOC) ?: null;
+
                 $stmt = $pdo->prepare("UPDATE mapel SET kode_mapel = ?, nama_mapel = ?, kategori = ?, kkm = ?, tingkat = ?, deskripsi = ? WHERE id = ?");
                 $stmt->execute([$kode_mapel, $nama_mapel, $kategori, $kkm, $tingkat, $deskripsi, $id]);
                 $msg = "Mata pelajaran '{$nama_mapel}' ({$kode_mapel}) berhasil diperbarui.";
@@ -417,15 +423,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $mode = 'insert';
             }
 
-            // Sinkronisasi otomatis ke tabel `mata_pelajaran`
-            try {
-                $stmtSync = $pdo->prepare("
-                    INSERT INTO mata_pelajaran (nama_mata_pelajaran, kode_mapel, kktp, tahun_pelajaran, semester)
-                    VALUES (?, ?, ?, '2026/2027', 'Ganjil')
-                    ON DUPLICATE KEY UPDATE kktp = VALUES(kktp), nama_mata_pelajaran = VALUES(nama_mata_pelajaran)
-                ");
-                $stmtSync->execute([$nama_mapel, $kode_mapel, (float)$kkm]);
-            } catch (Exception $eSync) {}
+            // Sinkronisasi 1-ke-1 ke tabel `mata_pelajaran` (tanpa duplikasi & tanpa menimpa kode resmi)
+            ilmuna_sync_mapel_to_mata_pelajaran($pdo, [
+                'force'    => true,
+                'old_kode' => $oldMapelRow['kode_mapel'] ?? '',
+                'old_nama' => $oldMapelRow['nama_mapel'] ?? '',
+                'new_kode' => $kode_mapel,
+            ]);
 
             $savedRow = $getSubjectRow($pdo, $id);
 
@@ -477,6 +481,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 
         try {
             $pdo->prepare("DELETE FROM mapel WHERE id = ?")->execute([$id]);
+            // Bersihkan juga pasangan di `mata_pelajaran` agar tidak tertinggal sebagai mapel hantu
+            ilmuna_sync_mapel_to_mata_pelajaran($pdo, ['force' => true, 'allow_empty_cleanup' => true]);
 
             echo json_encode([
                 'success' => true,
@@ -531,6 +537,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $pdo->prepare("DELETE FROM mapel WHERE id = ?")->execute([$mid]);
             $deleted++;
             $deletedIds[] = $mid;
+        }
+        if ($deleted > 0) {
+            ilmuna_sync_mapel_to_mata_pelajaran($pdo, ['force' => true, 'allow_empty_cleanup' => true]);
         }
 
         $msg = "Berhasil menghapus {$deleted} mata pelajaran.";
@@ -599,14 +608,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         $stmt->execute([$kkm]);
 
         // Sinkronisasi ke mata_pelajaran
-        try {
-            $pdo->prepare("
-                UPDATE mata_pelajaran mp
-                JOIN mapel m ON (mp.kode_mapel = m.kode_mapel OR mp.nama_mata_pelajaran LIKE CONCAT('%', m.nama_mapel, '%'))
-                SET mp.kktp = ?
-                WHERE m.id IN ($in)
-            ")->execute([(float)$kkm]);
-        } catch (Exception $eSync) {}
+        ilmuna_sync_mapel_to_mata_pelajaran($pdo, ['force' => true]);
 
         echo json_encode([
             'success' => true,

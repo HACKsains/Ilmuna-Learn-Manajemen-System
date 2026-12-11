@@ -16,6 +16,7 @@
 
 require_once __DIR__ . '/../../config.php';
 require_once __DIR__ . '/../../auth.php';
+require_once __DIR__ . '/../../includes/mapel-sync-helper.php';
 
 requireRole('admin');
 
@@ -559,8 +560,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $kmps = $stmtMapel->fetchAll(PDO::FETCH_ASSOC);
 
                 if (empty($kmps)) {
-                    // Jika rombel belum punya relasi kelas_mata_pelajaran, otomatis hubungkan ke mapel pertama
-                    $firstMapel = $pdo->query("SELECT id FROM mata_pelajaran LIMIT 1")->fetchColumn();
+                    // Jika rombel belum punya relasi kelas_mata_pelajaran, otomatis hubungkan ke mapel aktif pertama (sinkron `mapel`)
+                    $activeMpIds = ilmuna_sync_mapel_to_mata_pelajaran($pdo);
+                    $firstMapel = !empty($activeMpIds) ? (int)$activeMpIds[0] : (int)$pdo->query("SELECT id FROM mata_pelajaran LIMIT 1")->fetchColumn();
                     if ($firstMapel) {
                         $pdo->prepare("INSERT IGNORE INTO kelas_mata_pelajaran (id_kelas, id_mata_pelajaran) VALUES (?, ?)")
                             ->execute([$sKelas, $firstMapel]);

@@ -16,6 +16,7 @@ date_default_timezone_set('Asia/Jakarta');
 
 require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/includes/public-form-engine.php';
+require_once __DIR__ . '/includes/mapel-sync-helper.php';
 
 $pdo = getDBConnection();
 $pdo->exec("SET time_zone = '+07:00'");
@@ -185,9 +186,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_GET['submit']) && $_GET['su
     exit;
 }
 
-$mapelList = $formMeta
-    ? $pdo->query("SELECT id, nama_mata_pelajaran, kode_mapel, semester FROM mata_pelajaran ORDER BY nama_mata_pelajaran ASC")->fetchAll(PDO::FETCH_ASSOC)
-    : [];
+$mapelList = $formMeta ? ilmuna_get_synced_mapel_catalog($pdo, true) : [];
+usort($mapelList, function ($a, $b) {
+    return strcasecmp((string)($a['nama_mata_pelajaran'] ?? ''), (string)($b['nama_mata_pelajaran'] ?? ''));
+});
 ?>
 <!DOCTYPE html>
 <html lang="id">

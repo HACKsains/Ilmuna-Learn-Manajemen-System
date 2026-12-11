@@ -16,6 +16,7 @@
 
 require_once __DIR__ . '/../../config.php';
 require_once __DIR__ . '/../../auth.php';
+require_once __DIR__ . '/../../includes/mapel-sync-helper.php';
 
 // Pastikan hanya admin yang dapat mengakses backend excel ini
 if (php_sapi_name() !== 'cli') {
@@ -729,9 +730,9 @@ if (!function_exists('ilmuna_parse_guru_mapel_code')) {
             $pdo = getDBConnection();
         }
 
-        // 1. Direct database match against mata_pelajaran.kode_mapel
+        // 1. Direct database match against mata_pelajaran.kode_mapel (case-insensitive)
         try {
-            $st = $pdo->prepare("SELECT id FROM mata_pelajaran WHERE kode_mapel = ? LIMIT 1");
+            $st = $pdo->prepare("SELECT id FROM mata_pelajaran WHERE UPPER(kode_mapel) = UPPER(?) LIMIT 1");
             $st->execute([$token]);
             $directId = $st->fetchColumn();
             if ($directId && ($validGmpMap === null || isset($validGmpMap[(int)$directId]))) {
@@ -787,8 +788,7 @@ if (!function_exists('ilmuna_parse_guru_mapel_code')) {
  */
 function ilmuna_build_mapel_sheet2_xml(&$strings, &$map, $addStr) {
     $pdo = getDBConnection();
-    $stmt = $pdo->query("SELECT id, nama_mata_pelajaran, kode_mapel, semester, tahun_pelajaran FROM mata_pelajaran ORDER BY id ASC");
-    $mapels = $stmt ? $stmt->fetchAll(PDO::FETCH_ASSOC) : [];
+    $mapels = ilmuna_get_synced_mapel_catalog($pdo, true);
 
     $rowsXml = '';
 
@@ -828,9 +828,9 @@ function ilmuna_build_mapel_sheet2_xml(&$strings, &$map, $addStr) {
         $semester   = (string)($m['semester'] ?? '-');
         $tahun      = (string)($m['tahun_pelajaran'] ?? '-');
 
-        // Gunakan kode mapel resmi format (singkatan)-(2acak)(idmapel)(3acak)
+        // Pertahankan kode mapel resmi dari tabel `mapel` — hanya generate jika benar-benar kosong
         $maskedCode = trim((string)($m['kode_mapel'] ?? ''));
-        if ($maskedCode === '' || !preg_match('/^[A-Z0-9]+-[0-9]{2}' . $idMapel . '[0-9]{3}$/', $maskedCode)) {
+        if ($maskedCode === '') {
             $maskedCode = ilmuna_generate_subject_code($pdo, $namaMapel, $idMapel);
             $pdo->prepare("UPDATE mata_pelajaran SET kode_mapel = ? WHERE id = ?")->execute([$maskedCode, $idMapel]);
         }
@@ -987,15 +987,16 @@ function ilmuna_generate_styled_teachers_export($rows, $metaInfo = []) {
     }
     $rowsXml .= '<row r="5" ht="28" customHeight="1">'.$hCells.'</row>';
 
-    // Preload relasi mapel kode permanen dari database
+    // Preload relasi mapel kode permanen dari database (sinkron dengan `mapel` tanpa menimpa kode resmi)
     $pdo = getDBConnection();
+    ilmuna_sync_mapel_to_mata_pelajaran($pdo, ['force' => true]);
     $mapelCodeLookup = [];
     $stmtMpLookup = $pdo->query("SELECT id, nama_mata_pelajaran, kode_mapel FROM mata_pelajaran");
     if ($stmtMpLookup) {
         while ($mpRow = $stmtMpLookup->fetch(PDO::FETCH_ASSOC)) {
             $mid = (int)$mpRow['id'];
             $code = trim((string)($mpRow['kode_mapel'] ?? ''));
-            if ($code === '' || !preg_match('/^[A-Z0-9]+-[0-9]{2}' . $mid . '[0-9]{3}$/', $code)) {
+            if ($code === '') {
                 $code = ilmuna_generate_subject_code($pdo, $mpRow['nama_mata_pelajaran'], $mid);
                 $pdo->prepare("UPDATE mata_pelajaran SET kode_mapel = ? WHERE id = ?")->execute([$code, $mid]);
             }
@@ -1545,15 +1546,16 @@ if ($action === 'import_excel') {
     if ($colKodeMapel === false) $colKodeMapel = array_search('mata pelajaran', $headers, true);
     if ($colKodeMapel === false) $colKodeMapel = array_search('mapel', $headers, true);
 
-    // Pre-fetch seluruh mata pelajaran aktif dari DB untuk validasi cepat O(1)
-    $allMapels = $pdo->query("SELECT id, LOWER(TRIM(nama_mata_pelajaran)) AS clean_nama FROM mata_pelajaran")->fetchAll(PDO::FETCH_ASSOC);
+    // Pre-fetch seluruh mata pelajaran aktif (tersinkron dengan tabel master `mapel`) untuk validasi cepat O(1)
+    $allMapels = ilmuna_get_synced_mapel_catalog($pdo, true);
     $validMapelIds = [];
     $mapelNameToId = [];
     foreach ($allMapels as $m) {
         $mId = (int)$m['id'];
         $validMapelIds[$mId] = true;
-        if (!empty($m['clean_nama'])) {
-            $mapelNameToId[$m['clean_nama']] = $mId;
+        $cleanNama = strtolower(trim((string)($m['nama_mata_pelajaran'] ?? '')));
+        if ($cleanNama !== '') {
+            $mapelNameToId[$cleanNama] = $mId;
         }
     }
 

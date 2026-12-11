@@ -15,6 +15,7 @@
 
 require_once __DIR__ . '/../../config.php';
 require_once __DIR__ . '/../../auth.php';
+require_once __DIR__ . '/../../includes/mapel-sync-helper.php';
 
 if (php_sapi_name() !== 'cli') {
     requireRole('admin');
@@ -505,37 +506,9 @@ function ilmuna_generate_classes_excel($sheetsData) {
  * ============================================================================== */
 if (!function_exists('ilmuna_get_mapel_catalog')) {
     function ilmuna_get_mapel_catalog(PDO $pdo): array {
-        $sql = "
-            SELECT mp.id, mp.kode_mapel, mp.nama_mata_pelajaran, mp.kktp, mp.semester, mp.tahun_pelajaran,
-                   GROUP_CONCAT(DISTINCT g.nama_guru ORDER BY g.nama_guru SEPARATOR ', ') AS guru_pengampu,
-                   MIN(gmp.id) AS default_id_guru_mata_pelajaran
-            FROM mata_pelajaran mp
-            LEFT JOIN guru_mata_pelajaran gmp ON gmp.id_mata_pelajaran = mp.id
-            LEFT JOIN guru g ON gmp.id_guru = g.id
-            GROUP BY mp.id
-            ORDER BY mp.id ASC
-        ";
-        $stmt = $pdo->query($sql);
-        $rows = $stmt ? $stmt->fetchAll(PDO::FETCH_ASSOC) : [];
-
-        // Pastikan setiap mata pelajaran memiliki kode_mapel resmi
-        foreach ($rows as &$item) {
-            $id = (int)$item['id'];
-            $kode = trim((string)($item['kode_mapel'] ?? ''));
-            if ($kode === '' || !preg_match('/^[A-Z0-9]+-[0-9]{2}' . $id . '[0-9]{3}$/', $kode)) {
-                if (function_exists('ilmuna_generate_subject_code')) {
-                    $kode = ilmuna_generate_subject_code($pdo, $item['nama_mata_pelajaran'], $id);
-                } else {
-                    $singkat = strtoupper(substr(preg_replace('/[^a-zA-Z]/', '', $item['nama_mata_pelajaran']), 0, 3) ?: 'MPL');
-                    $kode = $singkat . '-' . mt_rand(10, 99) . $id . mt_rand(100, 999);
-                }
-                $pdo->prepare("UPDATE mata_pelajaran SET kode_mapel = ? WHERE id = ?")->execute([$kode, $id]);
-                $item['kode_mapel'] = $kode;
-            }
-        }
-        unset($item);
-
-        return $rows;
+        // Selalu sinkronkan master `mapel` -> `mata_pelajaran` dan hanya tampilkan mapel aktif
+        // (bersihkan otomatis baris yatim tanpa relasi & JANGAN PERNAH timpa kode_mapel resmi)
+        return ilmuna_get_synced_mapel_catalog($pdo, true);
     }
 }
 
@@ -628,8 +601,8 @@ if ($action === 'download_template') {
         if ($idx >= 2 && $idx < 5) $sampleCodes3[] = $m['kode_mapel'];
     }
     $strSample1 = implode(', ', $sampleCodes1);
-    $strSample2 = implode(', ', $sampleCodes2);
-    $strSample3 = implode(', ', $sampleCodes3);
+    $strSample2 = !empty($sampleCodes2) ? implode(', ', $sampleCodes2) : $strSample1;
+    $strSample3 = !empty($sampleCodes3) ? implode(', ', $sampleCodes3) : $strSample1;
 
     $headers = ['nama_kelas', 'tahun_pelajaran', 'kode_mapel'];
     $sampleRows = [
@@ -918,11 +891,8 @@ if ($action === 'import_excel') {
     $stmtInsertKmp = $pdo->prepare("INSERT INTO kelas_mata_pelajaran (id_kelas, id_mata_pelajaran, id_guru_mata_pelajaran) VALUES (?, ?, ?)");
     $stmtUpdateKmp = $pdo->prepare("UPDATE kelas_mata_pelajaran SET id_guru_mata_pelajaran = ? WHERE id_kelas = ? AND id_mata_pelajaran = ?");
 
-    // Ambil default id mapel pertama jika tidak ada mapel diisi sama sekali
-    $firstMapelId = null;
-    try {
-        $firstMapelId = $pdo->query("SELECT id FROM mata_pelajaran LIMIT 1")->fetchColumn();
-    } catch (Throwable $eFm) {}
+    // Ambil default id mapel aktif pertama jika tidak ada mapel diisi sama sekali
+    $firstMapelId = !empty($catalog) ? (int)$catalog[0]['id'] : null;
 
     $dataRows = array_slice($rows, $headerRowIdx + 1);
     foreach ($dataRows as $i => $row) {

@@ -15,6 +15,7 @@
 
 require_once __DIR__ . '/../../config.php';
 require_once __DIR__ . '/../../auth.php';
+require_once __DIR__ . '/../../includes/mapel-sync-helper.php';
 
 if (php_sapi_name() !== 'cli') {
     requireRole('admin');
@@ -818,13 +819,6 @@ if ($action === 'import_excel') {
     $stmtInsert = $pdo->prepare("INSERT INTO mapel (kode_mapel, nama_mapel, kategori, kkm, tingkat, deskripsi) VALUES (?, ?, ?, ?, ?, ?)");
     $stmtUpdate = $pdo->prepare("UPDATE mapel SET nama_mapel = ?, kategori = ?, kkm = ?, tingkat = ?, deskripsi = ? WHERE id = ?");
 
-    // Sync to mata_pelajaran
-    $stmtSyncMp = $pdo->prepare("
-        INSERT INTO mata_pelajaran (nama_mata_pelajaran, kode_mapel, kktp, tahun_pelajaran, semester)
-        VALUES (?, ?, ?, '2026/2027', 'Ganjil')
-        ON DUPLICATE KEY UPDATE kktp = VALUES(kktp), nama_mata_pelajaran = VALUES(nama_mata_pelajaran)
-    ");
-
     foreach (array_slice($rows, 1) as $i => $row) {
         $rowNum = $i + 2;
         $name = trim((string)($row[$col['nama_mapel']] ?? ''));
@@ -874,12 +868,10 @@ if ($action === 'import_excel') {
                 continue;
             }
         }
-
-        // Sync ke mata_pelajaran
-        try {
-            $stmtSyncMp->execute([$name, $code, (float)$kkm]);
-        } catch (Exception $eSync) {}
     }
+
+    // Sinkronisasi 1-ke-1 hasil import ke tabel `mata_pelajaran` tanpa duplikasi
+    ilmuna_sync_mapel_to_mata_pelajaran($pdo, ['force' => true]);
 
     echo json_encode([
         'success' => true,
