@@ -2546,7 +2546,7 @@
 
             box.innerHTML = list.map(function (c, idx) {
                 const isSel = Number(c.id) === selectedId;
-                return '<div class="ma-cp-option-card' + (isSel ? ' is-selected' : '') + '" data-cp-id="' + c.id + '" onclick="MA.selectTpCp(' + c.id + ')" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();MA.selectTpCp(' + c.id + ');}" role="radio" aria-checked="' + (isSel ? 'true' : 'false') + '" tabindex="0">' +
+                return '<div class="ma-cp-option-card' + (isSel ? ' is-selected' : '') + '" data-cp-id="' + c.id + '" data-cp-num="' + (idx + 1) + '" onclick="MA.selectTpCp(' + c.id + ', event)" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();MA.selectTpCp(' + c.id + ');}" role="radio" aria-checked="' + (isSel ? 'true' : 'false') + '" tabindex="0">' +
                     '<div class="ma-cp-option-head">' +
                         '<div class="ma-cp-option-radio">' + (isSel ? '<iconify-icon icon="solar:check-circle-bold"></iconify-icon>' : '<span class="ma-cp-option-num">' + (idx + 1) + '</span>') + '</div>' +
                         '<div class="ma-cp-option-badges">' +
@@ -2555,18 +2555,87 @@
                             (c.nama_elemen ? '<span class="ma-tag ma-tag--gold">' + esc(c.nama_elemen) + '</span>' : '') +
                             (c.fase ? '<span class="ma-tag">' + esc(c.fase) + '</span>' : '') +
                         '</div>' +
+                        '<button type="button" class="ma-cp-copy-btn" onclick="MA.copyTpCp(' + c.id + ', event, this)" title="Salin teks CP lengkap">' +
+                            '<iconify-icon icon="solar:copy-bold"></iconify-icon>' +
+                            '<span>Salin CP</span>' +
+                        '</button>' +
                     '</div>' +
                     '<div class="ma-cp-option-text">' + nl2brEsc(c.cp || '-') + '</div>' +
                 '</div>';
             }).join('');
         },
 
-        selectTpCp(cpId) {
+        selectTpCp(cpId, ev) {
+            // Jangan ganggu jika user sedang memblok/menyorot teks CP untuk disalin manual (Ctrl+C)
+            if (ev && window.getSelection && String(window.getSelection()).trim().length > 0) {
+                return;
+            }
             const cpInput = document.getElementById('tpFormCp');
+            const box = document.getElementById('tpFormCpPicker');
             if (!cpInput) return;
-            cpInput.value = String(cpId || '');
-            const searchEl = document.getElementById('tpFormCpSearch');
-            this.renderTpCpPicker(searchEl ? searchEl.value : '');
+            const targetId = Number(cpId) || 0;
+            cpInput.value = targetId > 0 ? String(targetId) : '';
+            if (box) {
+                box.querySelectorAll('.ma-cp-option-card').forEach(function (card) {
+                    const isSel = Number(card.getAttribute('data-cp-id')) === targetId;
+                    card.classList.toggle('is-selected', isSel);
+                    card.setAttribute('aria-checked', isSel ? 'true' : 'false');
+                    const radio = card.querySelector('.ma-cp-option-radio');
+                    if (radio) {
+                        radio.innerHTML = isSel
+                            ? '<iconify-icon icon="solar:check-circle-bold"></iconify-icon>'
+                            : '<span class="ma-cp-option-num">' + esc(card.getAttribute('data-cp-num') || '') + '</span>';
+                    }
+                });
+            }
+        },
+
+        async copyTpCp(cpId, ev, btnEl) {
+            if (ev) {
+                ev.preventDefault();
+                ev.stopPropagation();
+            }
+            const cpObj = (this.state.tpCpOptions || []).find(function (c) { return Number(c.id) === Number(cpId); });
+            const text = cpObj ? String(cpObj.cp || '').trim() : '';
+            if (!text) {
+                notify('warning', 'Teks CP kosong.');
+                return;
+            }
+            let copied = false;
+            try {
+                if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                    await navigator.clipboard.writeText(text);
+                    copied = true;
+                }
+            } catch (e) {}
+            if (!copied) {
+                try {
+                    const ta = document.createElement('textarea');
+                    ta.value = text;
+                    ta.setAttribute('readonly', '');
+                    ta.style.position = 'fixed';
+                    ta.style.opacity = '0';
+                    ta.style.left = '-9999px';
+                    document.body.appendChild(ta);
+                    ta.focus();
+                    ta.select();
+                    copied = document.execCommand('copy');
+                    document.body.removeChild(ta);
+                } catch (e2) {}
+            }
+            if (copied) {
+                notify('success', 'Teks Capaian Pembelajaran (CP) berhasil disalin.');
+                if (btnEl) {
+                    btnEl.classList.add('is-copied');
+                    btnEl.innerHTML = '<iconify-icon icon="solar:check-read-bold"></iconify-icon><span>Tersalin</span>';
+                    setTimeout(function () {
+                        btnEl.classList.remove('is-copied');
+                        btnEl.innerHTML = '<iconify-icon icon="solar:copy-bold"></iconify-icon><span>Salin CP</span>';
+                    }, 1800);
+                }
+            } else {
+                notify('warning', 'Gagal menyalin otomatis. Silakan blok teks CP lalu tekan Ctrl+C.');
+            }
         },
 
         async openTpModal(editRow, forceCpId) {

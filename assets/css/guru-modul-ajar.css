@@ -1447,6 +1447,32 @@
     gap: 5px;
     flex-wrap: wrap;
     min-width: 0;
+    flex: 1;
+}
+.ma-cp-copy-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 9px;
+    border-radius: 8px;
+    border: 1px solid #CBD5E1;
+    background: #FFFFFF;
+    color: #1D3B5E;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: all 0.15s ease;
+}
+.ma-cp-copy-btn:hover {
+    border-color: #0D7A87;
+    color: #0D7A87;
+    background: rgba(13, 122, 135, 0.06);
+}
+.ma-cp-copy-btn.is-copied {
+    border-color: #10B981;
+    background: #ECFDF5;
+    color: #047857;
 }
 .ma-cp-option-text {
     font-size: 13px;
@@ -1455,6 +1481,9 @@
     white-space: normal;
     word-break: break-word;
     padding-left: 30px;
+    user-select: text;
+    -webkit-user-select: text;
+    cursor: text;
 }
 .ma-cp-picker-empty {
     text-align: center;
