@@ -651,37 +651,46 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
     // 10. GET ROMBEL KELAS TERKAIT
     if ($act === 'get_classes_by_subject') {
         $id = (int)($_POST['id'] ?? 0);
-        $mRow = $pdo->query("SELECT kode_mapel, nama_mapel FROM mapel WHERE id = " . $id)->fetch(PDO::FETCH_ASSOC);
+        try {
+            ilmuna_sync_mapel_to_mata_pelajaran($pdo);
+            ilmuna_sync_kmp_guru_assignments($pdo);
 
-        if (!$mRow) {
-            echo json_encode(['success' => false, 'data' => ['message' => 'Mata pelajaran tidak ditemukan.']]);
-            exit;
+            $stM = $pdo->prepare("SELECT kode_mapel, nama_mapel FROM mapel WHERE id = ? LIMIT 1");
+            $stM->execute([$id]);
+            $mRow = $stM->fetch(PDO::FETCH_ASSOC);
+
+            if (!$mRow) {
+                echo json_encode(['success' => false, 'data' => ['message' => 'Mata pelajaran tidak ditemukan.']]);
+                exit;
+            }
+
+            $stmt = $pdo->prepare("
+                SELECT DISTINCT k.id, k.nama_kelas, k.tahun_pelajaran,
+                    COALESCE(g.nama_guru, 'Belum Ditentukan') AS nama_guru,
+                    (SELECT COUNT(*) FROM siswa s WHERE s.id_kelas = k.id) AS total_siswa
+                FROM kelas_mata_pelajaran km
+                JOIN kelas k ON km.id_kelas = k.id
+                JOIN mata_pelajaran mp ON km.id_mata_pelajaran = mp.id
+                LEFT JOIN guru_mata_pelajaran gmp ON km.id_guru_mata_pelajaran = gmp.id
+                LEFT JOIN guru g ON gmp.id_guru = g.id
+                WHERE mp.kode_mapel = ? 
+                   OR mp.nama_mata_pelajaran LIKE CONCAT('%', ?, '%')
+                   OR ? LIKE CONCAT('%', mp.nama_mata_pelajaran, '%')
+                ORDER BY k.nama_kelas ASC
+            ");
+            $stmt->execute([$mRow['kode_mapel'], $mRow['nama_mapel'], $mRow['nama_mapel']]);
+            $classes = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+            echo json_encode([
+                'success' => true,
+                'data' => [
+                    'mapel'   => $mRow,
+                    'classes' => $classes ?: []
+                ]
+            ]);
+        } catch (Throwable $e) {
+            echo json_encode(['success' => false, 'data' => ['message' => 'Gagal memuat rombel terkait: ' . $e->getMessage()]]);
         }
-
-        $stmt = $pdo->prepare("
-            SELECT k.id, k.nama_kelas, k.tahun_pelajaran,
-                COALESCE(u.nama, 'Belum Ditentukan') AS nama_guru,
-                (SELECT COUNT(*) FROM siswa s WHERE s.id_kelas = k.id) AS total_siswa
-            FROM kelas_mata_pelajaran km
-            JOIN kelas k ON km.id_kelas = k.id
-            JOIN mata_pelajaran mp ON km.id_mata_pelajaran = mp.id
-            LEFT JOIN guru_mata_pelajaran gmp ON km.id_guru_mata_pelajaran = gmp.id
-            LEFT JOIN users u ON gmp.id_user = u.id
-            WHERE mp.kode_mapel = ? 
-               OR mp.nama_mata_pelajaran LIKE CONCAT('%', ?, '%')
-               OR ? LIKE CONCAT('%', mp.nama_mata_pelajaran, '%')
-            ORDER BY k.nama_kelas ASC
-        ");
-        $stmt->execute([$mRow['kode_mapel'], $mRow['nama_mapel'], $mRow['nama_mapel']]);
-        $classes = $stmt->fetchAll(PDO::FETCH_ASSOC);
-
-        echo json_encode([
-            'success' => true,
-            'data' => [
-                'mapel'   => $mRow,
-                'classes' => $classes ?: []
-            ]
-        ]);
         exit;
     }
 

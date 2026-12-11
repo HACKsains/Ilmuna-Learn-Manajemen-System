@@ -1554,7 +1554,7 @@
                 return;
             }
             if (!this.state.subjects.length) {
-                notify('warning', 'Belum ada Mata Pelajaran & Rombel yang Anda ampu.');
+                notify('warning', this.state.emptyReason || 'Belum ada Mata Pelajaran & Rombel yang Anda ampu.');
                 return;
             }
             document.getElementById('formCreateModul').reset();

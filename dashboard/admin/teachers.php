@@ -147,6 +147,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 
     // 4.1 LIST GURU (LAZY LOAD + SEARCH + FILTERS + PAGINATION)
     if ($act === 'list') {
+        try {
+            ilmuna_sync_mapel_to_mata_pelajaran($pdo);
+            ilmuna_sync_kmp_guru_assignments($pdo);
+        } catch (Throwable $ignore) {}
         $search   = trim($_POST['search'] ?? '');
         $f_status = trim($_POST['f_status'] ?? '');
         $f_gender = trim($_POST['f_gender'] ?? '');
@@ -805,13 +809,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         }
     }
 
-    // 4.5 GET DETAIL PENUGASAN MENGAJAR GURU
+    // 4.5 GET DETAIL & KONFIGURASI PENUGASAN ROMBEL MENGAJAR GURU
     if ($act === 'get_mengajar') {
         $id = (int)($_POST['id'] ?? 0);
         if (!$id) {
             echo json_encode(['success' => false, 'data' => ['message' => 'ID guru tidak valid.']]);
             exit;
         }
+
+        try {
+            ilmuna_sync_mapel_to_mata_pelajaran($pdo);
+            ilmuna_sync_kmp_guru_assignments($pdo);
+        } catch (Throwable $ignore) {}
 
         $guru = $pdo->query("SELECT id, nama_guru, nip, status_kepegawaian, email, no_hp FROM guru WHERE id = " . $id)->fetch(PDO::FETCH_ASSOC);
         if (!$guru) {
@@ -833,14 +842,173 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         $stmt->execute([$id]);
         $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
+        // Daftar mapel yang diampu guru ini di guru_mata_pelajaran
+        $stMp = $pdo->prepare("
+            SELECT gmp.id AS id_gmp, gmp.id_mata_pelajaran, mp.kode_mapel, mp.nama_mata_pelajaran, mp.semester
+            FROM guru_mata_pelajaran gmp
+            JOIN mata_pelajaran mp ON gmp.id_mata_pelajaran = mp.id
+            WHERE gmp.id_guru = ?
+            ORDER BY mp.nama_mata_pelajaran ASC
+        ");
+        $stMp->execute([$id]);
+        $mapelDiampu = $stMp->fetchAll(PDO::FETCH_ASSOC) ?: [];
+
+        // Daftar seluruh rombel kelas di sekolah
+        $allKelas = $pdo->query("
+            SELECT k.id, k.nama_kelas, k.tahun_pelajaran,
+                   (SELECT COUNT(*) FROM siswa s WHERE s.id_kelas = k.id) AS total_siswa
+            FROM kelas k
+            ORDER BY k.nama_kelas ASC, k.id ASC
+        ")->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        foreach ($allKelas as &$kl) {
+            $fi = ilmuna_detect_fase_info((string)($kl['nama_kelas'] ?? ''));
+            $kl['id'] = (int)$kl['id'];
+            $kl['total_siswa'] = (int)$kl['total_siswa'];
+            $kl['fase'] = $fi['fase'];
+        }
+        unset($kl);
+
+        // Peta status KMP per (id_mata_pelajaran => id_kelas => info guru pengampu)
+        $kmpStatus = [];
+        if (!empty($mapelDiampu)) {
+            $mpIds = array_map(function($m) { return (int)$m['id_mata_pelajaran']; }, $mapelDiampu);
+            $inMp = implode(',', array_fill(0, count($mpIds), '?'));
+            $stKmp = $pdo->prepare("
+                SELECT kmp.id, kmp.id_kelas, kmp.id_mata_pelajaran, kmp.id_guru_mata_pelajaran,
+                       COALESCE(gmp.id_guru, 0) AS id_guru,
+                       COALESCE(g.nama_guru, '') AS nama_guru
+                FROM kelas_mata_pelajaran kmp
+                LEFT JOIN guru_mata_pelajaran gmp ON kmp.id_guru_mata_pelajaran = gmp.id
+                LEFT JOIN guru g ON gmp.id_guru = g.id
+                WHERE kmp.id_mata_pelajaran IN ($inMp)
+            ");
+            $stKmp->execute($mpIds);
+            foreach ($stKmp->fetchAll(PDO::FETCH_ASSOC) ?: [] as $kr) {
+                $mid = (int)$kr['id_mata_pelajaran'];
+                $cid = (int)$kr['id_kelas'];
+                $kmpStatus[$mid][$cid] = [
+                    'id_kmp'    => (int)$kr['id'],
+                    'id_guru'   => (int)$kr['id_guru'],
+                    'nama_guru' => (string)$kr['nama_guru'],
+                ];
+            }
+        }
+
         echo json_encode([
             'success' => true,
             'data' => [
-                'guru'     => $guru,
-                'mengajar' => $rows ?: []
+                'guru'         => $guru,
+                'mengajar'     => $rows ?: [],
+                'mapel_diampu' => $mapelDiampu,
+                'all_kelas'    => $allKelas,
+                'kmp_status'   => $kmpStatus,
             ]
         ]);
         exit;
+    }
+
+    // 4.5.1 SIMPAN PENUGASAN ROMBEL MENGAJAR GURU (LANGSUNG DARI HALAMAN DATA GURU)
+    if ($act === 'save_mengajar') {
+        $id_guru = (int)($_POST['id_guru'] ?? 0);
+        if (!$id_guru) {
+            echo json_encode(['success' => false, 'data' => ['message' => 'ID guru tidak valid.']]);
+            exit;
+        }
+
+        $rawPairs = $_POST['pairs'] ?? [];
+        if (!is_array($rawPairs)) $rawPairs = [];
+
+        try {
+            $pdo->beginTransaction();
+
+            // Ambil semua guru_mata_pelajaran milik guru ini (id_mata_pelajaran => id_gmp)
+            $stGmp = $pdo->prepare("SELECT id, id_mata_pelajaran FROM guru_mata_pelajaran WHERE id_guru = ?");
+            $stGmp->execute([$id_guru]);
+            $gmpByMapel = [];
+            $guruGmpIds = [];
+            foreach ($stGmp->fetchAll(PDO::FETCH_ASSOC) ?: [] as $gr) {
+                $gmpByMapel[(int)$gr['id_mata_pelajaran']] = (int)$gr['id'];
+                $guruGmpIds[] = (int)$gr['id'];
+            }
+
+            if (empty($gmpByMapel)) {
+                $pdo->rollBack();
+                echo json_encode(['success' => false, 'data' => ['message' => 'Guru belum memiliki Mata Pelajaran diampu. Atur Mapel terlebih dahulu.']]);
+                exit;
+            }
+
+            // Parse pasangan valid "id_mata_pelajaran:id_kelas"
+            $selectedMap = [];
+            foreach ($rawPairs as $p) {
+                $parts = explode(':', (string)$p);
+                if (count($parts) !== 2) continue;
+                $mid = (int)$parts[0];
+                $cid = (int)$parts[1];
+                if ($mid > 0 && $cid > 0 && isset($gmpByMapel[$mid])) {
+                    $selectedMap[$mid . ':' . $cid] = ['mid' => $mid, 'cid' => $cid, 'gmp_id' => $gmpByMapel[$mid]];
+                }
+            }
+
+            // Lepaskan rombel yang sebelumnya ditugaskan ke guru ini namun kini tidak dicentang (set NULL agar riwayat KMP tetap aman!)
+            $inGmp = implode(',', array_fill(0, count($guruGmpIds), '?'));
+            $stCur = $pdo->prepare("SELECT id, id_kelas, id_mata_pelajaran FROM kelas_mata_pelajaran WHERE id_guru_mata_pelajaran IN ($inGmp)");
+            $stCur->execute($guruGmpIds);
+            $stUnassign = $pdo->prepare("UPDATE kelas_mata_pelajaran SET id_guru_mata_pelajaran = NULL WHERE id = ?");
+            foreach ($stCur->fetchAll(PDO::FETCH_ASSOC) ?: [] as $curRow) {
+                $key = ((int)$curRow['id_mata_pelajaran']) . ':' . ((int)$curRow['id_kelas']);
+                if (!isset($selectedMap[$key])) {
+                    $stUnassign->execute([(int)$curRow['id']]);
+                }
+            }
+
+            // Tetapkan / buat kelas_mata_pelajaran untuk setiap pasangan yang dicentang
+            $stChkKmp = $pdo->prepare("SELECT id FROM kelas_mata_pelajaran WHERE id_kelas = ? AND id_mata_pelajaran = ? LIMIT 1");
+            $stUpdKmp = $pdo->prepare("UPDATE kelas_mata_pelajaran SET id_guru_mata_pelajaran = ? WHERE id = ?");
+            $stInsKmp = $pdo->prepare("INSERT INTO kelas_mata_pelajaran (id_kelas, id_mata_pelajaran, id_guru_mata_pelajaran) VALUES (?, ?, ?)");
+
+            foreach ($selectedMap as $item) {
+                $stChkKmp->execute([$item['cid'], $item['mid']]);
+                $existId = (int)$stChkKmp->fetchColumn();
+                if ($existId > 0) {
+                    $stUpdKmp->execute([$item['gmp_id'], $existId]);
+                } else {
+                    $stInsKmp->execute([$item['cid'], $item['mid'], $item['gmp_id']]);
+                }
+            }
+
+            $pdo->commit();
+
+            // Ambil baris guru terbaru agar tabel terupdate real-time tanpa reload
+            $rowStmt = $pdo->prepare("
+                SELECT g.id, g.id_user, g.nama_guru, g.tempat_lahir, g.tanggal_lahir, g.kode_guru, g.nip, g.nuptk, g.jenis_kelamin, g.no_hp, g.email, g.status_kepegawaian, g.alamat, g.foto, g.foto_locked,
+                    (SELECT COUNT(*) FROM kelas_mata_pelajaran kmp JOIN guru_mata_pelajaran gmp ON kmp.id_guru_mata_pelajaran = gmp.id WHERE gmp.id_guru = g.id) AS total_mengajar,
+                    (SELECT GROUP_CONCAT(mp.nama_mata_pelajaran SEPARATOR '||') 
+                     FROM guru_mata_pelajaran gmp 
+                     JOIN mata_pelajaran mp ON gmp.id_mata_pelajaran = mp.id 
+                     WHERE gmp.id_guru = g.id) AS mapel_diampu,
+                    (SELECT COUNT(*) FROM guru_mata_pelajaran gmp WHERE gmp.id_guru = g.id) AS total_mapel_diampu,
+                    u.username AS akun_username, u.status AS akun_status
+                FROM guru g
+                LEFT JOIN users u ON g.id_user = u.id
+                WHERE g.id = ?
+            ");
+            $rowStmt->execute([$id_guru]);
+            $updatedRow = $rowStmt->fetch(PDO::FETCH_ASSOC);
+
+            echo json_encode([
+                'success' => true,
+                'data' => [
+                    'message' => 'Penugasan rombel mengajar berhasil disimpan (' . count($selectedMap) . ' rombel aktif).',
+                    'total'   => count($selectedMap),
+                    'row'     => $updatedRow
+                ]
+            ]);
+            exit;
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            echo json_encode(['success' => false, 'data' => ['message' => 'Gagal menyimpan penugasan rombel: ' . $e->getMessage()]]);
+            exit;
+        }
     }
 
     echo json_encode(['success' => false, 'data' => ['message' => 'Aksi tidak dikenali.']]);
@@ -1111,53 +1279,49 @@ loadCentralTemplates(['modal', 'calendar', 'table']);
     </div>
 </div>
 
-<!-- MODAL 2: DETAIL PENUGASAN MENGAJAR GURU -->
+<!-- MODAL 2: KELOLA PENUGASAN ROMBEL MENGAJAR GURU (INTERAKTIF) -->
 <div class="ilmuna-custom-modal" id="modalPenugasan">
     <div class="ilmuna-modal-overlay" data-close="1"></div>
-    <div class="ilmuna-modal-container" style="max-width: 660px;">
+    <div class="ilmuna-modal-container" style="max-width: 720px;">
         <div class="ilmuna-modal-header">
             <div class="ilmuna-modal-header__title">
                 <iconify-icon icon="solar:notebook-bookmark-bold" width="22"></iconify-icon>
-                <h3>Rombel & Mapel Mengajar — <span id="penugasanGuruName" style="color: var(--lumina-teal);">—</span></h3>
+                <h3>Penugasan Rombel Mengajar — <span id="penugasanGuruName" style="color: var(--lumina-teal);">—</span></h3>
             </div>
             <button type="button" class="ilmuna-modal-close" data-close="1">
                 <iconify-icon icon="solar:close-circle-bold" width="22"></iconify-icon>
             </button>
         </div>
         <div class="ilmuna-modal-body">
+            <input type="hidden" id="penugasanGuruId" value="0">
             <div id="penugasanGuruInfo" style="display: flex; gap: 16px; align-items: center; padding: 12px 16px; background: #F8FAFC; border-radius: 12px; border: 1px solid #E2E8F0;">
                 <div class="guru-avatar" id="penugasanAvatar">GR</div>
                 <div style="flex: 1;">
                     <strong id="penugasanNama" style="font-size: 15px; color: #1D3B5E; display: block;">—</strong>
                     <span id="penugasanMeta" style="font-size: 12px; color: #64748B;">NIP: - | Status: -</span>
                 </div>
+                <span id="penugasanSelectedBadge" class="cell-badge cell-badge--pns" style="font-size: 12px; white-space: nowrap;">0 Rombel Dipilih</span>
             </div>
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 10px;">
-                <h4 style="margin: 0; font-size: 14px; font-weight: 700; color: #1D3B5E;">Daftar Mata Pelajaran & Kelas yang Diampu:</h4>
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px;">
+                <h4 style="margin: 0; font-size: 13.5px; font-weight: 700; color: #1D3B5E;">Centang Rombel Kelas per Mata Pelajaran yang Diampu:</h4>
                 <a href="<?= BASE_URL ?>/dashboard/admin/classes" class="ilmuna-btn ilmuna-btn--outline ilmuna-btn--sm">
                     <iconify-icon icon="solar:pen-new-square-bold" width="14"></iconify-icon>
-                    Kelola di Halaman Kelas
+                    Halaman Kelas
                 </a>
             </div>
-            <div class="ilmuna-crud-tablewrap" style="max-height: 280px; overflow-y: auto;">
-                <table class="ilmuna-crud-table" style="font-size: 12.5px;">
-                    <thead>
-                        <tr>
-                            <th style="width: 40px;">#</th>
-                            <th>Mata Pelajaran</th>
-                            <th>Rombel / Kelas</th>
-                            <th>Semester</th>
-                            <th style="text-align: center;">Siswa</th>
-                        </tr>
-                    </thead>
-                    <tbody id="penugasanTableBody">
-                        <tr><td colspan="5" class="ilmuna-table-loading"><span>Memuat penugasan...</span></td></tr>
-                    </tbody>
-                </table>
+            <div id="penugasanPickerContainer" style="max-height: 360px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; margin-top: 10px; padding-right: 4px;">
+                <div class="ilmuna-table-loading" style="padding: 24px;">
+                    <iconify-icon icon="solar:refresh-bold" class="ilmuna-spin" width="24"></iconify-icon>
+                    <span>Memuat penugasan rombel...</span>
+                </div>
             </div>
         </div>
         <div class="ilmuna-modal-footer">
             <button type="button" class="ilmuna-btn ilmuna-btn--outline" data-close="1">Tutup</button>
+            <button type="button" class="ilmuna-btn ilmuna-btn--primary" id="btnSavePenugasanRombel">
+                <iconify-icon icon="solar:diskette-bold" width="16"></iconify-icon>
+                Simpan Penugasan Rombel
+            </button>
         </div>
     </div>
 </div>
@@ -2256,14 +2420,36 @@ loadCentralTemplates(['modal', 'calendar', 'table']);
         });
     }
 
+    var currentPenugasanPairs = new Set();
+
+    function updatePenugasanBadge() {
+        var badge = document.getElementById('penugasanSelectedBadge');
+        if (badge) badge.textContent = currentPenugasanPairs.size + ' Rombel Dipilih';
+        document.querySelectorAll('.penugasan-mapel-block').forEach(function(blk){
+            var mid = blk.getAttribute('data-mid');
+            var cbs = blk.querySelectorAll('.cb-penugasan-pair');
+            var checked = 0;
+            cbs.forEach(function(cb){ if (cb.checked) checked++; });
+            var cntEl = blk.querySelector('.penugasan-mapel-count');
+            if (cntEl) cntEl.textContent = checked + '/' + cbs.length + ' Rombel';
+        });
+    }
+
     function openPenugasan(id) {
+        currentPenugasanPairs = new Set();
+        document.getElementById('penugasanGuruId').value = id;
         document.getElementById('penugasanGuruName').textContent = '—';
         document.getElementById('penugasanNama').textContent = 'Memuat...';
         document.getElementById('penugasanMeta').textContent = '';
-        document.getElementById('penugasanTableBody').innerHTML =
-            '<tr><td colspan="5" class="ilmuna-table-loading">' +
+        var badge = document.getElementById('penugasanSelectedBadge');
+        if (badge) badge.textContent = '0 Rombel Dipilih';
+        var btnSave = document.getElementById('btnSavePenugasanRombel');
+        if (btnSave) btnSave.style.display = 'none';
+        var container = document.getElementById('penugasanPickerContainer');
+        container.innerHTML =
+            '<div class="ilmuna-table-loading" style="padding:24px;">' +
             '<iconify-icon icon="solar:refresh-bold" class="ilmuna-spin" width="24"></iconify-icon>' +
-            '<span>Memuat penugasan mengajar...</span></td></tr>';
+            '<span>Memuat daftar mapel &amp; rombel kelas...</span></div>';
         openModal('modalPenugasan');
 
         var fd = new FormData();
@@ -2278,38 +2464,163 @@ loadCentralTemplates(['modal', 'calendar', 'table']);
                     return;
                 }
                 var g = res.data.guru || {};
-                var list = res.data.mengajar || [];
+                var mapels = res.data.mapel_diampu || [];
+                var allKelas = res.data.all_kelas || [];
+                var kmpStatus = res.data.kmp_status || {};
+                var guruIdNum = parseInt(g.id || id, 10);
 
                 document.getElementById('penugasanGuruName').textContent = g.nama_guru || '—';
                 document.getElementById('penugasanNama').textContent = g.nama_guru || '-';
                 document.getElementById('penugasanMeta').textContent = 'NIP: ' + (g.nip || '-') + ' | Status: ' + (g.status_kepegawaian || 'Tetap') + (g.no_hp ? ' | WA: ' + g.no_hp : '');
                 document.getElementById('penugasanAvatar').textContent = getInitials(g.nama_guru);
 
-                var tbody = document.getElementById('penugasanTableBody');
-                if (!list.length) {
-                    tbody.innerHTML =
-                        '<tr><td colspan="5" style="text-align:center;padding:24px;color:#64748B;">' +
-                        '<iconify-icon icon="solar:notebook-bookmark-bold" width="36" style="color:#CBD5E1;margin-bottom:6px;"></iconify-icon>' +
-                        '<p style="margin:0;font-weight:700;">Guru ini belum ditugaskan mengajar di rombel kelas manapun.</p>' +
-                        '<small>Gunakan tombol "Kelola di Halaman Kelas" untuk menetapkan guru ini pada mata pelajaran kelas.</small>' +
-                        '</td></tr>';
+                if (!mapels.length) {
+                    container.innerHTML =
+                        '<div style="text-align:center;padding:28px;color:#64748B;background:#F8FAFC;border-radius:12px;border:1px dashed #CBD5E1;">' +
+                        '<iconify-icon icon="solar:book-bookmark-bold" width="38" style="color:#CBD5E1;margin-bottom:8px;"></iconify-icon>' +
+                        '<p style="margin:0 0 6px;font-weight:700;color:#1D3B5E;">Guru ini belum memiliki Mata Pelajaran diampu.</p>' +
+                        '<small style="display:block;margin-bottom:14px;">Petakan minimal 1 Mata Pelajaran terlebih dahulu sebelum memilih rombel kelas.</small>' +
+                        '<button type="button" class="ilmuna-btn ilmuna-btn--primary ilmuna-btn--sm" id="btnJumpMapelFromPenugasan"><iconify-icon icon="solar:add-circle-bold" width="14"></iconify-icon> Atur Mapel Guru Ini</button>' +
+                        '</div>';
+                    var jumpBtn = document.getElementById('btnJumpMapelFromPenugasan');
+                    if (jumpBtn) jumpBtn.addEventListener('click', function(){
+                        closeModal('modalPenugasan');
+                        openMappingMapel(guruIdNum);
+                    });
                     return;
                 }
 
+                if (!allKelas.length) {
+                    container.innerHTML =
+                        '<div style="text-align:center;padding:28px;color:#64748B;background:#F8FAFC;border-radius:12px;border:1px dashed #CBD5E1;">' +
+                        '<iconify-icon icon="solar:buildings-2-bold" width="38" style="color:#CBD5E1;margin-bottom:8px;"></iconify-icon>' +
+                        '<p style="margin:0 0 6px;font-weight:700;color:#1D3B5E;">Belum ada data Rombel Kelas di sistem.</p>' +
+                        '<small style="display:block;margin-bottom:14px;">Tambahkan rombel kelas terlebih dahulu melalui menu Data Kelas.</small>' +
+                        '<a href="<?= BASE_URL ?>/dashboard/admin/classes" class="ilmuna-btn ilmuna-btn--primary ilmuna-btn--sm"><iconify-icon icon="solar:buildings-2-bold" width="14"></iconify-icon> Buka Data Kelas</a>' +
+                        '</div>';
+                    return;
+                }
+
+                if (btnSave) btnSave.style.display = 'inline-flex';
+
                 var html = '';
-                list.forEach(function(item, idx){
-                    html += '<tr>';
-                    html += '<td style="font-family:monospace;font-weight:700;color:#64748B;">' + (idx + 1) + '</td>';
-                    html += '<td><strong>' + escHtml(item.nama_mata_pelajaran || '-') + '</strong></td>';
-                    html += '<td><span class="cell-badge cell-badge--pns">' + escHtml(item.nama_kelas || '-') + '</span></td>';
-                    html += '<td>Semester ' + escHtml(item.semester || '-') + '</td>';
-                    html += '<td style="text-align:center;"><span class="cell-badge cell-badge--pppk">' + (item.total_siswa || 0) + ' Siswa</span></td>';
-                    html += '</tr>';
+                mapels.forEach(function(m){
+                    var mid = parseInt(m.id_mata_pelajaran, 10);
+                    var stForMapel = kmpStatus[mid] || {};
+                    html += '<div class="penugasan-mapel-block" data-mid="' + mid + '" style="border:1px solid #E2E8F0;border-radius:12px;background:#FFFFFF;overflow:hidden;">';
+                    html += '  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 14px;background:#F8FAFC;border-bottom:1px solid #E2E8F0;flex-wrap:wrap;">';
+                    html += '    <div>';
+                    html += '      <strong style="color:#1D3B5E;font-size:13.5px;">' + escHtml(m.nama_mata_pelajaran || '-') + '</strong>';
+                    html += '      <span style="margin-left:6px;font-family:monospace;font-size:11px;color:#0D7A87;font-weight:700;">' + escHtml(m.kode_mapel || '') + '</span>';
+                    html += '    </div>';
+                    html += '    <div style="display:flex;align-items:center;gap:6px;">';
+                    html += '      <span class="cell-badge cell-badge--pppk penugasan-mapel-count" style="font-size:11px;">0/' + allKelas.length + ' Rombel</span>';
+                    html += '      <button type="button" class="ilmuna-btn ilmuna-btn--outline ilmuna-btn--xs btn-penugasan-all" data-mid="' + mid + '">Pilih Semua</button>';
+                    html += '      <button type="button" class="ilmuna-btn ilmuna-btn--outline ilmuna-btn--xs btn-penugasan-none" data-mid="' + mid + '">Kosongkan</button>';
+                    html += '    </div>';
+                    html += '  </div>';
+                    html += '  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;padding:12px;">';
+                    allKelas.forEach(function(k){
+                        var cid = parseInt(k.id, 10);
+                        var pairKey = mid + ':' + cid;
+                        var info = stForMapel[cid] || null;
+                        var isMine = info && parseInt(info.id_guru, 10) === guruIdNum;
+                        var otherGuru = (info && parseInt(info.id_guru, 10) > 0 && parseInt(info.id_guru, 10) !== guruIdNum) ? info.nama_guru : '';
+                        if (isMine) currentPenugasanPairs.add(pairKey);
+                        html += '<label style="display:flex;align-items:flex-start;gap:8px;padding:8px 10px;border-radius:10px;border:1.5px solid ' + (isMine ? '#0D7A87' : '#E2E8F0') + ';background:' + (isMine ? 'rgba(13,122,135,0.06)' : '#FFF') + ';cursor:pointer;transition:all .15s;">';
+                        html += '  <input type="checkbox" class="cb-penugasan-pair" value="' + pairKey + '" data-mid="' + mid + '" style="margin-top:2px;width:16px;height:16px;accent-color:#0D7A87;" ' + (isMine ? 'checked' : '') + '>';
+                        html += '  <div style="flex:1;min-width:0;">';
+                        html += '    <div style="font-weight:700;font-size:12.5px;color:#1D3B5E;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escHtml(k.nama_kelas) + '</div>';
+                        html += '    <div style="font-size:11px;color:#64748B;">' + escHtml(k.fase || 'Umum') + ' &bull; ' + (k.total_siswa || 0) + ' Siswa</div>';
+                        if (otherGuru) {
+                            html += '    <div style="font-size:10.5px;color:#D97706;margin-top:2px;">Saat ini: ' + escHtml(otherGuru) + '</div>';
+                        }
+                        html += '  </div>';
+                        html += '</label>';
+                    });
+                    html += '  </div>';
+                    html += '</div>';
                 });
-                tbody.innerHTML = html;
+                container.innerHTML = html;
+                updatePenugasanBadge();
             })
             .catch(function(){ toast('error', 'Koneksi bermasalah.'); });
     }
+
+    document.getElementById('penugasanPickerContainer').addEventListener('change', function(e){
+        var cb = e.target.closest('.cb-penugasan-pair');
+        if (!cb) return;
+        var key = cb.value;
+        var lbl = cb.closest('label');
+        if (cb.checked) {
+            currentPenugasanPairs.add(key);
+            if (lbl) { lbl.style.borderColor = '#0D7A87'; lbl.style.background = 'rgba(13,122,135,0.06)'; }
+        } else {
+            currentPenugasanPairs.delete(key);
+            if (lbl) { lbl.style.borderColor = '#E2E8F0'; lbl.style.background = '#FFF'; }
+        }
+        updatePenugasanBadge();
+    });
+
+    document.getElementById('penugasanPickerContainer').addEventListener('click', function(e){
+        var btnAll = e.target.closest('.btn-penugasan-all');
+        var btnNone = e.target.closest('.btn-penugasan-none');
+        if (!btnAll && !btnNone) return;
+        var blk = (btnAll || btnNone).closest('.penugasan-mapel-block');
+        if (!blk) return;
+        var check = !!btnAll;
+        blk.querySelectorAll('.cb-penugasan-pair').forEach(function(cb){
+            cb.checked = check;
+            var lbl = cb.closest('label');
+            if (check) {
+                currentPenugasanPairs.add(cb.value);
+                if (lbl) { lbl.style.borderColor = '#0D7A87'; lbl.style.background = 'rgba(13,122,135,0.06)'; }
+            } else {
+                currentPenugasanPairs.delete(cb.value);
+                if (lbl) { lbl.style.borderColor = '#E2E8F0'; lbl.style.background = '#FFF'; }
+            }
+        });
+        updatePenugasanBadge();
+    });
+
+    document.getElementById('btnSavePenugasanRombel').addEventListener('click', function(){
+        var btn = this;
+        var guruId = parseInt(document.getElementById('penugasanGuruId').value, 10);
+        if (!guruId) return;
+
+        btn.disabled = true;
+        btn.innerHTML = '<iconify-icon icon="solar:refresh-bold" class="ilmuna-spin" width="16"></iconify-icon> Menyimpan...';
+
+        var fd = new FormData();
+        fd.append('action', 'save_mengajar');
+        fd.append('id_guru', guruId);
+        currentPenugasanPairs.forEach(function(pair){
+            fd.append('pairs[]', pair);
+        });
+
+        fetch(AJAX_URL, { method: 'POST', body: fd })
+            .then(function(r){ return r.json(); })
+            .then(function(res){
+                btn.disabled = false;
+                btn.innerHTML = '<iconify-icon icon="solar:diskette-bold" width="16"></iconify-icon> Simpan Penugasan Rombel';
+                if (!res || !res.success) {
+                    toast('error', (res && res.data && res.data.message) || 'Gagal menyimpan penugasan rombel.');
+                    return;
+                }
+                toast('success', res.data.message);
+                closeModal('modalPenugasan');
+                if (res.data && res.data.row) {
+                    updateRowInPlace(res.data.row);
+                } else {
+                    fetchList({ silent: true });
+                }
+            })
+            .catch(function(){
+                btn.disabled = false;
+                btn.innerHTML = '<iconify-icon icon="solar:diskette-bold" width="16"></iconify-icon> Simpan Penugasan Rombel';
+                toast('error', 'Koneksi bermasalah.');
+            });
+    });
 
     var currentMappingMapelData = [];
     var currentAssignedMapelSet = new Set();

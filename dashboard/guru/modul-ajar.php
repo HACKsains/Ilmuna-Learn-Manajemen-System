@@ -919,7 +919,7 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
                     if (empty($assignedNames)) {
                         $emptyReason = 'Akun Guru Anda (' . $namaGuruLogged . ') belum memiliki penugasan Mata Pelajaran. Minta Admin mengatur menu Data Guru → Mapel.';
                     } else {
-                        $emptyReason = 'Mata Pelajaran yang Anda ampu (' . implode(', ', $assignedNames) . ') belum dihubungkan ke Rombel Kelas. Minta Admin mengatur menu Data Kelas → Mapel.';
+                        $emptyReason = 'Mata Pelajaran yang Anda ampu (' . implode(', ', $assignedNames) . ') belum dihubungkan ke Rombel Kelas. Minta Admin mengatur menu Data Guru → Penugasan Rombel atau Data Kelas → Mapel.';
                     }
                 }
             }
