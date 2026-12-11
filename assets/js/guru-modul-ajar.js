@@ -234,7 +234,7 @@
         return title;
     }
 
-    function buildSintaksText(modelIds, modelsCatalog) {
+    function buildSintaksText(modelIds, modelsCatalog, metodeIds, metodesCatalog) {
         const selected = modelsCatalog.filter(function (m) { return modelIds.indexOf(Number(m.id)) !== -1; });
         if (!selected.length) return null;
 
@@ -256,6 +256,23 @@
             }
             intiLines.push('');
         });
+
+        if (Array.isArray(metodeIds) && metodeIds.length && Array.isArray(metodesCatalog)) {
+            const selMet = metodesCatalog.filter(function (mt) { return metodeIds.indexOf(Number(mt.id)) !== -1; });
+            if (selMet.length) {
+                intiLines.push('--- Integrasi Metode Pembelajaran ---');
+                selMet.forEach(function (mt) {
+                    intiLines.push('• ' + mt.nama_metode + ':');
+                    if (mt.langkah_langkah) {
+                        String(mt.langkah_langkah).split(/\r?\n/).forEach(function (ln) {
+                            const t = ln.trim();
+                            if (t) intiLines.push('  ' + t);
+                        });
+                    }
+                });
+                intiLines.push('');
+            }
+        }
 
         const penutup = '1. Guru bersama peserta didik merangkum kesimpulan pokok materi.\n'
             + '2. Melakukan refleksi singkat serta asesmen formatif / umpan balik.\n'
@@ -1622,24 +1639,151 @@
         },
 
         renderWizardModelsAndMetodes() {
+            const catSel = document.getElementById('wizModelCatFilter');
+            if (catSel) {
+                const cats = [];
+                (this.state.models || []).forEach(function (mod) {
+                    const c = String(mod.kategori || 'Umum').trim();
+                    if (c && cats.indexOf(c) === -1) cats.push(c);
+                });
+                const prevCat = catSel.value;
+                catSel.innerHTML = '<option value="">Semua Kategori (' + (this.state.models || []).length + ' Model)</option>' +
+                    cats.map(function (c) { return '<option value="' + esc(c) + '">' + esc(c) + '</option>'; }).join('');
+                catSel.value = prevCat;
+            }
+            const mSearch = document.getElementById('wizModelSearch');
+            if (mSearch) mSearch.value = '';
+            const mtSearch = document.getElementById('wizMetodeSearch');
+            if (mtSearch) mtSearch.value = '';
+            this.renderWizardModelGrid();
+            this.renderWizardMetodeGrid();
+            this.renderWizSintaksPreview();
+            this.renderWizMetodePreview();
+        },
+
+        renderWizardModelGrid() {
             const mGrid = document.getElementById('wizModelGrid');
-            if (mGrid) {
-                mGrid.innerHTML = this.state.models.map(function (mod) {
-                    return '<label class="ma-check-card">' +
-                        '<input type="checkbox" class="wiz-model-chk" value="' + mod.id + '" onchange="MA.onWizModelChange()">' +
-                        '<div class="ma-check-card__body"><span class="ma-check-card__title">' + esc(mod.nama_model) + '</span><span class="ma-check-card__desc">' + esc((mod.deskripsi || '').slice(0, 85)) + '</span></div>' +
-                    '</label>';
-                }).join('');
+            const cntEl = document.getElementById('wizModelCount');
+            if (!mGrid) return;
+            const q = (document.getElementById('wizModelSearch') ? document.getElementById('wizModelSearch').value : '').trim().toLowerCase();
+            const cat = document.getElementById('wizModelCatFilter') ? document.getElementById('wizModelCatFilter').value : '';
+            const selIds = this.state.wizSelectedModelIds || [];
+            const all = this.state.models || [];
+            const list = all.filter(function (mod) {
+                if (cat && String(mod.kategori || '') !== cat) return false;
+                if (!q) return true;
+                const hay = (
+                    (mod.nama_model || '') + ' ' +
+                    (mod.kategori || '') + ' ' +
+                    (mod.deskripsi || '') + ' ' +
+                    (mod.sintaks || '')
+                ).toLowerCase();
+                return hay.indexOf(q) !== -1;
+            });
+            if (cntEl) {
+                cntEl.textContent = (q || cat)
+                    ? (list.length + ' / ' + all.length + ' Model')
+                    : (all.length + ' Model' + (selIds.length ? ' • ' + selIds.length + ' Dipilih' : ''));
             }
+            if (!list.length) {
+                mGrid.innerHTML = '<div class="ma-cp-picker-empty" style="grid-column:1/-1;">Tidak ada model pembelajaran yang cocok.</div>';
+                return;
+            }
+            mGrid.innerHTML = list.map(function (mod) {
+                const isChk = selIds.indexOf(Number(mod.id)) !== -1;
+                const stepCnt = Array.isArray(mod.sintaks_steps) ? mod.sintaks_steps.length : 0;
+                return '<label class="ma-check-card' + (isChk ? ' is-checked' : '') + '">' +
+                    '<input type="checkbox" class="wiz-model-chk" value="' + mod.id + '"' + (isChk ? ' checked' : '') + ' onchange="MA.onWizModelToggle(' + mod.id + ', this)">' +
+                    '<div class="ma-check-card__body">' +
+                        '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">' +
+                            '<span class="ma-check-card__title">' + esc(mod.nama_model) + '</span>' +
+                            '<span style="font-size:10.5px;font-weight:700;color:#0D7A87;background:rgba(13,122,135,0.09);padding:2px 7px;border-radius:999px;white-space:nowrap;">' + esc(mod.kategori || 'Umum') + (stepCnt ? ' • ' + stepCnt + ' Tahap' : '') + '</span>' +
+                        '</div>' +
+                        '<span class="ma-check-card__desc">' + esc((mod.deskripsi || '').slice(0, 110)) + ((mod.deskripsi || '').length > 110 ? '...' : '') + '</span>' +
+                    '</div>' +
+                '</label>';
+            }).join('');
+        },
+
+        renderWizardMetodeGrid() {
             const mtGrid = document.getElementById('wizMetodeGrid');
-            if (mtGrid) {
-                mtGrid.innerHTML = this.state.metodes.map(function (mt) {
-                    return '<label class="ma-check-card">' +
-                        '<input type="checkbox" class="wiz-metode-chk" value="' + mt.id + '" onchange="MA.onWizMetodeChange()">' +
-                        '<div class="ma-check-card__body"><span class="ma-check-card__title">' + esc(mt.nama_metode) + '</span></div>' +
-                    '</label>';
-                }).join('');
+            const cntEl = document.getElementById('wizMetodeCount');
+            if (!mtGrid) return;
+            const q = (document.getElementById('wizMetodeSearch') ? document.getElementById('wizMetodeSearch').value : '').trim().toLowerCase();
+            const selIds = this.state.wizSelectedMetodeIds || [];
+            const all = this.state.metodes || [];
+            const list = all.filter(function (mt) {
+                if (!q) return true;
+                const hay = (
+                    (mt.nama_metode || '') + ' ' +
+                    (mt.deskripsi || '') + ' ' +
+                    (mt.rekomendasi_penerapan || '')
+                ).toLowerCase();
+                return hay.indexOf(q) !== -1;
+            });
+            if (cntEl) {
+                cntEl.textContent = q
+                    ? (list.length + ' / ' + all.length + ' Metode')
+                    : (all.length + ' Metode' + (selIds.length ? ' • ' + selIds.length + ' Dipilih' : ''));
             }
+            if (!list.length) {
+                mtGrid.innerHTML = '<div class="ma-cp-picker-empty" style="grid-column:1/-1;">Tidak ada metode pembelajaran yang cocok.</div>';
+                return;
+            }
+            mtGrid.innerHTML = list.map(function (mt) {
+                const isChk = selIds.indexOf(Number(mt.id)) !== -1;
+                return '<label class="ma-check-card' + (isChk ? ' is-checked' : '') + '">' +
+                    '<input type="checkbox" class="wiz-metode-chk" value="' + mt.id + '"' + (isChk ? ' checked' : '') + ' onchange="MA.onWizMetodeToggle(' + mt.id + ', this)">' +
+                    '<div class="ma-check-card__body">' +
+                        '<span class="ma-check-card__title">' + esc(mt.nama_metode) + '</span>' +
+                        (mt.deskripsi ? '<span class="ma-check-card__desc">' + esc(mt.deskripsi.slice(0, 95)) + (mt.deskripsi.length > 95 ? '...' : '') + '</span>' : '') +
+                    '</div>' +
+                '</label>';
+            }).join('');
+        },
+
+        renderWizSintaksPreview() {
+            const box = document.getElementById('wizSintaksPreview');
+            if (!box) return;
+            const ids = this.state.wizSelectedModelIds || [];
+            const sel = (this.state.models || []).filter(function (m) { return ids.indexOf(Number(m.id)) !== -1; });
+            if (!sel.length) {
+                box.style.display = 'none';
+                box.innerHTML = '';
+                return;
+            }
+            box.style.display = 'block';
+            box.innerHTML = '<div class="ma-sintaks-preview__head"><iconify-icon icon="solar:list-check-bold"></iconify-icon> Pratinjau Sintaks Model Terpilih (' + sel.length + ')</div>' +
+                sel.map(function (m) {
+                    const stepsHtml = (Array.isArray(m.sintaks_steps) && m.sintaks_steps.length)
+                        ? '<ol class="ma-sintaks-ol">' + m.sintaks_steps.map(function (st) {
+                            return '<li><strong>' + esc(st.nama_fase) + '</strong>' +
+                                '<div class="ma-sintaks-sub"><span>Guru:</span> ' + esc(st.aktivitas_guru) + '</div>' +
+                                '<div class="ma-sintaks-sub"><span>Siswa:</span> ' + esc(st.aktivitas_siswa) + '</div></li>';
+                        }).join('') + '</ol>'
+                        : '<div class="ma-sintaks-sub">' + nl2brEsc(m.sintaks || '-') + '</div>';
+                    return '<div class="ma-sintaks-preview__item"><div class="ma-sintaks-preview__title">' + esc(m.nama_model) + '</div>' + stepsHtml + '</div>';
+                }).join('');
+        },
+
+        renderWizMetodePreview() {
+            const box = document.getElementById('wizMetodePreview');
+            if (!box) return;
+            const ids = this.state.wizSelectedMetodeIds || [];
+            const sel = (this.state.metodes || []).filter(function (mt) { return ids.indexOf(Number(mt.id)) !== -1; });
+            if (!sel.length) {
+                box.style.display = 'none';
+                box.innerHTML = '';
+                return;
+            }
+            box.style.display = 'block';
+            box.innerHTML = '<div class="ma-sintaks-preview__head"><iconify-icon icon="solar:routing-2-bold"></iconify-icon> Langkah Operasional Metode Terpilih (' + sel.length + ')</div>' +
+                sel.map(function (mt) {
+                    return '<div class="ma-sintaks-preview__item"><div class="ma-sintaks-preview__title">' + esc(mt.nama_metode) + '</div>' +
+                        '<div class="ma-sintaks-sub">' + nl2brEsc(mt.langkah_langkah || mt.deskripsi || '-') + '</div>' +
+                        (mt.rekomendasi_penerapan ? '<div class="ma-sintaks-sub" style="margin-top:4px;color:#0D7A87;"><span>Cocok untuk:</span> ' + esc(mt.rekomendasi_penerapan) + '</div>' : '') +
+                    '</div>';
+                }).join('');
         },
 
         async onWizMapelChange(forceKmpId, prefillTp) {
@@ -1881,6 +2025,30 @@
             return autoTitle;
         },
 
+        onWizModelToggle(modelId, chkEl) {
+            const id = Number(modelId);
+            const list = (this.state.wizSelectedModelIds || []).slice();
+            const idx = list.indexOf(id);
+            if (chkEl && chkEl.checked) {
+                if (idx === -1) list.push(id);
+            } else {
+                if (idx !== -1) list.splice(idx, 1);
+            }
+            if (chkEl && chkEl.closest('.ma-check-card')) {
+                chkEl.closest('.ma-check-card').classList.toggle('is-checked', !!chkEl.checked);
+            }
+            this.state.wizSelectedModelIds = list;
+            const cntEl = document.getElementById('wizModelCount');
+            if (cntEl && !(document.getElementById('wizModelSearch') && document.getElementById('wizModelSearch').value.trim()) && !(document.getElementById('wizModelCatFilter') && document.getElementById('wizModelCatFilter').value)) {
+                cntEl.textContent = (this.state.models || []).length + ' Model' + (list.length ? ' • ' + list.length + ' Dipilih' : '');
+            }
+            this.renderWizSintaksPreview();
+            const intiEl = document.getElementById('wizKegInti');
+            if (list.length && intiEl && !intiEl.value.trim()) {
+                this.applySintaksToWizard(true);
+            }
+        },
+
         onWizModelChange() {
             const ids = [];
             document.querySelectorAll('.wiz-model-chk').forEach(function (c) {
@@ -1888,10 +2056,31 @@
                 if (c.checked) ids.push(Number(c.value));
             });
             this.state.wizSelectedModelIds = ids;
+            this.renderWizSintaksPreview();
             const intiEl = document.getElementById('wizKegInti');
             if (ids.length && intiEl && !intiEl.value.trim()) {
                 this.applySintaksToWizard(true);
             }
+        },
+
+        onWizMetodeToggle(metodeId, chkEl) {
+            const id = Number(metodeId);
+            const list = (this.state.wizSelectedMetodeIds || []).slice();
+            const idx = list.indexOf(id);
+            if (chkEl && chkEl.checked) {
+                if (idx === -1) list.push(id);
+            } else {
+                if (idx !== -1) list.splice(idx, 1);
+            }
+            if (chkEl && chkEl.closest('.ma-check-card')) {
+                chkEl.closest('.ma-check-card').classList.toggle('is-checked', !!chkEl.checked);
+            }
+            this.state.wizSelectedMetodeIds = list;
+            const cntEl = document.getElementById('wizMetodeCount');
+            if (cntEl && !(document.getElementById('wizMetodeSearch') && document.getElementById('wizMetodeSearch').value.trim())) {
+                cntEl.textContent = (this.state.metodes || []).length + ' Metode' + (list.length ? ' • ' + list.length + ' Dipilih' : '');
+            }
+            this.renderWizMetodePreview();
         },
 
         onWizMetodeChange() {
@@ -1901,6 +2090,7 @@
                 if (c.checked) ids.push(Number(c.value));
             });
             this.state.wizSelectedMetodeIds = ids;
+            this.renderWizMetodePreview();
         },
 
         applySintaksToWizard(silent) {
@@ -1908,7 +2098,12 @@
                 if (!silent) notify('warning', 'Pilih minimal 1 Model Pembelajaran terlebih dahulu.');
                 return;
             }
-            const tpl = buildSintaksText(this.state.wizSelectedModelIds, this.state.models);
+            const tpl = buildSintaksText(
+                this.state.wizSelectedModelIds,
+                this.state.models,
+                this.state.wizSelectedMetodeIds,
+                this.state.metodes
+            );
             if (!tpl) return;
             const buka = document.getElementById('wizKegPendahuluan');
             const inti = document.getElementById('wizKegInti');
@@ -1916,7 +2111,7 @@
             if (buka && !buka.value.trim()) buka.value = tpl.pembukaan;
             if (inti) inti.value = tpl.inti;
             if (tutup && !tutup.value.trim()) tutup.value = tpl.penutup;
-            if (!silent) notify('success', 'Template sintaks model pembelajaran otomatis diisi ke Langkah 4 (Kegiatan).');
+            if (!silent) notify('success', 'Template sintaks model & metode pembelajaran otomatis diisi ke Langkah 4 (Kegiatan).');
         },
 
         recalcWizDuration(autoSplit) {

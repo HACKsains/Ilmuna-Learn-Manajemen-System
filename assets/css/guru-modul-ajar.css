@@ -1496,3 +1496,79 @@
         padding-left: 0;
     }
 }
+
+/* ===== PEDAGOGICAL CATALOG TOOLBAR & SINTAKS PREVIEW (STEP 2 WIZARD) ===== */
+.ma-ped-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+    flex-wrap: wrap;
+}
+.ma-ped-toolbar .ma-input {
+    flex: 1;
+    min-width: 200px;
+}
+.ma-check-grid--scroll {
+    max-height: 270px;
+    overflow-y: auto;
+    padding: 4px 4px 4px 2px;
+    border: 1px solid #E2E8F0;
+    border-radius: 12px;
+    background: #F8FAFC;
+}
+.ma-sintaks-preview {
+    margin-top: 10px;
+    border: 1px solid #BAE6FD;
+    background: linear-gradient(135deg, #F0FDFA 0%, #F8FAFC 100%);
+    border-radius: 12px;
+    padding: 12px 14px;
+    max-height: 240px;
+    overflow-y: auto;
+}
+.ma-sintaks-preview__head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 800;
+    color: #0D7A87;
+    text-transform: uppercase;
+    letter-spacing: 0.35px;
+    margin-bottom: 8px;
+}
+.ma-sintaks-preview__item {
+    background: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    border-radius: 10px;
+    padding: 10px 12px;
+    margin-bottom: 8px;
+}
+.ma-sintaks-preview__item:last-child {
+    margin-bottom: 0;
+}
+.ma-sintaks-preview__title {
+    font-size: 13px;
+    font-weight: 800;
+    color: #1D3B5E;
+    margin-bottom: 6px;
+}
+.ma-sintaks-ol {
+    margin: 0;
+    padding-left: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 12.2px;
+    color: #1E293B;
+}
+.ma-sintaks-sub {
+    font-size: 11.8px;
+    color: #475569;
+    line-height: 1.5;
+    margin-top: 2px;
+}
+.ma-sintaks-sub span {
+    font-weight: 700;
+    color: #1D3B5E;
+}

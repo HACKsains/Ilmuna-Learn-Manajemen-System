@@ -28,6 +28,7 @@ require_once __DIR__ . '/../../config.php';
 require_once __DIR__ . '/../../auth.php';
 require_once __DIR__ . '/../../database.php';
 require_once __DIR__ . '/../../includes/mapel-sync-helper.php';
+require_once __DIR__ . '/../../includes/pedagogical-catalog-seeder.php';
 require_once __DIR__ . '/../../includes/academic-sync-engine.php';
 
 requireRole(['guru', 'admin']);
@@ -850,12 +851,22 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
                 ];
             }
 
-            // Master Model Pembelajaran + Sintaks
+            // Pastikan katalog pedagogis lengkap (30 Model + Sintaks terdeduplikasi + 36 Metode)
+            if (function_exists('ilmuna_ensure_pedagogical_catalog')) {
+                try { ilmuna_ensure_pedagogical_catalog($pdo); } catch (Throwable $ignore) {}
+            }
+
+            // Master Model Pembelajaran + Sintaks (anti-duplikat per tahap_ke)
             $models = $pdo->query("SELECT id, nama_model, slug, kategori, deskripsi, sintaks FROM model_pembelajaran ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
-            $sintaksRows = $pdo->query("SELECT id, id_model_pembelajaran, tahap_ke, nama_fase, aktivitas_guru, aktivitas_siswa FROM sintaks_model_pembelajaran ORDER BY id_model_pembelajaran ASC, tahap_ke ASC")->fetchAll(PDO::FETCH_ASSOC);
+            $sintaksRows = $pdo->query("SELECT id, id_model_pembelajaran, tahap_ke, nama_fase, aktivitas_guru, aktivitas_siswa FROM sintaks_model_pembelajaran ORDER BY id_model_pembelajaran ASC, tahap_ke ASC, id ASC")->fetchAll(PDO::FETCH_ASSOC);
             $sintaksByModel = [];
+            $seenTahap = [];
             foreach ($sintaksRows as $sr) {
-                $sintaksByModel[(int)$sr['id_model_pembelajaran']][] = $sr;
+                $midKey = (int)$sr['id_model_pembelajaran'];
+                $tKey   = (int)$sr['tahap_ke'];
+                if (isset($seenTahap[$midKey][$tKey])) continue;
+                $seenTahap[$midKey][$tKey] = true;
+                $sintaksByModel[$midKey][] = $sr;
             }
             foreach ($models as &$m) {
                 $m['id'] = (int)$m['id'];
@@ -3003,16 +3014,29 @@ include BASE_PATH . '/includes/sidebar.php';
                         </div>
                         <div class="ma-field ma-field--full">
                             <div class="ma-label-row">
-                                <label class="ma-label">Model Pembelajaran (Otomatis Memuat Sintaks ke Kegiatan Inti)</label>
+                                <label class="ma-label">Model Pembelajaran (Otomatis Memuat Sintaks ke Kegiatan Inti) <span class="ma-tag ma-tag--teal" id="wizModelCount" style="margin-left:6px;">0 Model</span></label>
                                 <button type="button" class="ma-expand-btn" onclick="MA.applySintaksToWizard()">
                                     <iconify-icon icon="solar:magic-stick-3-bold"></iconify-icon> Terapkan Sintaks ke Kegiatan
                                 </button>
                             </div>
-                            <div class="ma-check-grid" id="wizModelGrid"></div>
+                            <div class="ma-ped-toolbar">
+                                <input type="text" class="ma-input" id="wizModelSearch" placeholder="Cari model pembelajaran atau tahap sintaks (mis. Deep Learning, TPS, 5E, PAI)..." oninput="MA.renderWizardModelGrid()">
+                                <select class="ma-select" id="wizModelCatFilter" onchange="MA.renderWizardModelGrid()" style="max-width:220px;">
+                                    <option value="">Semua Kategori Model</option>
+                                </select>
+                            </div>
+                            <div class="ma-check-grid ma-check-grid--scroll" id="wizModelGrid"></div>
+                            <div class="ma-sintaks-preview" id="wizSintaksPreview" style="display:none;"></div>
                         </div>
                         <div class="ma-field ma-field--full">
-                            <label class="ma-label">Metode Pembelajaran</label>
-                            <div class="ma-check-grid" id="wizMetodeGrid"></div>
+                            <div class="ma-label-row">
+                                <label class="ma-label">Metode Pembelajaran <span class="ma-tag ma-tag--navy" id="wizMetodeCount" style="margin-left:6px;">0 Metode</span></label>
+                            </div>
+                            <div class="ma-ped-toolbar">
+                                <input type="text" class="ma-input" id="wizMetodeSearch" placeholder="Cari metode pembelajaran (mis. Talaqqi, Gallery Walk, Snowball, Studi Kasus, Debat)..." oninput="MA.renderWizardMetodeGrid()">
+                            </div>
+                            <div class="ma-check-grid ma-check-grid--scroll" id="wizMetodeGrid"></div>
+                            <div class="ma-sintaks-preview" id="wizMetodePreview" style="display:none;"></div>
                         </div>
                         <div class="ma-field">
                             <label class="ma-label">Media &amp; Sarana Pembelajaran</label>
