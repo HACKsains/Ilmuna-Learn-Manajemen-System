@@ -2102,17 +2102,39 @@
             }
         },
 
-        openQuickTpFromWizard() {
+        async openQuickTpFromWizard() {
             if (!this.state.wizCpList.length) {
                 notify('warning', 'Belum ada CP dari Admin Kurikulum untuk mata pelajaran ini.');
                 return;
             }
             this.state.quickReturnToWizard = true;
             const preCp = this.state.wizSelectedCpId || this.state.wizCpList[0].id;
-            this.state.tpCpOptions = this.state.wizCpList.map(function (c) {
-                return Object.assign({ nama_kelas: '', nama_mata_pelajaran: '' }, c);
-            });
-            this.openTpModal(null, preCp);
+            const kmpMap = {};
+            (this.state.kmpList || []).forEach(function (k) { kmpMap[Number(k.id_kmp)] = k; });
+            try {
+                const resAll = await apiGet('list_tp', { id_kmp: '', id_cp: '', q: '' });
+                const allOpts = (resAll && resAll.data && resAll.data.cp_options) ? resAll.data.cp_options : [];
+                if (allOpts.length) {
+                    this.state.tpCpOptions = allOpts;
+                } else {
+                    this.state.tpCpOptions = this.state.wizCpList.map(function (c) {
+                        const km = kmpMap[Number(c.id_kelas_mata_pelajaran)] || {};
+                        return Object.assign({
+                            nama_kelas: c.nama_kelas || km.nama_kelas || '',
+                            nama_mata_pelajaran: c.nama_mata_pelajaran || km.nama_mata_pelajaran || ''
+                        }, c);
+                    });
+                }
+            } catch (e) {
+                this.state.tpCpOptions = this.state.wizCpList.map(function (c) {
+                    const km = kmpMap[Number(c.id_kelas_mata_pelajaran)] || {};
+                    return Object.assign({
+                        nama_kelas: c.nama_kelas || km.nama_kelas || '',
+                        nama_mata_pelajaran: c.nama_mata_pelajaran || km.nama_mata_pelajaran || ''
+                    }, c);
+                });
+            }
+            await this.openTpModal(null, preCp);
         },
 
         /* ======================================================================
@@ -2466,7 +2488,7 @@
                     '</div>' +
                     (t.materi_pokok ? '<div style="font-weight:800;font-size:14px;color:#0F1D2F;margin-bottom:4px;">Materi Pokok: ' + esc(t.materi_pokok) + '</div>' : '') +
                     '<p class="ma-cur-card__text">' + nl2brEsc(t.tp) + '</p>' +
-                    '<div style="font-size:11.5px;color:#64748B;background:#F8FAFC;padding:7px 10px;border-radius:8px;border:1px solid #E2E8F0;margin-bottom:8px;"><strong>CP Induk:</strong> ' + esc((t.cp_text || '').slice(0, 180)) + ((t.cp_text || '').length > 180 ? '...' : '') + '</div>' +
+                    '<div style="font-size:12px;color:#334155;background:#F8FAFC;padding:9px 12px;border-radius:9px;border:1px solid #E2E8F0;margin-bottom:8px;line-height:1.55;white-space:normal;word-break:break-word;"><strong>CP Induk:</strong> ' + nl2brEsc(t.cp_text || '-') + '</div>' +
                     '<div class="ma-form-grid">' +
                         '<div class="ma-nested-box">' +
                             '<div class="ma-nested-title"><span><iconify-icon icon="solar:routing-2-bold"></iconify-icon> Alur Tujuan Pembelajaran (ATP)</span><button type="button" class="ma-expand-btn" onclick="MA.openSubTpModal(\'atp\',' + t.id + ')">+ Tambah ATP</button></div>' +
@@ -2490,18 +2512,89 @@
             this.openCreateWizard(tpRow.id_kelas_mata_pelajaran, tpRow);
         },
 
-        openTpModal(editRow, forceCpId) {
+        renderTpCpPicker(filterText) {
+            const box = document.getElementById('tpFormCpPicker');
+            const cntEl = document.getElementById('tpFormCpCount');
+            const cpInput = document.getElementById('tpFormCp');
+            if (!box || !cpInput) return;
+
+            const selectedId = parseInt(cpInput.value, 10) || 0;
+            const allList = this.state.tpCpOptions || [];
+            const q = String(filterText || '').trim().toLowerCase();
+            const list = allList.filter(function (c) {
+                if (!q) return true;
+                const hay = (
+                    (c.nama_mata_pelajaran || '') + ' ' +
+                    (c.nama_kelas || '') + ' ' +
+                    (c.nama_elemen || '') + ' ' +
+                    (c.fase || '') + ' ' +
+                    (c.cp || '')
+                ).toLowerCase();
+                return hay.indexOf(q) !== -1;
+            });
+
+            if (cntEl) {
+                cntEl.textContent = q
+                    ? (list.length + ' dari ' + allList.length + ' CP')
+                    : (allList.length + ' CP Tersedia');
+            }
+
+            if (!list.length) {
+                box.innerHTML = '<div class="ma-cp-picker-empty">Tidak ada Capaian Pembelajaran (CP) yang cocok dengan pencarian "' + esc(q) + '".</div>';
+                return;
+            }
+
+            box.innerHTML = list.map(function (c, idx) {
+                const isSel = Number(c.id) === selectedId;
+                return '<div class="ma-cp-option-card' + (isSel ? ' is-selected' : '') + '" data-cp-id="' + c.id + '" onclick="MA.selectTpCp(' + c.id + ')" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();MA.selectTpCp(' + c.id + ');}" role="radio" aria-checked="' + (isSel ? 'true' : 'false') + '" tabindex="0">' +
+                    '<div class="ma-cp-option-head">' +
+                        '<div class="ma-cp-option-radio">' + (isSel ? '<iconify-icon icon="solar:check-circle-bold"></iconify-icon>' : '<span class="ma-cp-option-num">' + (idx + 1) + '</span>') + '</div>' +
+                        '<div class="ma-cp-option-badges">' +
+                            (c.nama_mata_pelajaran ? '<span class="ma-tag ma-tag--navy">' + esc(c.nama_mata_pelajaran) + '</span>' : '') +
+                            (c.nama_kelas ? '<span class="ma-tag ma-tag--teal">' + esc(c.nama_kelas) + '</span>' : '') +
+                            (c.nama_elemen ? '<span class="ma-tag ma-tag--gold">' + esc(c.nama_elemen) + '</span>' : '') +
+                            (c.fase ? '<span class="ma-tag">' + esc(c.fase) + '</span>' : '') +
+                        '</div>' +
+                    '</div>' +
+                    '<div class="ma-cp-option-text">' + nl2brEsc(c.cp || '-') + '</div>' +
+                '</div>';
+            }).join('');
+        },
+
+        selectTpCp(cpId) {
+            const cpInput = document.getElementById('tpFormCp');
+            if (!cpInput) return;
+            cpInput.value = String(cpId || '');
+            const searchEl = document.getElementById('tpFormCpSearch');
+            this.renderTpCpPicker(searchEl ? searchEl.value : '');
+        },
+
+        async openTpModal(editRow, forceCpId) {
             if (!CFG.canManageTp) return;
-            const cpSel = document.getElementById('tpFormCp');
+            const cpInput = document.getElementById('tpFormCp');
+            if (!this.state.tpCpOptions.length) {
+                try {
+                    const res = await apiGet('list_tp', { id_kmp: '', id_cp: '', q: '' });
+                    this.state.tpCpOptions = (res && res.data && res.data.cp_options) ? res.data.cp_options : [];
+                } catch (err) {
+                    notify('error', err.message || 'Gagal memuat daftar CP.');
+                    return;
+                }
+            }
             if (!this.state.tpCpOptions.length) {
                 notify('warning', 'Belum ada Capaian Pembelajaran (CP) dari Admin Kurikulum untuk mata pelajaran Anda.');
                 return;
             }
-            cpSel.innerHTML = this.state.tpCpOptions.map(function (c) {
-                const label = (c.nama_mata_pelajaran ? c.nama_mata_pelajaran + ' (' + c.nama_kelas + ') • ' : '') +
-                    (c.nama_elemen ? '[' + c.nama_elemen + '] ' : '') + (c.cp || '').slice(0, 80);
-                return '<option value="' + c.id + '">' + esc(label) + '</option>';
-            }).join('');
+
+            let targetCpId = 0;
+            if (editRow && editRow.id_cp) targetCpId = Number(editRow.id_cp);
+            else if (forceCpId) targetCpId = Number(forceCpId);
+            else targetCpId = Number(this.state.tpCpOptions[0].id);
+
+            cpInput.value = targetCpId > 0 ? String(targetCpId) : '';
+            const searchEl = document.getElementById('tpFormCpSearch');
+            if (searchEl) searchEl.value = '';
+            this.renderTpCpPicker('');
 
             document.getElementById('tpFormId').value = editRow ? editRow.id : '0';
             document.getElementById('tpModalTitle').textContent = editRow ? 'Edit Tujuan Pembelajaran (TP)' : 'Buat Tujuan Pembelajaran (TP)';
@@ -2514,9 +2607,13 @@
             document.getElementById('tpInitAtpWrap').style.display = editRow ? 'none' : 'flex';
             document.getElementById('tpInitItpWrap').style.display = editRow ? 'none' : 'flex';
 
-            if (editRow && editRow.id_cp) cpSel.value = String(editRow.id_cp);
-            else if (forceCpId) cpSel.value = String(forceCpId);
             openIlmunaModal('modalTpForm');
+            setTimeout(function () {
+                const activeCard = document.querySelector('#tpFormCpPicker .ma-cp-option-card.is-selected');
+                if (activeCard && typeof activeCard.scrollIntoView === 'function') {
+                    activeCard.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+                }
+            }, 80);
         },
 
         editTpById(id) {
@@ -2526,10 +2623,15 @@
 
         async submitTp(ev) {
             ev.preventDefault();
+            const chosenCpId = parseInt(document.getElementById('tpFormCp').value, 10) || 0;
+            if (chosenCpId <= 0) {
+                notify('warning', 'Pilih Capaian Pembelajaran (CP) Induk terlebih dahulu.');
+                return;
+            }
             try {
                 const res = await apiPost('save_tp', {
                     id: parseInt(document.getElementById('tpFormId').value, 10) || 0,
-                    id_cp: parseInt(document.getElementById('tpFormCp').value, 10),
+                    id_cp: chosenCpId,
                     kode_tp: document.getElementById('tpFormKode').value.trim(),
                     alokasi_jam: parseInt(document.getElementById('tpFormJp').value, 10) || 4,
                     materi_pokok: document.getElementById('tpFormMateri').value.trim(),

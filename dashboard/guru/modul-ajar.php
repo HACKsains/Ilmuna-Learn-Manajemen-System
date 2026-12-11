@@ -1639,13 +1639,8 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
             $inKmpSql = implode(',', array_map('intval', $allowedKmpIds));
             $inMapelSql = !empty($allowedMapelIds) ? implode(',', array_map('intval', $allowedMapelIds)) : '0';
 
-            $cpOptWhere = ["(c.id_kelas_mata_pelajaran IN ($inKmpSql) OR kmp.id_mata_pelajaran IN ($inMapelSql))"];
-            $cpOptParams = [];
-            if ($filterKmp > 0 && isset($kmpById[$filterKmp])) {
-                $cpOptWhere[] = "(c.id_kelas_mata_pelajaran = ? OR kmp.id_mata_pelajaran = ?)";
-                $cpOptParams[] = $filterKmp;
-                $cpOptParams[] = (int)$kmpById[$filterKmp]['id_mata_pelajaran'];
-            }
+            // Selalu kembalikan SEMUA CP yang dapat diakses guru (tanpa terpotong filter rombel)
+            // agar saat membuat/mengedit TP, seluruh CP Induk tampil lengkap.
             $cpOptStmt = $pdo->prepare("
                 SELECT c.id, c.id_kelas_mata_pelajaran, c.cp, e.nama_elemen, e.fase, k.nama_kelas, mp.nama_mata_pelajaran
                 FROM cp c
@@ -1653,10 +1648,10 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
                 JOIN kelas_mata_pelajaran kmp ON c.id_kelas_mata_pelajaran = kmp.id
                 JOIN kelas k ON kmp.id_kelas = k.id
                 JOIN mata_pelajaran mp ON kmp.id_mata_pelajaran = mp.id
-                WHERE " . implode(' AND ', $cpOptWhere) . "
+                WHERE (c.id_kelas_mata_pelajaran IN ($inKmpSql) OR kmp.id_mata_pelajaran IN ($inMapelSql))
                 ORDER BY mp.nama_mata_pelajaran ASC, k.nama_kelas ASC, c.id ASC
             ");
-            $cpOptStmt->execute($cpOptParams);
+            $cpOptStmt->execute();
             $cpOptions = $cpOptStmt->fetchAll(PDO::FETCH_ASSOC);
 
             $tpWhere = ["(c.id_kelas_mata_pelajaran IN ($inKmpSql) OR kmp.id_mata_pelajaran IN ($inMapelSql))"];
@@ -3328,7 +3323,7 @@ include BASE_PATH . '/includes/sidebar.php';
      ========================================================================== -->
 <?php if ($canManageTp): ?>
 <div class="ilm-modal-backdrop" id="modalTpForm" aria-hidden="true">
-    <div class="ilm-modal-dialog" style="max-width:700px;">
+    <div class="ilm-modal-dialog" style="max-width:780px;">
         <div class="ilm-modal-header">
             <div class="ilm-modal-header__brand">
                 <div class="ilm-modal-header__icon">
@@ -3348,8 +3343,13 @@ include BASE_PATH . '/includes/sidebar.php';
                 <input type="hidden" id="tpFormId" value="0">
                 <div class="ma-form-grid">
                     <div class="ma-field ma-field--full">
-                        <label class="ma-label">Pilih Capaian Pembelajaran (CP) Induk <span class="req">*</span></label>
-                        <select class="ma-select" id="tpFormCp" required></select>
+                        <div class="ma-cp-picker-head">
+                            <label class="ma-label" style="margin:0;">Pilih Capaian Pembelajaran (CP) Induk <span class="req">*</span></label>
+                            <span class="ma-tag ma-tag--teal" id="tpFormCpCount">0 CP</span>
+                        </div>
+                        <input type="hidden" id="tpFormCp" value="" required>
+                        <input type="text" class="ma-input" id="tpFormCpSearch" placeholder="Cari teks CP, elemen, mapel, atau rombel kelas..." oninput="MA.renderTpCpPicker(this.value)" style="margin-bottom:8px;">
+                        <div class="ma-cp-picker-list" id="tpFormCpPicker"></div>
                     </div>
                     <div class="ma-field">
                         <label class="ma-label">Kode TP (Otomatis jika kosong)</label>
