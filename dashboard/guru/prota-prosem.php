@@ -27,6 +27,7 @@ date_default_timezone_set('Asia/Jakarta');
 require_once __DIR__ . '/../../config.php';
 require_once __DIR__ . '/../../auth.php';
 require_once __DIR__ . '/../../database.php';
+require_once __DIR__ . '/../../includes/mapel-sync-helper.php';
 require_once __DIR__ . '/../../includes/academic-sync-engine.php';
 
 requireRole('guru');
@@ -107,9 +108,7 @@ if (isset($_GET['action']) && in_array($_GET['action'], ['print_prota', 'print_p
     $guruNama = ($namaGuruLogged !== 'Dewan Guru') ? $namaGuruLogged : $kmpData['nama_guru'];
     $nipGuru = ($currentGuru && !empty($currentGuru['nip'])) ? 'NIP. ' . $currentGuru['nip'] : ($kmpData['nip_guru'] !== '-' ? 'NIP. ' . $kmpData['nip_guru'] : '-');
 
-    $fase = 'Fase F';
-    if (preg_match('/\b(10|x)\b/i', $kmpData['nama_kelas'])) $fase = 'Fase E';
-    elseif (preg_match('/\b(7|8|9|vii|viii|ix)\b/i', $kmpData['nama_kelas'])) $fase = 'Fase D';
+    $fase = ilmuna_detect_fase((string)($kmpData['nama_kelas'] ?? ''), 'Fase E');
 
     if ($action === 'print_prota') {
         // Fetch prota
@@ -1036,15 +1035,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $kmpInfoStmt->execute([$idKmp]);
             $kmpInfo = $kmpInfoStmt->fetch(PDO::FETCH_ASSOC);
 
-            // Deteksi Fase dari Nama Kelas (Merdeka)
-            $faseDefault = 'Fase F';
-            if ($kmpInfo) {
-                if (preg_match('/\b(10|x)\b/i', $kmpInfo['nama_kelas'])) {
-                    $faseDefault = 'Fase E';
-                } elseif (preg_match('/\b(7|8|9|vii|viii|ix)\b/i', $kmpInfo['nama_kelas'])) {
-                    $faseDefault = 'Fase D';
-                }
-            }
+            // Deteksi Fase dari Nama Kelas (Kurikulum Merdeka Kemendikdasmen)
+            $faseDefault = ilmuna_detect_fase((string)($kmpInfo['nama_kelas'] ?? ''), 'Fase E');
 
             // Ambil Data Rincian Pekan Efektif (RPE)
             $peStmt = $pdo->prepare("
@@ -1386,9 +1378,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         if ($action === 'generate_prota_otomatis') {
             $idKmp = (int)($_POST['id_kmp'] ?? 0);
             $tahun = trim((string)($_POST['tahun_pelajaran'] ?? '2026/2027'));
-            $fase = trim((string)($_POST['fase'] ?? 'Fase F'));
+            $fase = trim((string)($_POST['fase'] ?? ''));
 
             if ($idKmp <= 0) throw new Exception("Pilih rombel dan mata pelajaran.");
+
+            if ($fase === '') {
+                $stKls = $pdo->prepare("SELECT k.nama_kelas FROM kelas_mata_pelajaran kmp JOIN kelas k ON kmp.id_kelas = k.id WHERE kmp.id = ? LIMIT 1");
+                $stKls->execute([$idKmp]);
+                $fase = ilmuna_detect_fase((string)($stKls->fetchColumn() ?: ''), 'Fase E');
+            }
 
             $pdo->beginTransaction();
 
@@ -1674,8 +1672,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $pStmt->execute([$idKmp, $tahun]);
                 $idProta = $pStmt->fetchColumn();
                 if (!$idProta) {
-                    $ins = $pdo->prepare("INSERT INTO prota (id_kelas_mata_pelajaran, id_guru, tahun_pelajaran, fase, total_jtm_ganjil, total_jtm_genap, total_jtm_tahunan, status) VALUES (?, ?, ?, 'Fase F', 0, 0, 0, 'Approved')");
-                    $ins->execute([$idKmp, ($idUserLogged > 0 ? $idUserLogged : null), $tahun]);
+                    $stKlsP = $pdo->prepare("SELECT k.nama_kelas FROM kelas_mata_pelajaran kmp JOIN kelas k ON kmp.id_kelas = k.id WHERE kmp.id = ? LIMIT 1");
+                    $stKlsP->execute([$idKmp]);
+                    $detectedFase = ilmuna_detect_fase((string)($stKlsP->fetchColumn() ?: ''), 'Fase E');
+                    $ins = $pdo->prepare("INSERT INTO prota (id_kelas_mata_pelajaran, id_guru, tahun_pelajaran, fase, total_jtm_ganjil, total_jtm_genap, total_jtm_tahunan, status) VALUES (?, ?, ?, ?, 0, 0, 0, 'Approved')");
+                    $ins->execute([$idKmp, ($idUserLogged > 0 ? $idUserLogged : null), $tahun, $detectedFase]);
                     $idProta = $pdo->lastInsertId();
                 }
             }
@@ -3855,6 +3856,7 @@ document.addEventListener('DOMContentLoaded', function() {
             state.master_tp = d.master_tp || [];
             state.master_modul = d.master_modul || [];
             state.perhitungan_alokasi = d.perhitungan_alokasi || null;
+            state.fase_default = d.fase_default || 'Fase E';
 
             if (d.alokasi_mengajar) {
                 state.hari_mengajar = d.alokasi_mengajar.hari || 'Senin';
@@ -3895,7 +3897,7 @@ document.addEventListener('DOMContentLoaded', function() {
     function renderProtaView(d) {
         var p = d.prota;
         var elBadgeFase = document.getElementById('badgeProtaFase');
-        if (elBadgeFase) elBadgeFase.textContent = p ? p.fase : (d.fase_default || 'Fase F');
+        if (elBadgeFase) elBadgeFase.textContent = p ? p.fase : (d.fase_default || 'Fase E');
         
         var elBadgeJtm = document.getElementById('badgeProtaTotalJtm');
         if (elBadgeJtm) elBadgeJtm.textContent = 'Total: ' + (p ? p.total_jtm_tahunan : 0) + ' JP';
@@ -4894,7 +4896,7 @@ document.addEventListener('DOMContentLoaded', function() {
             fd.append('action', 'generate_prota_otomatis');
             fd.append('id_kmp', state.id_kmp);
             fd.append('tahun_pelajaran', state.tahun);
-            fd.append('fase', state.prota ? state.prota.fase : 'Fase F');
+            fd.append('fase', state.prota ? state.prota.fase : (state.fase_default || 'Fase E'));
 
             var res = await fetch('', { method: 'POST', body: fd });
             var j = await res.json();

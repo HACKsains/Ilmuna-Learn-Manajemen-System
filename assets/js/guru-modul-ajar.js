@@ -402,6 +402,7 @@
                 this.state.defaultSem = d.default_sem || 'Ganjil';
                 this.state.uniqueGrades = d.unique_grades || [];
                 this.state.counts = d.counts || { cp: 0, tp: 0, modul: 0 };
+                this.state.emptyReason = d.empty_reason || '';
 
                 this.updateTabCounters();
                 this.populateGlobalDropdowns();
@@ -572,9 +573,11 @@
             }).filter(function (s) { return s.classes.length > 0; });
 
             if (!filtered.length) {
-                const emptyText = CFG.activeRole === 'guru'
-                    ? 'Belum ada Mata Pelajaran & Rombel yang dipetakan untuk akun Guru Anda. Hubungi Admin Kurikulum untuk penugasan mapel.'
-                    : 'Belum ada data Mata Pelajaran & Rombel yang sesuai dengan filter.';
+                const emptyText = (!this.state.subjects.length && this.state.emptyReason)
+                    ? esc(this.state.emptyReason)
+                    : (CFG.activeRole === 'guru'
+                        ? 'Belum ada Mata Pelajaran & Rombel yang dipetakan untuk akun Guru Anda. Hubungi Admin Kurikulum untuk penugasan mapel.'
+                        : 'Belum ada data Mata Pelajaran & Rombel yang sesuai dengan filter.');
                 container.innerHTML =
                     '<div class="ma-empty-state">' +
                         '<div class="ma-empty-icon"><iconify-icon icon="solar:book-bookmark-bold"></iconify-icon></div>' +

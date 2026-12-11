@@ -3619,12 +3619,12 @@ loadCentralTemplates(['modal', 'calendar', 'table']);
                     <div class="ilmuna-form-field" style="flex: 1;">
                         <label>Fase</label>
                         <select id="elemenFase" class="ilmuna-input">
-                            <option value="Fase E">Fase E (Kelas 10)</option>
-                            <option value="Fase F">Fase F (Kelas 11-12)</option>
-                            <option value="Fase D">Fase D (SMP/MTs)</option>
-                            <option value="Fase A">Fase A (SD Kelas 1-2)</option>
-                            <option value="Fase B">Fase B (SD Kelas 3-4)</option>
-                            <option value="Fase C">Fase C (SD Kelas 5-6)</option>
+                            <option value="Fase E">Fase E — Kelas 10 (SMA/MA/SMK/MAK/Paket C)</option>
+                            <option value="Fase F">Fase F — Kelas 11–12 SMA/MA/SMK/MAK/Paket C (s.d. Kelas 13 SMK 4 Tahun)</option>
+                            <option value="Fase D">Fase D — Kelas 7–9 (SMP/MTs/Paket B)</option>
+                            <option value="Fase A">Fase A — Kelas 1–2 (SD/MI/Paket A)</option>
+                            <option value="Fase B">Fase B — Kelas 3–4 (SD/MI/Paket A)</option>
+                            <option value="Fase C">Fase C — Kelas 5–6 (SD/MI/Paket A)</option>
                         </select>
                     </div>
                 </div>

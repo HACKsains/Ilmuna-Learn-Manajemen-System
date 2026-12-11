@@ -1682,6 +1682,9 @@ if ($action === 'import_excel') {
         }
     }
 
+    // Backfill otomatis relasi kelas_mata_pelajaran yang masih NULL untuk mapel yang kini sudah punya guru pengampu
+    ilmuna_sync_kmp_guru_assignments($pdo);
+
     echo json_encode([
         'success' => true,
         'data' => [

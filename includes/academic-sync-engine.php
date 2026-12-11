@@ -53,6 +53,22 @@ if (!function_exists('ilmuna_resolve_logged_guru')) {
         if (empty($currentUser) || empty($currentUser['id'])) return $empty;
 
         $userId = (int)$currentUser['id'];
+
+        static $kmpSyncDone = false;
+        if (!$kmpSyncDone) {
+            $kmpSyncDone = true;
+            if (!function_exists('ilmuna_sync_kmp_guru_assignments')) {
+                $hp = __DIR__ . '/mapel-sync-helper.php';
+                if (file_exists($hp)) require_once $hp;
+            }
+            if (function_exists('ilmuna_sync_mapel_to_mata_pelajaran')) {
+                try { ilmuna_sync_mapel_to_mata_pelajaran($pdo); } catch (Throwable $ignore) {}
+            }
+            if (function_exists('ilmuna_sync_kmp_guru_assignments')) {
+                try { ilmuna_sync_kmp_guru_assignments($pdo); } catch (Throwable $ignore) {}
+            }
+        }
+
         $uRow = null;
         try {
             $stU = $pdo->prepare("SELECT id, username, email, email_google, full_name, phone, nisn_nip FROM users WHERE id = ? LIMIT 1");
@@ -77,7 +93,15 @@ if (!function_exists('ilmuna_resolve_logged_guru')) {
         try {
             $allGuru = $pdo->query("
                 SELECT g.*,
-                       (SELECT COUNT(*) FROM kelas_mata_pelajaran kmp JOIN guru_mata_pelajaran gmp ON kmp.id_guru_mata_pelajaran = gmp.id WHERE gmp.id_guru = g.id) AS kmp_count,
+                       (SELECT COUNT(DISTINCT kmp.id)
+                        FROM kelas_mata_pelajaran kmp
+                        LEFT JOIN guru_mata_pelajaran gmp ON kmp.id_guru_mata_pelajaran = gmp.id
+                        WHERE gmp.id_guru = g.id
+                           OR (kmp.id_guru_mata_pelajaran IS NULL AND EXISTS (
+                               SELECT 1 FROM guru_mata_pelajaran gmp3
+                               WHERE gmp3.id_mata_pelajaran = kmp.id_mata_pelajaran
+                                 AND gmp3.id_guru = g.id
+                           ))) AS kmp_count,
                        (SELECT COUNT(*) FROM guru_mata_pelajaran gmp2 WHERE gmp2.id_guru = g.id) AS gmp_count
                 FROM guru g
                 ORDER BY g.id ASC
@@ -100,7 +124,17 @@ if (!function_exists('ilmuna_resolve_logged_guru')) {
             if ($uPhone !== '' && $gPhone !== '' && $gPhone === $uPhone) {
                 $score = max($score, 85);
             }
-            $gNip = trim((string)($g['nip'] ?? ''));
+            $gNip   = trim((string)($g['nip'] ?? ''));
+            $gNuptk = trim((string)($g['nuptk'] ?? ''));
+            $gKode  = strtolower(trim((string)($g['kode_guru'] ?? '')));
+            if ($uUserNorm !== '' && strlen($uUserNorm) >= 4) {
+                if (($gNip !== '' && $gNip !== '-' && strtolower($gNip) === $uUserNorm)
+                    || ($gNuptk !== '' && $gNuptk !== '-' && strtolower($gNuptk) === $uUserNorm)
+                    || ($gKode !== '' && $gKode === $uUserNorm)
+                ) {
+                    $score = max($score, 82);
+                }
+            }
             if ($uNip !== '' && $gNip !== '' && $gNip !== '-' && $gNip === $uNip) {
                 $score = max($score, 80);
             }
@@ -158,6 +192,93 @@ if (!function_exists('ilmuna_resolve_logged_guru')) {
             'id_guru'  => (int)$primary['id'],
             'guru_ids' => $guruIds,
         ];
+    }
+}
+
+if (!function_exists('ilmuna_get_guru_accessible_kmp_ids')) {
+    /**
+     * Mengembalikan daftar ID `kelas_mata_pelajaran` yang sah diakses oleh guru:
+     * 1. Terpetakan langsung via `kmp.id_guru_mata_pelajaran -> gmp.id_guru IN ($guruIds)`
+     * 2. Rombel yang mapel-nya diampu guru di `guru_mata_pelajaran` & `kmp.id_guru_mata_pelajaran IS NULL`
+     *    (terjadi saat Admin menambahkan kelas sebelum memetakan guru; tetap menjaga privasi bila
+     *    rombel sudah ditetapkan ke guru lain!)
+     * 3. Terjadwal langsung pada `jadwal_mingguan.id_guru IN ($guruIds)`
+     * 4. Sudah memiliki `modul_ajar` buatan user guru tersebut (`modul_ajar.id_guru = $idUserLogged`)
+     * Sebelum query, otomatis melakukan sinkronisasi `mapel` & backfill `id_guru_mata_pelajaran`
+     * untuk mapel dengan guru pengampu tunggal.
+     */
+    function ilmuna_get_guru_accessible_kmp_ids($pdo, array $guruIds, int $idUserLogged = 0): array {
+        $cleanGuruIds = array_values(array_unique(array_filter(array_map('intval', $guruIds))));
+        if (empty($cleanGuruIds) && $idUserLogged <= 0) {
+            return [];
+        }
+
+        if (!function_exists('ilmuna_sync_kmp_guru_assignments')) {
+            $helperPath = __DIR__ . '/mapel-sync-helper.php';
+            if (file_exists($helperPath)) {
+                require_once $helperPath;
+            }
+        }
+        if (function_exists('ilmuna_sync_mapel_to_mata_pelajaran')) {
+            try { ilmuna_sync_mapel_to_mata_pelajaran($pdo); } catch (Throwable $ignore) {}
+        }
+        if (function_exists('ilmuna_sync_kmp_guru_assignments')) {
+            try { ilmuna_sync_kmp_guru_assignments($pdo); } catch (Throwable $ignore) {}
+        }
+
+        $found = [];
+
+        if (!empty($cleanGuruIds)) {
+            $in = implode(',', array_fill(0, count($cleanGuruIds), '?'));
+
+            // 1 & 2: Direct KMP assignment OR unassigned KMP on a mapel taught by this guru
+            try {
+                $sql = "
+                    SELECT DISTINCT kmp.id
+                    FROM kelas_mata_pelajaran kmp
+                    LEFT JOIN guru_mata_pelajaran gmp ON kmp.id_guru_mata_pelajaran = gmp.id
+                    WHERE gmp.id_guru IN ($in)
+                       OR (
+                           kmp.id_guru_mata_pelajaran IS NULL
+                           AND EXISTS (
+                               SELECT 1
+                               FROM guru_mata_pelajaran gmp2
+                               WHERE gmp2.id_mata_pelajaran = kmp.id_mata_pelajaran
+                                 AND gmp2.id_guru IN ($in)
+                           )
+                       )
+                ";
+                $st = $pdo->prepare($sql);
+                $st->execute(array_merge($cleanGuruIds, $cleanGuruIds));
+                foreach ($st->fetchAll(PDO::FETCH_COLUMN) ?: [] as $kid) {
+                    $found[(int)$kid] = (int)$kid;
+                }
+            } catch (Throwable $ignore) {}
+
+            // 3: Scheduled directly in jadwal_mingguan
+            try {
+                $stJ = $pdo->prepare("SELECT DISTINCT id_kelas_mata_pelajaran FROM jadwal_mingguan WHERE id_guru IN ($in) AND id_kelas_mata_pelajaran > 0");
+                $stJ->execute($cleanGuruIds);
+                foreach ($stJ->fetchAll(PDO::FETCH_COLUMN) ?: [] as $kid) {
+                    $found[(int)$kid] = (int)$kid;
+                }
+            } catch (Throwable $ignore) {}
+        }
+
+        // 4: Existing modul_ajar authored by this logged-in user
+        if ($idUserLogged > 0) {
+            try {
+                $stM = $pdo->prepare("SELECT DISTINCT id_kelas_mata_pelajaran FROM modul_ajar WHERE id_guru = ? AND id_kelas_mata_pelajaran > 0");
+                $stM->execute([$idUserLogged]);
+                foreach ($stM->fetchAll(PDO::FETCH_COLUMN) ?: [] as $kid) {
+                    $found[(int)$kid] = (int)$kid;
+                }
+            } catch (Throwable $ignore) {}
+        }
+
+        $res = array_values($found);
+        sort($res);
+        return $res;
     }
 }
 

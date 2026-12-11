@@ -719,15 +719,9 @@ if ($action === 'export_excel') {
     $exportRows = [];
     $no = 1;
     foreach ($rows as $r) {
-        // Deteksi Fase / Tingkat
-        $tingkat = 'Rombel Umum';
-        if (preg_match('/XII/i', $r['nama_kelas']) || preg_match('/\b12\b/', $r['nama_kelas'])) {
-            $tingkat = 'Kelas XII (Fase F)';
-        } elseif (preg_match('/XI/i', $r['nama_kelas']) || preg_match('/\b11\b/', $r['nama_kelas'])) {
-            $tingkat = 'Kelas XI (Fase F)';
-        } elseif (preg_match('/X/i', $r['nama_kelas']) || preg_match('/\b10\b/', $r['nama_kelas'])) {
-            $tingkat = 'Kelas X (Fase E)';
-        }
+        // Deteksi Fase / Tingkat (Kurikulum Merdeka Kemendikdasmen: Fase A-F termasuk Kelas 13 SMK 4 Thn)
+        $faseInfo = ilmuna_detect_fase_info((string)($r['nama_kelas'] ?? ''));
+        $tingkat  = $faseInfo['label'] ?? 'Rombel Umum';
 
         // Ambil daftar mapel & guru pengampu kelas ini
         $stmtMapel->execute([$r['id']]);
@@ -975,6 +969,9 @@ if ($action === 'import_excel') {
             $stat['ok']++;
         }
     }
+
+    // Backfill otomatis id_guru_mata_pelajaran untuk KMP yang masih NULL dengan guru tunggal
+    ilmuna_sync_kmp_guru_assignments($pdo);
 
     echo json_encode([
         'success' => true,

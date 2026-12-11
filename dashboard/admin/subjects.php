@@ -343,7 +343,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             'success' => true,
             'data' => [
                 'kategori' => $kategori_list ?: ['PAI & Budi Pekerti', 'Al-Qur\'an & Hadits', 'Akidah Akhlak', 'Fiqih', 'Tarikh / SKI', 'Bahasa Arab'],
-                'tingkat'  => $tingkat_list ?: ['Semua', 'X', 'XI', 'XII']
+                'tingkat'  => $tingkat_list ?: ['Semua', 'X', 'XI', 'XII', 'XIII']
             ]
         ]);
         exit;
@@ -735,9 +735,10 @@ loadCentralTemplates(['modal', 'calendar', 'table']);
                 </label>
                 <select id="filterTingkat" class="ilmuna-select-sm">
                     <option value="">Semua Tingkat</option>
-                    <option value="X">Kelas X (Fase E)</option>
-                    <option value="XI">Kelas XI (Fase F)</option>
-                    <option value="XII">Kelas XII (Fase F)</option>
+                    <option value="X">Kelas X / 10 (Fase E)</option>
+                    <option value="XI">Kelas XI / 11 (Fase F)</option>
+                    <option value="XII">Kelas XII / 12 (Fase F)</option>
+                    <option value="XIII">Kelas XIII / 13 (Fase F — SMK 4 Thn)</option>
                     <option value="Semua">Semua Tingkat (Umum)</option>
                 </select>
             </div>
@@ -878,9 +879,10 @@ loadCentralTemplates(['modal', 'calendar', 'table']);
                     <label>Tingkat / Fase <span class="req">*</span></label>
                     <select name="tingkat" class="ilmuna-input">
                         <option value="Semua">Semua</option>
-                        <option value="X">Kelas X (Fase E)</option>
-                        <option value="XI">Kelas XI (Fase F)</option>
-                        <option value="XII">Kelas XII (Fase F)</option>
+                        <option value="X">Kelas X / 10 (Fase E)</option>
+                        <option value="XI">Kelas XI / 11 (Fase F)</option>
+                        <option value="XII">Kelas XII / 12 (Fase F)</option>
+                        <option value="XIII">Kelas XIII / 13 (Fase F — SMK 4 Thn)</option>
                     </select>
                 </div>
                 <div class="ilmuna-form-field">
@@ -1071,9 +1073,10 @@ loadCentralTemplates(['modal', 'calendar', 'table']);
                 <label>Tingkat / Fase Baru <span class="req">*</span></label>
                 <select id="inputBulkTingkat" class="ilmuna-input">
                     <option value="Semua">Semua Tingkat</option>
-                    <option value="X">Kelas X (Fase E)</option>
-                    <option value="XI">Kelas XI (Fase F)</option>
-                    <option value="XII">Kelas XII (Fase F)</option>
+                    <option value="X">Kelas X / 10 (Fase E)</option>
+                    <option value="XI">Kelas XI / 11 (Fase F)</option>
+                    <option value="XII">Kelas XII / 12 (Fase F)</option>
+                    <option value="XIII">Kelas XIII / 13 (Fase F — SMK 4 Thn)</option>
                 </select>
             </div>
         </div>
@@ -1344,8 +1347,8 @@ loadCentralTemplates(['modal', 'calendar', 'table']);
         html += '<td><span class="cell-pill cell-pill--' + (r.kategori_badge || 'teal') + '">' + escHtml(r.kategori || 'Umum') + '</span></td>';
 
         var t = r.tingkat || 'Semua';
-        var tBadge = (t === 'X') ? 'sky' : ((t === 'XI') ? 'teal' : ((t === 'XII') ? 'navy' : 'gold'));
-        var tLabel = (t === 'X') ? 'Kelas X (Fase E)' : ((t === 'XI') ? 'Kelas XI (Fase F)' : ((t === 'XII') ? 'Kelas XII (Fase F)' : 'Semua (Umum)'));
+        var tBadge = (t === 'X') ? 'sky' : ((t === 'XI') ? 'teal' : ((t === 'XII' || t === 'XIII') ? 'navy' : 'gold'));
+        var tLabel = (t === 'X') ? 'Kelas X (Fase E)' : ((t === 'XI') ? 'Kelas XI (Fase F)' : ((t === 'XII') ? 'Kelas XII (Fase F)' : ((t === 'XIII') ? 'Kelas XIII (Fase F — SMK 4 Thn)' : 'Semua (Umum)')));
         html += '<td><span class="cell-pill cell-pill--' + tBadge + '">' + escHtml(tLabel) + '</span></td>';
 
         html += '<td style="text-align: center;"><span class="cell-pill cell-pill--gold" style="font-weight: 800; font-size: 13px;">' + (r.kkm || 75) + '</span></td>';

@@ -41,16 +41,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
     header('Content-Type: application/json; charset=utf-8');
     $act = $_POST['action'];
 
-    // Helper: Detect Jenjang / Fase Kurikulum Merdeka
+    // Helper: Detect Jenjang / Fase Kurikulum Merdeka (Fase A-F, termasuk Kelas 10=Fase E & Kelas 11-12/13 SMK 4 Thn=Fase F)
     $getFase = function($namaKelas) {
-        if (preg_match('/XII/i', $namaKelas) || preg_match('/\b12\b/', $namaKelas)) {
-            return ['fase' => 'Fase F', 'tingkat' => 'Kelas XII', 'badge' => 'navy'];
-        } elseif (preg_match('/XI/i', $namaKelas) || preg_match('/\b11\b/', $namaKelas)) {
-            return ['fase' => 'Fase F', 'tingkat' => 'Kelas XI', 'badge' => 'teal'];
-        } elseif (preg_match('/X/i', $namaKelas) || preg_match('/\b10\b/', $namaKelas)) {
-            return ['fase' => 'Fase E', 'tingkat' => 'Kelas X', 'badge' => 'sky'];
-        }
-        return ['fase' => 'Umum', 'tingkat' => 'Rombel', 'badge' => 'gold'];
+        $info = ilmuna_detect_fase_info((string)$namaKelas);
+        return [
+            'fase'    => $info['fase'],
+            'tingkat' => $info['tingkat'],
+            'badge'   => $info['badge'],
+        ];
     };
 
     // Helper: Ambil Data 1 Baris Kelas Lengkap beserta Hitungan Mapel, Siswa, dan Badge
@@ -213,12 +211,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     }
                 } catch (Exception $eCode) {}
 
-                // Hubungkan secara otomatis ke mata pelajaran pertama (PAI) jika belum ada relasi
+                // Hubungkan secara otomatis ke mata pelajaran pertama (PAI) beserta guru pengampu default jika sudah ada
                 try {
                     $syncedCatalog = ilmuna_get_synced_mapel_catalog($pdo);
                     $firstMapelId = !empty($syncedCatalog) ? (int)$syncedCatalog[0]['id'] : 0;
+                    $firstGmpId   = !empty($syncedCatalog[0]['default_id_guru_mata_pelajaran']) ? (int)$syncedCatalog[0]['default_id_guru_mata_pelajaran'] : null;
                     if ($firstMapelId) {
-                        $pdo->prepare("INSERT IGNORE INTO kelas_mata_pelajaran (id_kelas, id_mata_pelajaran) VALUES (?, ?)")->execute([$id, $firstMapelId]);
+                        $pdo->prepare("INSERT IGNORE INTO kelas_mata_pelajaran (id_kelas, id_mata_pelajaran, id_guru_mata_pelajaran) VALUES (?, ?, ?)")
+                            ->execute([$id, $firstMapelId, $firstGmpId]);
+                        ilmuna_sync_kmp_guru_assignments($pdo, [$firstMapelId]);
                     }
                 } catch (Exception $eRel) {}
 
@@ -365,6 +366,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         }
 
         $all_mapel = ilmuna_get_synced_mapel_catalog($pdo, true);
+        ilmuna_sync_kmp_guru_assignments($pdo);
         usort($all_mapel, function($a, $b) {
             return strcasecmp((string)($a['nama_mata_pelajaran'] ?? ''), (string)($b['nama_mata_pelajaran'] ?? ''));
         });
@@ -467,6 +469,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     VALUES (?, ?, ?)
                 ")->execute([$id_kelas, $idm, $id_gmp]);
             }
+        }
+
+        // Backfill otomatis guru pengampu untuk mapel terpilih yang masih NULL & hanya punya 1 guru pengampu
+        if (!empty($selected)) {
+            ilmuna_sync_kmp_guru_assignments($pdo, $selected);
         }
 
         $savedRow = $getClassRow($pdo, $id_kelas);

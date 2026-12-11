@@ -27,6 +27,7 @@ header("Expires: 0");
 require_once __DIR__ . '/../../config.php';
 require_once __DIR__ . '/../../auth.php';
 require_once __DIR__ . '/../../database.php';
+require_once __DIR__ . '/../../includes/mapel-sync-helper.php';
 require_once __DIR__ . '/../../includes/academic-sync-engine.php';
 
 requireRole(['guru', 'admin']);
@@ -131,24 +132,12 @@ ensureModulAjarSchema($pdo);
  * HELPERS: FASE, GRADE, AUTO TITLE, JSON, MULTI-UPLOAD, SCOPE, PLANNING SLOTS
  * ============================================================================== */
 function detectFaseFromKelas($namaKelas) {
-    $k = strtoupper(trim((string)$namaKelas));
-    if (preg_match('/\b(XII|XI|12|11)\b/', $k)) return 'Fase F';
-    if (preg_match('/\b(X|10)\b/', $k)) return 'Fase E';
-    if (preg_match('/\b(IX|VIII|VII|9|8|7)\b/', $k)) return 'Fase D';
-    if (preg_match('/\b(VI|V|6|5)\b/', $k)) return 'Fase C';
-    if (preg_match('/\b(IV|III|4|3)\b/', $k)) return 'Fase B';
-    return 'Fase E';
+    return ilmuna_detect_fase((string)$namaKelas, 'Fase E');
 }
 
 function detectGradeLabel($namaKelas) {
-    $k = strtoupper(trim((string)$namaKelas));
-    if (preg_match('/\b(XII|12)\b/', $k)) return 'XII';
-    if (preg_match('/\b(XI|11)\b/', $k)) return 'XI';
-    if (preg_match('/\b(X|10)\b/', $k)) return 'X';
-    if (preg_match('/\b(IX|9)\b/', $k)) return 'IX';
-    if (preg_match('/\b(VIII|8)\b/', $k)) return 'VIII';
-    if (preg_match('/\b(VII|7)\b/', $k)) return 'VII';
-    return 'Lainnya';
+    $info = ilmuna_detect_fase_info((string)$namaKelas);
+    return $info['grade'] ?? 'Lainnya';
 }
 
 function maSafeTruncate($str, $maxLen) {
@@ -276,11 +265,15 @@ function parseLampiranList($row) {
 }
 
 /**
- * Scope KMP Ketat:
- * - GURU  : HANYA mata pelajaran & rombel yang benar-benar ia ampu (guru_mata_pelajaran -> kelas_mata_pelajaran).
+ * Scope KMP Ketat + Smart Auto-Heal:
+ * - GURU  : Mata pelajaran & rombel yang ia ampu via:
+ *           (1) `kmp.id_guru_mata_pelajaran -> gmp.id_guru`,
+ *           (2) `kmp.id_guru_mata_pelajaran IS NULL` pada mapel yang ia ampu di `guru_mata_pelajaran`,
+ *           (3) `jadwal_mingguan.id_guru`, atau (4) `modul_ajar.id_guru`.
+ *           Mendukung multi-profil `$guruIdsLogged` & otomatis backfill KMP guru tunggal.
  * - ADMIN : Seluruh mata pelajaran & rombel untuk monitoring & pengelolaan CP.
  */
-function getAccessibleKmpRows($pdo, $activeRole, $idGuruLogged) {
+function getAccessibleKmpRows($pdo, $activeRole, $idGuruLogged, $guruIdsLogged = [], $idUserLogged = 0, $namaGuruLogged = '') {
     $baseSql = "
         SELECT kmp.id AS id_kmp,
                kmp.id_kelas,
@@ -307,13 +300,28 @@ function getAccessibleKmpRows($pdo, $activeRole, $idGuruLogged) {
 
     $rows = [];
     if ($activeRole === 'guru') {
-        if ($idGuruLogged <= 0) {
+        $effectiveGuruIds = !empty($guruIdsLogged)
+            ? array_values(array_unique(array_filter(array_map('intval', (array)$guruIdsLogged))))
+            : ($idGuruLogged > 0 ? [(int)$idGuruLogged] : []);
+        $accessibleIds = ilmuna_get_guru_accessible_kmp_ids($pdo, $effectiveGuruIds, (int)$idUserLogged);
+        if (empty($accessibleIds)) {
             return [];
         }
-        $stmt = $pdo->prepare($baseSql . " WHERE gmp.id_guru = ? ORDER BY mp.nama_mata_pelajaran ASC, k.nama_kelas ASC");
-        $stmt->execute([$idGuruLogged]);
+        $in = implode(',', array_fill(0, count($accessibleIds), '?'));
+        $stmt = $pdo->prepare($baseSql . " WHERE kmp.id IN ($in) ORDER BY mp.nama_mata_pelajaran ASC, k.nama_kelas ASC");
+        $stmt->execute($accessibleIds);
         $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
     } else {
+        if (!function_exists('ilmuna_sync_kmp_guru_assignments')) {
+            $syncPath = __DIR__ . '/../../includes/mapel-sync-helper.php';
+            if (file_exists($syncPath)) require_once $syncPath;
+        }
+        if (function_exists('ilmuna_sync_mapel_to_mata_pelajaran')) {
+            try { ilmuna_sync_mapel_to_mata_pelajaran($pdo); } catch (Throwable $ignore) {}
+        }
+        if (function_exists('ilmuna_sync_kmp_guru_assignments')) {
+            try { ilmuna_sync_kmp_guru_assignments($pdo); } catch (Throwable $ignore) {}
+        }
         $rows = $pdo->query($baseSql . " ORDER BY mp.nama_mata_pelajaran ASC, k.nama_kelas ASC")->fetchAll(PDO::FETCH_ASSOC);
     }
 
@@ -322,6 +330,12 @@ function getAccessibleKmpRows($pdo, $activeRole, $idGuruLogged) {
         $r['id_kelas'] = (int)$r['id_kelas'];
         $r['id_mata_pelajaran'] = (int)$r['id_mata_pelajaran'];
         $r['id_guru'] = (int)$r['id_guru'];
+        if ($activeRole === 'guru' && $r['id_guru'] <= 0 && $idGuruLogged > 0) {
+            $r['id_guru'] = (int)$idGuruLogged;
+            if ($namaGuruLogged !== '' && ($r['nama_guru'] === '' || $r['nama_guru'] === 'Belum Ditentukan')) {
+                $r['nama_guru'] = $namaGuruLogged;
+            }
+        }
         $r['fase'] = detectFaseFromKelas($r['nama_kelas']);
         $r['grade_label'] = detectGradeLabel($r['nama_kelas']);
         $r['tahun_pelajaran'] = $r['kelas_tahun'] ?: ($r['mapel_tahun'] ?: '2026/2027');
@@ -330,8 +344,8 @@ function getAccessibleKmpRows($pdo, $activeRole, $idGuruLogged) {
     return $rows;
 }
 
-function getAllowedKmpIdSet($pdo, $activeRole, $idGuruLogged) {
-    $rows = getAccessibleKmpRows($pdo, $activeRole, $idGuruLogged);
+function getAllowedKmpIdSet($pdo, $activeRole, $idGuruLogged, $guruIdsLogged = [], $idUserLogged = 0) {
+    $rows = getAccessibleKmpRows($pdo, $activeRole, $idGuruLogged, $guruIdsLogged, $idUserLogged);
     $ids = [];
     foreach ($rows as $r) $ids[] = (int)$r['id_kmp'];
     return $ids;
@@ -510,7 +524,7 @@ if (isset($_GET['action']) && in_array($_GET['action'], ['print_modul', 'downloa
         die("Dokumen Modul Ajar tidak ditemukan.");
     }
 
-    $allowedIds = getAllowedKmpIdSet($pdo, $activeRole, $idGuruLogged);
+    $allowedIds = getAllowedKmpIdSet($pdo, $activeRole, $idGuruLogged, $guruIdsLogged, $idUserLogged);
     if ($activeRole === 'guru' && !in_array((int)$rawModul['id_kelas_mata_pelajaran'], $allowedIds, true)) {
         die("Anda tidak memiliki akses untuk mengunduh modul ajar mata pelajaran ini.");
     }
@@ -606,7 +620,7 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
     };
 
     try {
-        $kmpRows = getAccessibleKmpRows($pdo, $activeRole, $idGuruLogged);
+        $kmpRows = getAccessibleKmpRows($pdo, $activeRole, $idGuruLogged, $guruIdsLogged, $idUserLogged, $namaGuruLogged);
         $allowedKmpIds = [];
         $allowedMapelIds = [];
         $kmpById = [];
@@ -873,7 +887,7 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
             $tahunList = array_keys($tahunSet);
             rsort($tahunList);
 
-            $gradeOrder = ['X', 'XI', 'XII', 'VII', 'VIII', 'IX', 'Lainnya'];
+            $gradeOrder = ['X', 'XI', 'XII', 'XIII', 'VII', 'VIII', 'IX', 'I', 'II', 'III', 'IV', 'V', 'VI', 'Lainnya'];
             $uniqueGrades = [];
             foreach ($gradeOrder as $g) {
                 if (isset($gradeSet[$g])) $uniqueGrades[] = $g;
@@ -883,6 +897,32 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
             foreach ($cpPerMapel as $v) $totalCp += (int)$v;
             $totalTp = 0;
             foreach ($tpPerMapel as $v) $totalTp += (int)$v;
+
+            $emptyReason = '';
+            if ($activeRole === 'guru' && empty($kmpRows)) {
+                $effIds = !empty($guruIdsLogged)
+                    ? array_values(array_unique(array_filter(array_map('intval', (array)$guruIdsLogged))))
+                    : ($idGuruLogged > 0 ? [$idGuruLogged] : []);
+                if (empty($effIds)) {
+                    $emptyReason = 'Akun login Anda belum terhubung dengan profil Guru pada menu Data Guru. Minta Admin menautkan akun login / email / NIP Anda ke data Guru.';
+                } else {
+                    $inG = implode(',', array_fill(0, count($effIds), '?'));
+                    $stGm = $pdo->prepare("
+                        SELECT DISTINCT mp.nama_mata_pelajaran
+                        FROM guru_mata_pelajaran gmp
+                        JOIN mata_pelajaran mp ON gmp.id_mata_pelajaran = mp.id
+                        WHERE gmp.id_guru IN ($inG)
+                        ORDER BY mp.nama_mata_pelajaran ASC
+                    ");
+                    $stGm->execute($effIds);
+                    $assignedNames = $stGm->fetchAll(PDO::FETCH_COLUMN) ?: [];
+                    if (empty($assignedNames)) {
+                        $emptyReason = 'Akun Guru Anda (' . $namaGuruLogged . ') belum memiliki penugasan Mata Pelajaran. Minta Admin mengatur menu Data Guru → Mapel.';
+                    } else {
+                        $emptyReason = 'Mata Pelajaran yang Anda ampu (' . implode(', ', $assignedNames) . ') belum dihubungkan ke Rombel Kelas. Minta Admin mengatur menu Data Kelas → Mapel.';
+                    }
+                }
+            }
 
             $sendJson('success', 'Data modul ajar berhasil dimuat.', [
                 'kmp_list'      => $kmpRows,
@@ -903,6 +943,7 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
                 'active_role'   => $activeRole,
                 'is_admin'      => $isAdmin,
                 'nama_guru'     => $namaGuruLogged,
+                'empty_reason'  => $emptyReason,
             ]);
         }
 
@@ -3216,10 +3257,12 @@ include BASE_PATH . '/includes/sidebar.php';
                         <label class="ma-label">Fase Kurikulum Merdeka</label>
                         <select class="ma-select" id="cpFormFase">
                             <option value="AUTO">Otomatis Sesuai Jenjang Masing-masing Kelas (Disarankan)</option>
-                            <option value="Fase E">Fase E (Kelas X)</option>
-                            <option value="Fase F">Fase F (Kelas XI / XII)</option>
-                            <option value="Fase D">Fase D (Kelas VII - IX)</option>
-                            <option value="Fase C">Fase C (Kelas V - VI)</option>
+                            <option value="Fase E">Fase E — Kelas 10 (SMA/MA/SMK/MAK/Paket C)</option>
+                            <option value="Fase F">Fase F — Kelas 11–12 SMA/MA/SMK/MAK/Paket C (s.d. Kelas 13 SMK 4 Tahun)</option>
+                            <option value="Fase D">Fase D — Kelas 7–9 (SMP/MTs/Paket B)</option>
+                            <option value="Fase C">Fase C — Kelas 5–6 (SD/MI/Paket A)</option>
+                            <option value="Fase B">Fase B — Kelas 3–4 (SD/MI/Paket A)</option>
+                            <option value="Fase A">Fase A — Kelas 1–2 (SD/MI/Paket A)</option>
                         </select>
                     </div>
                     <div class="ma-field ma-field--full">

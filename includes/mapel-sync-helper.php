@@ -132,14 +132,27 @@ if (!function_exists('ilmuna_sync_mapel_to_mata_pelajaran')) {
         $stUpdate = $pdo->prepare("UPDATE `mata_pelajaran` SET `kode_mapel` = ?, `nama_mata_pelajaran` = ?, `kktp` = ? WHERE `id` = ?");
         $stInsert = $pdo->prepare("INSERT INTO `mata_pelajaran` (`nama_mata_pelajaran`, `kode_mapel`, `kktp`, `tahun_pelajaran`, `semester`) VALUES (?, ?, ?, ?, ?)");
 
+        // Hitung frekuensi prefix kode (mis. "PAI" dari "PAI-411658") di `mapel` aktif
+        // agar migrasi/matching aman HANYA bila prefix tersebut unik (1 mapel saja di `mapel`)
+        $activePrefixCount = [];
+        foreach ($mapelRows as $mr) {
+            $k = strtoupper(trim((string)($mr['kode_mapel'] ?? '')));
+            $pref = strpos($k, '-') !== false ? substr($k, 0, strpos($k, '-')) : $k;
+            if ($pref !== '') {
+                $activePrefixCount[$pref] = ($activePrefixCount[$pref] ?? 0) + 1;
+            }
+        }
+
         $claimedIds = [];
         $claimedSet = [];
+        $claimedByPrefix = [];
 
         foreach ($mapelRows as $m) {
             $kode = strtoupper(trim((string)($m['kode_mapel'] ?? '')));
             $nama = trim((string)($m['nama_mapel'] ?? ''));
             $kkm  = (float)($m['kkm'] ?: 75);
             if ($nama === '') continue;
+            $pref = strpos($kode, '-') !== false ? substr($kode, 0, strpos($kode, '-')) : $kode;
 
             $matchedId = 0;
 
@@ -173,6 +186,9 @@ if (!function_exists('ilmuna_sync_mapel_to_mata_pelajaran')) {
                 }
                 $claimedIds[] = $matchedId;
                 $claimedSet[$matchedId] = true;
+                if ($pref !== '' && ($activePrefixCount[$pref] ?? 0) === 1) {
+                    $claimedByPrefix[$pref] = $matchedId;
+                }
             } else {
                 try {
                     $stInsert->execute([$nama, $kode, $kkm, $tahunAktif, $semAktif]);
@@ -180,9 +196,60 @@ if (!function_exists('ilmuna_sync_mapel_to_mata_pelajaran')) {
                     if ($newId > 0) {
                         $claimedIds[] = $newId;
                         $claimedSet[$newId] = true;
+                        if ($pref !== '' && ($activePrefixCount[$pref] ?? 0) === 1) {
+                            $claimedByPrefix[$pref] = $newId;
+                        }
                     }
                 } catch (Throwable $ignore) {}
             }
+        }
+
+        // Re-tautkan relasi yatim (guru_mata_pelajaran / kelas_mata_pelajaran) dari baris lama yang
+        // prefix kode-nya unik (mis. PAI-961963 -> PAI-411658 saat hanya ada 1 mapel PAI aktif)
+        foreach ($mpRows as $mp) {
+            $mpId = (int)$mp['id'];
+            if (isset($claimedSet[$mpId])) continue;
+            $oldK = strtoupper(trim((string)($mp['kode_mapel'] ?? '')));
+            $oldPref = strpos($oldK, '-') !== false ? substr($oldK, 0, strpos($oldK, '-')) : $oldK;
+            if ($oldPref === '' || !isset($claimedByPrefix[$oldPref])) continue;
+            $targetId = (int)$claimedByPrefix[$oldPref];
+            if ($targetId <= 0 || $targetId === $mpId) continue;
+
+            // Pindahkan guru_mata_pelajaran & kelas_mata_pelajaran dengan aman (anti-duplikat)
+            try {
+                $gRows = $pdo->prepare("SELECT id, id_guru FROM `guru_mata_pelajaran` WHERE `id_mata_pelajaran` = ?");
+                $gRows->execute([$mpId]);
+                foreach ($gRows->fetchAll(PDO::FETCH_ASSOC) as $gr) {
+                    $chk = $pdo->prepare("SELECT id FROM `guru_mata_pelajaran` WHERE `id_guru` = ? AND `id_mata_pelajaran` = ? LIMIT 1");
+                    $chk->execute([(int)$gr['id_guru'], $targetId]);
+                    $existingTargetGmp = (int)$chk->fetchColumn();
+                    if ($existingTargetGmp > 0) {
+                        $pdo->prepare("UPDATE `kelas_mata_pelajaran` SET `id_guru_mata_pelajaran` = ? WHERE `id_guru_mata_pelajaran` = ?")->execute([$existingTargetGmp, (int)$gr['id']]);
+                        $pdo->prepare("DELETE FROM `guru_mata_pelajaran` WHERE `id` = ?")->execute([(int)$gr['id']]);
+                    } else {
+                        $pdo->prepare("UPDATE `guru_mata_pelajaran` SET `id_mata_pelajaran` = ? WHERE `id` = ?")->execute([$targetId, (int)$gr['id']]);
+                    }
+                }
+            } catch (Throwable $ignore) {}
+
+            try {
+                $kRows = $pdo->prepare("SELECT id, id_kelas, id_guru_mata_pelajaran FROM `kelas_mata_pelajaran` WHERE `id_mata_pelajaran` = ?");
+                $kRows->execute([$mpId]);
+                foreach ($kRows->fetchAll(PDO::FETCH_ASSOC) as $kr) {
+                    $chkK = $pdo->prepare("SELECT id, id_guru_mata_pelajaran FROM `kelas_mata_pelajaran` WHERE `id_kelas` = ? AND `id_mata_pelajaran` = ? LIMIT 1");
+                    $chkK->execute([(int)$kr['id_kelas'], $targetId]);
+                    $existingTargetKmp = $chkK->fetch(PDO::FETCH_ASSOC);
+                    if ($existingTargetKmp) {
+                        if (empty($existingTargetKmp['id_guru_mata_pelajaran']) && !empty($kr['id_guru_mata_pelajaran'])) {
+                            $pdo->prepare("UPDATE `kelas_mata_pelajaran` SET `id_guru_mata_pelajaran` = ? WHERE `id` = ?")
+                                ->execute([(int)$kr['id_guru_mata_pelajaran'], (int)$existingTargetKmp['id']]);
+                        }
+                    } else {
+                        $pdo->prepare("UPDATE `kelas_mata_pelajaran` SET `id_mata_pelajaran` = ? WHERE `id` = ?")
+                            ->execute([$targetId, (int)$kr['id']]);
+                    }
+                }
+            } catch (Throwable $ignore) {}
         }
 
         // Bersihkan baris yatim/hantu di `mata_pelajaran` yang tidak ada di `mapel` & 0 relasi aktif
@@ -199,6 +266,64 @@ if (!function_exists('ilmuna_sync_mapel_to_mata_pelajaran')) {
 
         $cachedIds = $claimedIds;
         return $claimedIds;
+    }
+}
+
+if (!function_exists('ilmuna_sync_kmp_guru_assignments')) {
+    /**
+     * Auto-heal relasi `kelas_mata_pelajaran.id_guru_mata_pelajaran`:
+     * 1. Bersihkan pointer `id_guru_mata_pelajaran` yang sudah yatim (gmp tidak ada lagi) -> NULL.
+     * 2. Jika suatu `id_mata_pelajaran` memiliki TEPAT 1 guru pengampu di `guru_mata_pelajaran`,
+     *    otomatis isi `kelas_mata_pelajaran.id_guru_mata_pelajaran` yang masih NULL agar guru
+     *    langsung muncul di Modul Ajar, Prota/Prosem, Absensi, Jadwal, dan Total Mengajar.
+     */
+    function ilmuna_sync_kmp_guru_assignments(PDO $pdo, array $mapelIds = []): int {
+        $updated = 0;
+
+        // 1. Bersihkan pointer gmp yang tidak valid
+        try {
+            $pdo->exec("
+                UPDATE `kelas_mata_pelajaran`
+                SET `id_guru_mata_pelajaran` = NULL
+                WHERE `id_guru_mata_pelajaran` IS NOT NULL
+                  AND `id_guru_mata_pelajaran` NOT IN (SELECT `id` FROM `guru_mata_pelajaran`)
+            ");
+        } catch (Throwable $ignore) {}
+
+        // 2. Cari id_mata_pelajaran yang masih memiliki KMP dengan id_guru_mata_pelajaran IS NULL
+        $targetMapelIds = array_values(array_unique(array_filter(array_map('intval', $mapelIds))));
+        try {
+            if (empty($targetMapelIds)) {
+                $targetMapelIds = array_map('intval', $pdo->query("
+                    SELECT DISTINCT `id_mata_pelajaran`
+                    FROM `kelas_mata_pelajaran`
+                    WHERE `id_guru_mata_pelajaran` IS NULL
+                ")->fetchAll(PDO::FETCH_COLUMN) ?: []);
+            }
+        } catch (Throwable $ignore) {
+            return 0;
+        }
+
+        if (empty($targetMapelIds)) {
+            return 0;
+        }
+
+        try {
+            $stGmp = $pdo->prepare("SELECT `id` FROM `guru_mata_pelajaran` WHERE `id_mata_pelajaran` = ? ORDER BY `id` ASC");
+            $stUpd = $pdo->prepare("UPDATE `kelas_mata_pelajaran` SET `id_guru_mata_pelajaran` = ? WHERE `id_mata_pelajaran` = ? AND `id_guru_mata_pelajaran` IS NULL");
+            foreach ($targetMapelIds as $mid) {
+                if ($mid <= 0) continue;
+                $stGmp->execute([$mid]);
+                $gmpIds = $stGmp->fetchAll(PDO::FETCH_COLUMN) ?: [];
+                // Isi otomatis hanya jika guru pengampu mapel ini tunggal (tidak ambigu)
+                if (count($gmpIds) === 1) {
+                    $stUpd->execute([(int)$gmpIds[0], $mid]);
+                    $updated += $stUpd->rowCount();
+                }
+            }
+        } catch (Throwable $ignore) {}
+
+        return $updated;
     }
 }
 
@@ -254,5 +379,149 @@ if (!function_exists('ilmuna_get_synced_mapel_catalog')) {
         unset($item);
 
         return $rows;
+    }
+}
+
+if (!function_exists('ilmuna_detect_fase_info')) {
+    /**
+     * Deteksi Terpusat Jenjang, Tingkat Kelas, & Fase Kurikulum Merdeka (Kemendikdasmen):
+     * - Fase A : Kelas 1–2  SD/MI/Paket A (I, II)
+     * - Fase B : Kelas 3–4  SD/MI/Paket A (III, IV)
+     * - Fase C : Kelas 5–6  SD/MI/Paket A (V, VI)
+     * - Fase D : Kelas 7–9  SMP/MTs/Paket B (VII, VIII, IX)
+     * - Fase E : Kelas 10   SMA/MA/SMK/MAK/Paket C (X)
+     * - Fase F : Kelas 11–12 SMA/MA/SMK/MAK/Paket C, sampai Kelas 13 SMK program 4 tahun (XI, XII, XIII)
+     *
+     * Aman terhadap angka rombel (mis. "X-11", "X-12", "10-11" tetap Fase E; "XI-10" tetap Fase F;
+     * "IX-A" tetap Fase D; "13 TKR 1" / "XIII RPL" adalah Fase F).
+     */
+    function ilmuna_detect_fase_info(string $namaKelas): array {
+        $raw = strtoupper(trim($namaKelas));
+        $norm = preg_replace('/\s+/', ' ', $raw);
+
+        // Hapus prefiks umum di awal nama kelas agar token tingkat berada tepat di awal
+        $stripped = $norm;
+        $prefixPattern = '/^(?:KELAS|KLS|ROMBEL|TINGKAT|TKT|PAKET\s+[ABC]|SMA|SMK|MA|MAK|SMP|MTS|SD|MI)[\s.:\-\/]+/i';
+        for ($i = 0; $i < 4; $i++) {
+            $next = preg_replace($prefixPattern, '', $stripped);
+            if ($next === $stripped) break;
+            $stripped = trim($next);
+        }
+
+        $gradeNum = 0;
+        $romanToNum = [
+            'XIII' => 13, 'XII' => 12, 'XI' => 11, 'X' => 10,
+            'IX'   => 9,  'VIII' => 8, 'VII' => 7,
+            'VI'   => 6,  'V' => 5,    'IV' => 4,  'III' => 3, 'II' => 2, 'I' => 1,
+        ];
+        $numToRoman = array_flip($romanToNum);
+
+        // 1. Cek angka tingkat di AWAL string (13, 12, 11, 10, 1..9 — hindari angka 3 digit seperti 101)
+        if (preg_match('/^(13|12|11|10|[1-9])(?!\d)/', $stripped, $m)) {
+            $gradeNum = (int)$m[1];
+        }
+
+        // 2. Cek angka Romawi di AWAL string (terpanjang dulu: XIII..I)
+        if ($gradeNum === 0) {
+            if (preg_match('/^(XIII|XII|XI|IX|VIII|VII|VI|IV|III|II|X|V|I)(?=$|[\s\-\/._0-9])/', $stripped, $m)) {
+                $gradeNum = $romanToNum[$m[1]] ?? 0;
+            } elseif (preg_match('/^(XIII|XII|XI|X)(?=(?:IPA|IPS|MIPA|TKJ|RPL|TKR|AKL|OTKP|BDP|MM|DKV|TBSM|TSM|MPLB|TJKT|PPLG|ATPH|FKK|KEAGAMAAN|BAHASA|AGAMA|UMUM))/', $stripped, $m)) {
+                $gradeNum = $romanToNum[$m[1]] ?? 0;
+            }
+        }
+
+        // 3. Fallback: cari token tingkat berdiri sendiri di tengah string (mis. "Paket C Kelas 10", "TKJ XIII")
+        if ($gradeNum === 0) {
+            if (preg_match('/\b(?:KELAS|KLS|TINGKAT|TKT)\s*(13|12|11|10|[1-9])\b/', $norm, $m)) {
+                $gradeNum = (int)$m[1];
+            } elseif (preg_match('/\b(XIII|XII|XI|IX|VIII|VII|VI|IV|III|II|X)\b/', $norm, $m)) {
+                $gradeNum = $romanToNum[$m[1]] ?? 0;
+            } elseif (preg_match('/\b(13|12|11|10)\b/', $norm, $m)) {
+                $gradeNum = (int)$m[1];
+            }
+        }
+
+        if ($gradeNum >= 11 && $gradeNum <= 13) {
+            $rom = $numToRoman[$gradeNum];
+            $badge = ($gradeNum === 11) ? 'teal' : 'navy';
+            return [
+                'fase'      => 'Fase F',
+                'grade'     => $rom,
+                'grade_num' => $gradeNum,
+                'tingkat'   => 'Kelas ' . $rom,
+                'label'     => 'Kelas ' . $rom . ' (Fase F)',
+                'badge'     => $badge,
+            ];
+        }
+        if ($gradeNum === 10) {
+            return [
+                'fase'      => 'Fase E',
+                'grade'     => 'X',
+                'grade_num' => 10,
+                'tingkat'   => 'Kelas X',
+                'label'     => 'Kelas X (Fase E)',
+                'badge'     => 'sky',
+            ];
+        }
+        if ($gradeNum >= 7 && $gradeNum <= 9) {
+            $rom = $numToRoman[$gradeNum];
+            return [
+                'fase'      => 'Fase D',
+                'grade'     => $rom,
+                'grade_num' => $gradeNum,
+                'tingkat'   => 'Kelas ' . $rom,
+                'label'     => 'Kelas ' . $rom . ' (Fase D)',
+                'badge'     => 'emerald',
+            ];
+        }
+        if ($gradeNum >= 5 && $gradeNum <= 6) {
+            $rom = $numToRoman[$gradeNum];
+            return [
+                'fase'      => 'Fase C',
+                'grade'     => $rom,
+                'grade_num' => $gradeNum,
+                'tingkat'   => 'Kelas ' . $rom,
+                'label'     => 'Kelas ' . $rom . ' (Fase C)',
+                'badge'     => 'gold',
+            ];
+        }
+        if ($gradeNum >= 3 && $gradeNum <= 4) {
+            $rom = $numToRoman[$gradeNum];
+            return [
+                'fase'      => 'Fase B',
+                'grade'     => $rom,
+                'grade_num' => $gradeNum,
+                'tingkat'   => 'Kelas ' . $rom,
+                'label'     => 'Kelas ' . $rom . ' (Fase B)',
+                'badge'     => 'gold',
+            ];
+        }
+        if ($gradeNum >= 1 && $gradeNum <= 2) {
+            $rom = $numToRoman[$gradeNum];
+            return [
+                'fase'      => 'Fase A',
+                'grade'     => $rom,
+                'grade_num' => $gradeNum,
+                'tingkat'   => 'Kelas ' . $rom,
+                'label'     => 'Kelas ' . $rom . ' (Fase A)',
+                'badge'     => 'gold',
+            ];
+        }
+
+        return [
+            'fase'      => 'Umum',
+            'grade'     => 'Lainnya',
+            'grade_num' => 0,
+            'tingkat'   => 'Rombel',
+            'label'     => 'Rombel Umum',
+            'badge'     => 'gold',
+        ];
+    }
+}
+
+if (!function_exists('ilmuna_detect_fase')) {
+    function ilmuna_detect_fase(string $namaKelas, string $default = 'Fase E'): string {
+        $info = ilmuna_detect_fase_info($namaKelas);
+        return ($info['fase'] !== 'Umum') ? $info['fase'] : $default;
     }
 }

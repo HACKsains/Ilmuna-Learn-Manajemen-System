@@ -656,7 +656,7 @@ if ($action === 'download_template') {
         [
             'title'         => 'Template Mapel',
             'title_text'    => 'FORMAT TEMPLATE IMPORT MATA PELAJARAN — ILMUNA LEARN',
-            'subtitle_text' => 'Petunjuk: Isi kolom nama_mapel, kategori, standar KKM (misal: 75), tingkat (X, XI, XII, Semua), dan deskripsi.',
+            'subtitle_text' => 'Petunjuk: Isi kolom nama_mapel, kategori, standar KKM (misal: 75), tingkat (X [Fase E], XI/XII/XIII [Fase F], Semua), dan deskripsi.',
             'widths'        => [45, 25, 12, 14, 45],
             'headers'       => $headers,
             'rows'          => $sampleRows

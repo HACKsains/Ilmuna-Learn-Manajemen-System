@@ -166,6 +166,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_GET['submit']) && $_GET['su
             ->execute([(int)$formMeta['id']]);
 
         $pdo->commit();
+        if (!empty($mapelIds)) {
+            ilmuna_sync_kmp_guru_assignments($pdo, $mapelIds);
+        }
         echo json_encode([
             'success' => true,
             'message' => 'Terima kasih! Data guru ' . $namaGuru . ' tersimpan bersama ' . $linkedMapel . ' mata pelajaran yang diampu.'

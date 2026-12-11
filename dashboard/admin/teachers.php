@@ -722,6 +722,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 
             $pdo->commit();
 
+            // Otomatis tautkan guru ke rombel kelas_mata_pelajaran yang id_guru_mata_pelajaran-nya masih NULL
+            ilmuna_sync_kmp_guru_assignments($pdo, $mapel_ids);
+
             $rowStmt = $pdo->prepare("
                 SELECT g.id, g.id_user, g.nama_guru, g.nip, g.nuptk, g.jenis_kelamin, g.no_hp, g.email, g.status_kepegawaian, g.alamat, g.foto,
                     (SELECT COUNT(*) FROM kelas_mata_pelajaran kmp JOIN guru_mata_pelajaran gmp ON kmp.id_guru_mata_pelajaran = gmp.id WHERE gmp.id_guru = g.id) AS total_mengajar,
@@ -782,6 +785,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 }
             }
             $pdo->commit();
+
+            // Otomatis tautkan guru ke rombel kelas_mata_pelajaran yang id_guru_mata_pelajaran-nya masih NULL
+            ilmuna_sync_kmp_guru_assignments($pdo, $mapel_ids);
 
             echo json_encode([
                 'success' => true,
