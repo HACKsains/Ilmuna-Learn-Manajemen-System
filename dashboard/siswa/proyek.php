@@ -16,6 +16,10 @@
 
 date_default_timezone_set('Asia/Jakarta');
 
+if (isset($_GET['api']) && $_GET['api'] == '1' && !defined('ILMUNA_SKIP_GD_WAF_INTERSTITIAL')) {
+    define('ILMUNA_SKIP_GD_WAF_INTERSTITIAL', true);
+}
+
 header("Cache-Control: no-store, no-cache, must-revalidate, max-age=0");
 header("Pragma: no-cache");
 header("Expires: 0");

@@ -16,6 +16,13 @@
 
 date_default_timezone_set('Asia/Jakarta');
 
+if (
+    ((isset($_GET['api']) && $_GET['api'] == '1') || (isset($_GET['action']) && $_GET['action'] === 'export_excel'))
+    && !defined('ILMUNA_SKIP_GD_WAF_INTERSTITIAL')
+) {
+    define('ILMUNA_SKIP_GD_WAF_INTERSTITIAL', true);
+}
+
 require_once __DIR__ . '/../../config.php';
 require_once __DIR__ . '/../../auth.php';
 require_once __DIR__ . '/../../database.php';

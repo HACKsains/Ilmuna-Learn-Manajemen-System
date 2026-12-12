@@ -16,6 +16,10 @@
 
 date_default_timezone_set('Asia/Jakarta');
 
+if (isset($_GET['api']) && $_GET['api'] == '1' && !defined('ILMUNA_SKIP_GD_WAF_INTERSTITIAL')) {
+    define('ILMUNA_SKIP_GD_WAF_INTERSTITIAL', true);
+}
+
 require_once __DIR__ . '/../../config.php';
 require_once __DIR__ . '/../../auth.php';
 require_once __DIR__ . '/../../database.php';
@@ -571,18 +575,41 @@ require_once BASE_PATH . '/includes/modal-template.php';
         });
     }
 
-    async function fetchJsonSafe(url, opts) {
+    async function fetchJsonSafe(url, opts, retryCount) {
+        retryCount = retryCount || 0;
         var reqOpts = Object.assign({ credentials: 'same-origin' }, opts || {});
         reqOpts.headers = Object.assign({ 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }, reqOpts.headers || {});
-        var r = await fetch(url, reqOpts);
-        return await r.json();
+        try {
+            var r = await fetch(url, reqOpts);
+            var txt = await r.text();
+            var trimmed = txt.trim();
+            if (trimmed.charAt(0) !== '{' && trimmed.charAt(0) !== '[') {
+                if (retryCount < 1) {
+                    await new Promise(function (ok) { setTimeout(ok, 450); });
+                    return fetchJsonSafe(url, opts, retryCount + 1);
+                }
+                if (trimmed.indexOf('GUARDIAN DOME') !== -1 || trimmed.indexOf('login') !== -1) {
+                    window.location.reload();
+                    return null;
+                }
+                throw new Error('Respons server tidak valid (HTTP ' + r.status + ').');
+            }
+            return JSON.parse(trimmed);
+        } catch (err) {
+            if (retryCount < 1) {
+                await new Promise(function (ok) { setTimeout(ok, 450); });
+                return fetchJsonSafe(url, opts, retryCount + 1);
+            }
+            throw err;
+        }
     }
 
     window.ORTU_ADM = {
         loadData: async function () {
             try {
                 var res = await fetchJsonSafe(API_URL + '&api_action=list');
-                if (res && res.success) {
+                if (!res) return;
+                if (res.success) {
                     STATE.items = res.data || [];
                     var c = res.counts || { all: 0, akun: 0, noakun: 0, multi: 0 };
                     document.getElementById('ortuCntAll').textContent = c.all;
@@ -594,7 +621,7 @@ require_once BASE_PATH . '/includes/modal-template.php';
                     Ilmuna.error('Gagal Memuat', (res && res.message) || 'Tidak dapat mengambil data orang tua.');
                 }
             } catch (e) {
-                Ilmuna.error('Gagal Memuat', 'Koneksi ke server terganggu.');
+                Ilmuna.error('Gagal Memuat', (e && e.message) ? e.message : 'Koneksi ke server terganggu.');
             }
         },
         render: function () {

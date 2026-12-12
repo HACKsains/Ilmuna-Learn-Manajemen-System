@@ -24,6 +24,15 @@
 
 date_default_timezone_set('Asia/Jakarta');
 
+if (
+    (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['action']))
+    || (isset($_GET['action']) && in_array($_GET['action'], ['print_prota', 'print_prosem'], true))
+) {
+    if (!defined('ILMUNA_SKIP_GD_WAF_INTERSTITIAL')) {
+        define('ILMUNA_SKIP_GD_WAF_INTERSTITIAL', true);
+    }
+}
+
 require_once __DIR__ . '/../../config.php';
 require_once __DIR__ . '/../../auth.php';
 require_once __DIR__ . '/../../database.php';
@@ -1191,55 +1200,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $masterElemen = $elemenList->fetchAll(PDO::FETCH_ASSOC);
             }
 
-            // AMBIL MASTER CAPAIAN PEMBELAJARAN (CP) KHUSUS ELEMEN & MAPEL INI
+            // AMBIL SEMUA MASTER CAPAIAN PEMBELAJARAN (CP) UNTUK ROMBEL & MAPEL INI
+            // Sama seperti Modul Ajar: kembalikan seluruh CP mapel ini beserta Mapel, Rombel, Elemen & Fase
             $cpList = $pdo->prepare("
-                SELECT cp.id, cp.id_elemen, cp.cp, e.nama_elemen
+                SELECT cp.id, cp.id_elemen, cp.id_kelas_mata_pelajaran, cp.cp,
+                       e.nama_elemen, e.fase,
+                       k.nama_kelas, mp.nama_mata_pelajaran
                 FROM cp
-                JOIN elemen e ON cp.id_elemen = e.id
-                WHERE cp.id_kelas_mata_pelajaran = ?
-                ORDER BY cp.id ASC
+                LEFT JOIN elemen e ON cp.id_elemen = e.id
+                JOIN kelas_mata_pelajaran kmp ON cp.id_kelas_mata_pelajaran = kmp.id
+                JOIN kelas k ON kmp.id_kelas = k.id
+                JOIN mata_pelajaran mp ON kmp.id_mata_pelajaran = mp.id
+                WHERE cp.id_kelas_mata_pelajaran = ? OR kmp.id_mata_pelajaran = ?
+                ORDER BY (cp.id_kelas_mata_pelajaran = ?) DESC, mp.nama_mata_pelajaran ASC, k.nama_kelas ASC, cp.id ASC
             ");
-            $cpList->execute([$idKmp]);
+            $cpList->execute([$idKmp, $idMapel, $idKmp]);
             $masterCp = $cpList->fetchAll(PDO::FETCH_ASSOC);
 
-            if (empty($masterCp)) {
-                $cpList = $pdo->prepare("
-                    SELECT cp.id, cp.id_elemen, cp.cp, e.nama_elemen
-                    FROM cp
-                    JOIN elemen e ON cp.id_elemen = e.id
-                    JOIN kelas_mata_pelajaran kmp ON cp.id_kelas_mata_pelajaran = kmp.id
-                    WHERE kmp.id_mata_pelajaran = ?
-                    ORDER BY cp.id ASC
-                ");
-                $cpList->execute([$idMapel]);
-                $masterCp = $cpList->fetchAll(PDO::FETCH_ASSOC);
-            }
-
-            // AMBIL MASTER TP KHUSUS MAPEL & CP ROMBEL INI
+            // AMBIL MASTER TP KHUSUS MAPEL & CP ROMBEL INI (prioritaskan rombel aktif, sertakan seluruh TP mapel ini)
             $tpList = $pdo->prepare("
                 SELECT tp.id, tp.id_cp, tp.kode_tp, tp.tp, tp.materi_pokok, tp.alokasi_jam, cp.id_elemen, e.nama_elemen
                 FROM tp
                 JOIN cp ON tp.id_cp = cp.id
-                JOIN elemen e ON cp.id_elemen = e.id
-                WHERE cp.id_kelas_mata_pelajaran = ?
-                ORDER BY tp.id ASC
+                LEFT JOIN elemen e ON cp.id_elemen = e.id
+                JOIN kelas_mata_pelajaran kmp ON cp.id_kelas_mata_pelajaran = kmp.id
+                WHERE cp.id_kelas_mata_pelajaran = ? OR kmp.id_mata_pelajaran = ?
+                ORDER BY (cp.id_kelas_mata_pelajaran = ?) DESC, tp.id ASC
             ");
-            $tpList->execute([$idKmp]);
+            $tpList->execute([$idKmp, $idMapel, $idKmp]);
             $masterTp = $tpList->fetchAll(PDO::FETCH_ASSOC);
-
-            if (empty($masterTp)) {
-                $tpList = $pdo->prepare("
-                    SELECT tp.id, tp.id_cp, tp.kode_tp, tp.tp, tp.materi_pokok, tp.alokasi_jam, cp.id_elemen, e.nama_elemen
-                    FROM tp
-                    JOIN cp ON tp.id_cp = cp.id
-                    JOIN elemen e ON cp.id_elemen = e.id
-                    JOIN kelas_mata_pelajaran kmp ON cp.id_kelas_mata_pelajaran = kmp.id
-                    WHERE kmp.id_mata_pelajaran = ?
-                    ORDER BY tp.id ASC
-                ");
-                $tpList->execute([$idMapel]);
-                $masterTp = $tpList->fetchAll(PDO::FETCH_ASSOC);
-            }
 
             // AMBIL MODUL AJAR
             $maStmt = $pdo->prepare("
@@ -1524,6 +1513,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $kmpRow = $kmpStmt->fetch(PDO::FETCH_ASSOC);
             if (!$kmpRow) throw new Exception("Data kelas mata pelajaran tidak ditemukan.");
             $idMapelRow = (int)($kmpRow['id_mata_pelajaran'] ?? 0);
+            $fase = ilmuna_detect_fase((string)($kmpRow['nama_kelas'] ?? ''), 'Fase E');
 
             // CP disiapkan oleh Admin — Guru hanya membuat TP dari CP mapel yang diampu
             if ($idCp <= 0 && $idElemen > 0) {
@@ -3023,6 +3013,138 @@ if (!in_array($tabActive, ['kaldik', 'prota', 'prosem', 'distribusi'], true)) {
     .ilm-modal-footer { flex-direction: column-reverse !important; padding: 12px 16px !important; }
     .ilm-modal-footer .ilm-modal-btn { width: 100% !important; min-height: 44px !important; }
 }
+/* ===== FULL-TEXT CP PICKER (SAMA SEPERTI MODUL AJAR) ===== */
+.pdp-cp-picker-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+    flex-wrap: wrap;
+}
+.pdp-cp-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 9px;
+    border-radius: 7px;
+    font-size: 11px;
+    font-weight: 700;
+    background: #F1F5F9;
+    color: #475569;
+}
+.pdp-cp-tag--teal { background: #ECFEFF; color: #0E7490; }
+.pdp-cp-tag--navy { background: #EFF6FF; color: #1E3A8A; }
+.pdp-cp-tag--gold { background: #FFFBEB; color: #B45309; }
+.pdp-cp-picker-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 290px;
+    overflow-y: auto;
+    padding: 6px;
+    border: 1px solid #E2E8F0;
+    border-radius: 12px;
+    background: #F8FAFC;
+}
+.pdp-cp-option-card {
+    background: #FFFFFF;
+    border: 1.5px solid #E2E8F0;
+    border-radius: 11px;
+    padding: 11px 13px;
+    cursor: pointer;
+    transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+    outline: none;
+}
+.pdp-cp-option-card:hover {
+    border-color: rgba(13, 122, 135, 0.55);
+    background: #FFFFFF;
+}
+.pdp-cp-option-card.is-selected {
+    border-color: #0D7A87;
+    background: linear-gradient(135deg, rgba(13, 122, 135, 0.06) 0%, rgba(82, 178, 220, 0.05) 100%);
+    box-shadow: 0 3px 10px rgba(13, 122, 135, 0.12);
+}
+.pdp-cp-option-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 7px;
+}
+.pdp-cp-option-radio {
+    width: 22px;
+    height: 22px;
+    border-radius: 999px;
+    background: #F1F5F9;
+    color: #64748B;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    font-weight: 800;
+    flex-shrink: 0;
+}
+.pdp-cp-option-card.is-selected .pdp-cp-option-radio {
+    background: #0D7A87;
+    color: #FFFFFF;
+    font-size: 15px;
+}
+.pdp-cp-option-badges {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+    min-width: 0;
+    flex: 1;
+}
+.pdp-cp-copy-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 9px;
+    border-radius: 8px;
+    border: 1px solid #CBD5E1;
+    background: #FFFFFF;
+    color: #1D3B5E;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: all 0.15s ease;
+}
+.pdp-cp-copy-btn:hover {
+    border-color: #0D7A87;
+    color: #0D7A87;
+    background: rgba(13, 122, 135, 0.06);
+}
+.pdp-cp-copy-btn.is-copied {
+    border-color: #10B981;
+    background: #ECFDF5;
+    color: #047857;
+}
+.pdp-cp-option-text {
+    font-size: 13px;
+    line-height: 1.58;
+    color: #1E293B;
+    white-space: normal;
+    word-break: break-word;
+    padding-left: 30px;
+    user-select: text;
+    -webkit-user-select: text;
+    cursor: text;
+}
+.pdp-cp-picker-empty {
+    text-align: center;
+    padding: 20px 14px;
+    font-size: 12.5px;
+    color: #64748B;
+}
+@media (max-width: 640px) {
+    .pdp-cp-option-text {
+        padding-left: 0;
+    }
+}
+
 @media (max-width: 420px) {
     .pdp-stats-grid { grid-template-columns: 1fr; }
     .pdp-card-head > div:last-child { grid-template-columns: 1fr !important; }
@@ -3347,7 +3469,7 @@ if (!in_array($tabActive, ['kaldik', 'prota', 'prosem', 'distribusi'], true)) {
  * MODAL: TAMBAH TUJUAN PEMBELAJARAN (TP) BARU UNTUK MAPEL INI
  * ====================================================================== -->
 <div class="ilm-modal-backdrop" id="modalTambahTpBackdrop">
-    <div class="ilm-modal-dialog ilm-modal" id="modalTambahTpDialog" style="max-width: 640px;">
+    <div class="ilm-modal-dialog ilm-modal" id="modalTambahTpDialog" style="max-width: 780px;">
         <div class="ilm-modal-header">
             <div class="ilm-modal-header__brand">
                 <div class="ilm-modal-header__icon ilm-modal-icon-wrap" style="background: rgba(5, 150, 105, 0.12); color: #059669;">
@@ -3364,34 +3486,29 @@ if (!in_array($tabActive, ['kaldik', 'prota', 'prosem', 'distribusi'], true)) {
         </div>
 
         <div class="ilm-modal-body">
-            <!-- STEP 1: Pilih Elemen -->
+            <!-- STEP 1: Filter Elemen (Opsional — Otomatis Menyesuaikan CP Terpilih) -->
             <div class="pdp-form-group">
                 <label class="pdp-form-label">
-                    <span>1. Elemen Kurikulum (dari Database)</span>
-                    <span style="color: #DC2626;">*</span>
+                    <span>1. Filter Elemen Kurikulum (dari Database)</span>
+                    <span style="font-size: 11px; font-weight: 500; color: #64748B;">(Otomatis menyesuaikan CP yang dipilih)</span>
                 </label>
                 <select id="inputTpElemen" class="pdp-select">
                     <!-- Populated dynamically -->
                 </select>
             </div>
 
-            <!-- STEP 2: Pilih CP -->
+            <!-- STEP 2: Pilih CP Induk (Full-Text Card Picker + Salin CP — Sama seperti Modul Ajar) -->
             <div class="pdp-form-group">
-                <label class="pdp-form-label">
-                    <span>2. Capaian Pembelajaran / CP (dari Database)</span>
-                    <span style="color: #DC2626;">*</span>
-                </label>
-                <select id="inputTpCp" class="pdp-select">
-                    <option value="">-- Pilih Elemen Terlebih Dahulu --</option>
-                </select>
-                <!-- Preview Box Teks CP -->
-                <div id="boxPreviewCp" style="display: none; margin-top: 8px; padding: 10px 12px; background: #F0FDF4; border: 1px solid #BBF7D0; border-radius: 8px; font-size: 12px; color: #166534; line-height: 1.5;">
-                    <div style="font-weight: 700; margin-bottom: 2px; display: flex; align-items: center; gap: 4px;">
-                        <iconify-icon icon="solar:document-text-bold" width="16"></iconify-icon>
-                        <span>Teks Capaian Pembelajaran (CP):</span>
-                    </div>
-                    <div id="textPreviewCp"></div>
+                <div class="pdp-cp-picker-head">
+                    <label class="pdp-form-label" style="margin: 0;">
+                        <span>2. Capaian Pembelajaran / CP (dari Database)</span>
+                        <span style="color: #DC2626;">*</span>
+                    </label>
+                    <span class="pdp-cp-tag pdp-cp-tag--teal" id="protaTpCpCount">0 CP</span>
                 </div>
+                <input type="hidden" id="inputTpCp" value="">
+                <input type="text" id="inputTpCpSearch" class="pdp-input" placeholder="Cari teks CP, elemen, mapel, atau rombel kelas..." style="margin-bottom: 8px;">
+                <div class="pdp-cp-picker-list" id="protaTpCpPicker" role="radiogroup" aria-label="Pilih Capaian Pembelajaran"></div>
             </div>
 
             <!-- STEP 3: Box Kalkulasi Waktu & Pekan Efektif dari Database -->
@@ -4486,54 +4603,151 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // =========================================================================
     // MODAL TAMBAH TUJUAN PEMBELAJARAN (TP) BARU UNTUK MAPEL INI (BERBASIS ELEMEN & CP DATABASE)
+    // Full-Text CP Card Picker + Salin CP (100% Sama Seperti Modul Ajar)
     // =========================================================================
-    function updateCpOptions() {
-        var elSelect = document.getElementById('inputTpElemen');
-        var cpSelect = document.getElementById('inputTpCp');
-        var boxPreview = document.getElementById('boxPreviewCp');
-        var textPreview = document.getElementById('textPreviewCp');
-
-        if (!elSelect || !cpSelect) return;
-        cpSelect.innerHTML = '';
-        var elVal = elSelect.value;
-
-        var idElemen = parseInt(elVal, 10) || 0;
-        var filteredCps = (state.master_cp || []).filter(function(c) {
-            return parseInt(c.id_elemen, 10) === idElemen;
+    function escCpHtml(str) {
+        return String(str == null ? '' : str).replace(/[&<>"']/g, function(ch) {
+            return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch];
         });
-
-        if (filteredCps.length > 0) {
-            filteredCps.forEach(function(c, idx) {
-                var opt = document.createElement('option');
-                opt.value = c.id;
-                var shortCp = c.cp ? (c.cp.length > 80 ? c.cp.substring(0, 80) + '...' : c.cp) : 'Capaian Pembelajaran';
-                opt.textContent = 'CP ' + (idx + 1) + ': ' + shortCp;
-                opt.setAttribute('data-full-cp', c.cp || '');
-                cpSelect.appendChild(opt);
-            });
-            cpSelect.value = filteredCps[0].id;
-        } else {
-            var optEmpty = document.createElement('option');
-            optEmpty.value = '0';
-            optEmpty.textContent = '(Belum ada master CP untuk elemen ini - CP otomatis)';
-            cpSelect.appendChild(optEmpty);
-        }
-
-        updateCpPreview();
     }
 
-    function updateCpPreview() {
-        var cpSelect = document.getElementById('inputTpCp');
-        var boxPreview = document.getElementById('boxPreviewCp');
-        var textPreview = document.getElementById('textPreviewCp');
-        if (!cpSelect || !boxPreview || !textPreview) return;
+    function nl2brCpHtml(str) {
+        return escCpHtml(str).replace(/\r?\n/g, '<br>');
+    }
 
-        var selectedOpt = cpSelect.options[cpSelect.selectedIndex];
-        if (selectedOpt && selectedOpt.getAttribute('data-full-cp')) {
-            textPreview.textContent = selectedOpt.getAttribute('data-full-cp');
-            boxPreview.style.display = 'block';
+    function renderProtaTpCpPicker(filterText) {
+        var box = document.getElementById('protaTpCpPicker');
+        var cntEl = document.getElementById('protaTpCpCount');
+        var cpInput = document.getElementById('inputTpCp');
+        var elSelect = document.getElementById('inputTpElemen');
+        if (!box || !cpInput) return;
+
+        var allList = state.master_cp || [];
+        var selectedElemenId = elSelect ? (parseInt(elSelect.value, 10) || 0) : 0;
+        var searchInputEl = document.getElementById('inputTpCpSearch');
+        var q = String(typeof filterText === 'string' ? filterText : (searchInputEl ? searchInputEl.value : '')).trim().toLowerCase();
+
+        var list = allList.filter(function(c) {
+            if (selectedElemenId > 0 && parseInt(c.id_elemen, 10) !== selectedElemenId) {
+                return false;
+            }
+            if (!q) return true;
+            var hay = (
+                (c.nama_mata_pelajaran || '') + ' ' +
+                (c.nama_kelas || '') + ' ' +
+                (c.nama_elemen || '') + ' ' +
+                (c.fase || '') + ' ' +
+                (c.cp || '')
+            ).toLowerCase();
+            return hay.indexOf(q) !== -1;
+        });
+
+        var selectedId = parseInt(cpInput.value, 10) || 0;
+        var isCurrentInList = list.some(function(c) { return Number(c.id) === selectedId; });
+        if (!isCurrentInList) {
+            selectedId = list.length > 0 ? Number(list[0].id) : 0;
+            cpInput.value = selectedId > 0 ? String(selectedId) : '';
+        }
+
+        if (cntEl) {
+            cntEl.textContent = (q || selectedElemenId > 0)
+                ? (list.length + ' dari ' + allList.length + ' CP')
+                : (allList.length + ' CP Tersedia');
+        }
+
+        if (!allList.length) {
+            box.innerHTML = '<div class="pdp-cp-picker-empty">Belum ada Capaian Pembelajaran (CP) dari Admin Kurikulum untuk mata pelajaran ini.</div>';
+            return;
+        }
+
+        if (!list.length) {
+            box.innerHTML = '<div class="pdp-cp-picker-empty">Tidak ada Capaian Pembelajaran (CP) yang cocok dengan filter atau pencarian' + (q ? ' "' + escCpHtml(q) + '"' : '') + '.</div>';
+            return;
+        }
+
+        box.innerHTML = list.map(function(c, idx) {
+            var isSel = Number(c.id) === selectedId;
+            return '<div class="pdp-cp-option-card' + (isSel ? ' is-selected' : '') + '" data-cp-id="' + c.id + '" data-cp-num="' + (idx + 1) + '" role="radio" aria-checked="' + (isSel ? 'true' : 'false') + '" tabindex="0">' +
+                '<div class="pdp-cp-option-head">' +
+                    '<div class="pdp-cp-option-radio">' + (isSel ? '<iconify-icon icon="solar:check-circle-bold"></iconify-icon>' : '<span class="pdp-cp-option-num">' + (idx + 1) + '</span>') + '</div>' +
+                    '<div class="pdp-cp-option-badges">' +
+                        (c.nama_mata_pelajaran ? '<span class="pdp-cp-tag pdp-cp-tag--navy">' + escCpHtml(c.nama_mata_pelajaran) + '</span>' : '') +
+                        (c.nama_kelas ? '<span class="pdp-cp-tag pdp-cp-tag--teal">' + escCpHtml(c.nama_kelas) + '</span>' : '') +
+                        (c.nama_elemen ? '<span class="pdp-cp-tag pdp-cp-tag--gold">' + escCpHtml(c.nama_elemen) + '</span>' : '') +
+                        (c.fase ? '<span class="pdp-cp-tag">' + escCpHtml(c.fase) + '</span>' : '') +
+                    '</div>' +
+                    '<button type="button" class="pdp-cp-copy-btn" data-cp-id="' + c.id + '" title="Salin teks CP lengkap">' +
+                        '<iconify-icon icon="solar:copy-bold"></iconify-icon>' +
+                        '<span>Salin CP</span>' +
+                    '</button>' +
+                '</div>' +
+                '<div class="pdp-cp-option-text">' + nl2brCpHtml(c.cp || '-') + '</div>' +
+            '</div>';
+        }).join('');
+    }
+
+    function selectProtaTpCp(cpId) {
+        var cpInput = document.getElementById('inputTpCp');
+        var box = document.getElementById('protaTpCpPicker');
+        if (!cpInput) return;
+        var targetId = Number(cpId) || 0;
+        cpInput.value = targetId > 0 ? String(targetId) : '';
+        if (box) {
+            box.querySelectorAll('.pdp-cp-option-card').forEach(function(card) {
+                var isSel = Number(card.getAttribute('data-cp-id')) === targetId;
+                card.classList.toggle('is-selected', isSel);
+                card.setAttribute('aria-checked', isSel ? 'true' : 'false');
+                var radio = card.querySelector('.pdp-cp-option-radio');
+                if (radio) {
+                    radio.innerHTML = isSel
+                        ? '<iconify-icon icon="solar:check-circle-bold"></iconify-icon>'
+                        : '<span class="pdp-cp-option-num">' + escCpHtml(card.getAttribute('data-cp-num') || '') + '</span>';
+                }
+            });
+        }
+    }
+
+    async function copyProtaTpCp(cpId, btnEl) {
+        var cpObj = (state.master_cp || []).find(function(c) { return Number(c.id) === Number(cpId); });
+        var text = cpObj ? String(cpObj.cp || '').trim() : '';
+        if (!text) {
+            Ilmuna.toast('warning', 'Perhatian', 'Teks CP kosong.');
+            return;
+        }
+        var copied = false;
+        try {
+            if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                await navigator.clipboard.writeText(text);
+                copied = true;
+            }
+        } catch (e) {}
+        if (!copied) {
+            try {
+                var ta = document.createElement('textarea');
+                ta.value = text;
+                ta.setAttribute('readonly', '');
+                ta.style.position = 'fixed';
+                ta.style.opacity = '0';
+                ta.style.left = '-9999px';
+                document.body.appendChild(ta);
+                ta.focus();
+                ta.select();
+                copied = document.execCommand('copy');
+                document.body.removeChild(ta);
+            } catch (e2) {}
+        }
+        if (copied) {
+            Ilmuna.toast('success', 'Berhasil', 'Teks Capaian Pembelajaran (CP) berhasil disalin.');
+            if (btnEl) {
+                btnEl.classList.add('is-copied');
+                btnEl.innerHTML = '<iconify-icon icon="solar:check-read-bold"></iconify-icon><span>Tersalin</span>';
+                setTimeout(function() {
+                    btnEl.classList.remove('is-copied');
+                    btnEl.innerHTML = '<iconify-icon icon="solar:copy-bold"></iconify-icon><span>Salin CP</span>';
+                }, 1800);
+            }
         } else {
-            boxPreview.style.display = 'none';
+            Ilmuna.toast('warning', 'Perhatian', 'Gagal menyalin otomatis. Silakan blok teks CP lalu tekan Ctrl+C.');
         }
     }
 
@@ -4546,20 +4760,31 @@ document.addEventListener('DOMContentLoaded', function() {
         var elSelect = document.getElementById('inputTpElemen');
         elSelect.innerHTML = '';
 
-        if (state.master_elemen && state.master_elemen.length > 0) {
-            state.master_elemen.forEach(function(e) {
-                var opt = document.createElement('option');
-                opt.value = e.id;
-                opt.textContent = e.nama_elemen + ' (' + (e.fase || 'Merdeka') + ')';
-                elSelect.appendChild(opt);
-            });
-            elSelect.value = state.master_elemen[0].id;
-        } else {
-            var optEmpty = document.createElement('option');
-            optEmpty.value = '';
-            optEmpty.textContent = '-- Belum ada elemen kurikulum --';
-            elSelect.appendChild(optEmpty);
-        }
+        var optAll = document.createElement('option');
+        optAll.value = '';
+        optAll.textContent = '-- Semua Elemen (Tampilkan Semua CP) --';
+        elSelect.appendChild(optAll);
+
+        var seenElemenIds = {};
+        (state.master_elemen || []).forEach(function(e) {
+            var eid = parseInt(e.id, 10) || 0;
+            if (!eid || seenElemenIds[eid]) return;
+            seenElemenIds[eid] = true;
+            var opt = document.createElement('option');
+            opt.value = eid;
+            opt.textContent = (e.nama_elemen || 'Elemen') + ' (' + (e.fase || 'Merdeka') + ')';
+            elSelect.appendChild(opt);
+        });
+        (state.master_cp || []).forEach(function(c) {
+            var eid = parseInt(c.id_elemen, 10) || 0;
+            if (!eid || seenElemenIds[eid]) return;
+            seenElemenIds[eid] = true;
+            var opt = document.createElement('option');
+            opt.value = eid;
+            opt.textContent = (c.nama_elemen || 'Elemen') + ' (' + (c.fase || 'Merdeka') + (c.nama_kelas ? ' · ' + c.nama_kelas : '') + ')';
+            elSelect.appendChild(opt);
+        });
+        elSelect.value = '';
 
         // Tampilkan kalkulasi alokasi waktu & pekan efektif murni dari Database (Kaldik & RPE)
         if (state.perhitungan_alokasi) {
@@ -4607,10 +4832,22 @@ document.addEventListener('DOMContentLoaded', function() {
         document.getElementById('checkTpMasukProta').checked = true;
         document.getElementById('checkTpMasukProsem').checked = true;
 
-        // Cascade CP dari elemen yang terpilih
-        updateCpOptions();
+        // Reset pencarian CP & tampilkan SEMUA CP full-text
+        var cpSearchEl = document.getElementById('inputTpCpSearch');
+        if (cpSearchEl) cpSearchEl.value = '';
+        var cpInputEl = document.getElementById('inputTpCp');
+        if (cpInputEl) {
+            cpInputEl.value = (state.master_cp && state.master_cp.length > 0) ? String(state.master_cp[0].id) : '';
+        }
+        renderProtaTpCpPicker('');
 
         openModal('modalTambahTpBackdrop', 'modalTambahTpDialog');
+        setTimeout(function() {
+            var selCard = document.querySelector('#protaTpCpPicker .pdp-cp-option-card.is-selected');
+            if (selCard && typeof selCard.scrollIntoView === 'function') {
+                selCard.scrollIntoView({ block: 'nearest' });
+            }
+        }, 60);
     }
 
     var btnOpenTambahTp = document.getElementById('btnOpenModalTambahTp');
@@ -4624,12 +4861,44 @@ document.addEventListener('DOMContentLoaded', function() {
 
     var selInputTpElemen = document.getElementById('inputTpElemen');
     if (selInputTpElemen) {
-        selInputTpElemen.addEventListener('change', updateCpOptions);
+        selInputTpElemen.addEventListener('change', function() {
+            renderProtaTpCpPicker();
+        });
     }
 
-    var selInputTpCp = document.getElementById('inputTpCp');
-    if (selInputTpCp) {
-        selInputTpCp.addEventListener('change', updateCpPreview);
+    var inpTpCpSearch = document.getElementById('inputTpCpSearch');
+    if (inpTpCpSearch) {
+        inpTpCpSearch.addEventListener('input', function() {
+            renderProtaTpCpPicker(this.value);
+        });
+    }
+
+    var protaTpCpPickerEl = document.getElementById('protaTpCpPicker');
+    if (protaTpCpPickerEl) {
+        protaTpCpPickerEl.addEventListener('click', function(ev) {
+            var copyBtn = ev.target.closest('.pdp-cp-copy-btn');
+            if (copyBtn) {
+                ev.preventDefault();
+                ev.stopPropagation();
+                copyProtaTpCp(parseInt(copyBtn.getAttribute('data-cp-id'), 10) || 0, copyBtn);
+                return;
+            }
+            var card = ev.target.closest('.pdp-cp-option-card');
+            if (!card) return;
+            // Jangan ganggu jika user sedang memblok/menyorot teks CP untuk disalin manual (Ctrl+C)
+            if (window.getSelection && String(window.getSelection()).trim().length > 0) {
+                return;
+            }
+            selectProtaTpCp(parseInt(card.getAttribute('data-cp-id'), 10) || 0);
+        });
+        protaTpCpPickerEl.addEventListener('keydown', function(ev) {
+            if (ev.key !== 'Enter' && ev.key !== ' ') return;
+            if (ev.target.closest('.pdp-cp-copy-btn')) return;
+            var card = ev.target.closest('.pdp-cp-option-card');
+            if (!card) return;
+            ev.preventDefault();
+            selectProtaTpCp(parseInt(card.getAttribute('data-cp-id'), 10) || 0);
+        });
     }
 
     var btnSubmitNewTp = document.getElementById('btnSubmitNewTp');
@@ -4642,6 +4911,12 @@ document.addEventListener('DOMContentLoaded', function() {
 
             var elVal = document.getElementById('inputTpElemen').value;
             var cpVal = document.getElementById('inputTpCp').value;
+            var cpIdNum = parseInt(cpVal, 10) || 0;
+            var chosenCpObj = (state.master_cp || []).find(function(c) { return Number(c.id) === cpIdNum; });
+            var resolvedElemenId = chosenCpObj && parseInt(chosenCpObj.id_elemen, 10)
+                ? parseInt(chosenCpObj.id_elemen, 10)
+                : (parseInt(elVal, 10) || 0);
+
             var kodeTp = document.getElementById('inputTpKode').value.trim();
             var materi = document.getElementById('inputTpMateri').value.trim();
             var uraian = document.getElementById('inputTpUraian').value.trim();
@@ -4650,8 +4925,8 @@ document.addEventListener('DOMContentLoaded', function() {
             var masukProta = document.getElementById('checkTpMasukProta').checked ? 1 : 0;
             var masukProsem = document.getElementById('checkTpMasukProsem').checked ? 1 : 0;
 
-            if (!elVal || elVal === '0') {
-                Ilmuna.alert('warning', 'Peringatan', 'Silakan pilih Elemen Kurikulum yang tersedia.');
+            if (cpIdNum <= 0) {
+                Ilmuna.alert('warning', 'Peringatan', 'Silakan pilih Capaian Pembelajaran (CP) dari Database terlebih dahulu.');
                 return;
             }
             if (!uraian && !materi) {
@@ -4675,8 +4950,8 @@ document.addEventListener('DOMContentLoaded', function() {
                 fd.append('materi_pokok', materi);
                 fd.append('uraian_tp', uraian);
                 fd.append('alokasi_jam', alokasi);
-                fd.append('id_elemen', parseInt(elVal, 10) || 0);
-                fd.append('id_cp', parseInt(cpVal, 10) || 0);
+                fd.append('id_elemen', resolvedElemenId);
+                fd.append('id_cp', cpIdNum);
                 fd.append('nama_elemen_baru', '');
                 fd.append('masuk_prota', masukProta);
                 fd.append('masuk_prosem', masukProsem);

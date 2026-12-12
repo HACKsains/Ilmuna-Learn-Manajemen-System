@@ -18,6 +18,10 @@
 
 date_default_timezone_set('Asia/Jakarta');
 
+if (isset($_GET['api']) && $_GET['api'] == '1' && !defined('ILMUNA_SKIP_GD_WAF_INTERSTITIAL')) {
+    define('ILMUNA_SKIP_GD_WAF_INTERSTITIAL', true);
+}
+
 require_once __DIR__ . '/../../config.php';
 require_once __DIR__ . '/../../auth.php';
 require_once __DIR__ . '/../../database.php';
@@ -551,6 +555,35 @@ require_once BASE_PATH . '/includes/modal-template.php';
         });
     }
 
+    async function fetchJsonSafe(url, opts, retryCount) {
+        retryCount = retryCount || 0;
+        var reqOpts = Object.assign({ credentials: 'same-origin' }, opts || {});
+        reqOpts.headers = Object.assign({ 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }, reqOpts.headers || {});
+        try {
+            var r = await fetch(url, reqOpts);
+            var txt = await r.text();
+            var trimmed = txt.trim();
+            if (trimmed.charAt(0) !== '{' && trimmed.charAt(0) !== '[') {
+                if (retryCount < 1) {
+                    await new Promise(function (ok) { setTimeout(ok, 450); });
+                    return fetchJsonSafe(url, opts, retryCount + 1);
+                }
+                if (trimmed.indexOf('GUARDIAN DOME') !== -1 || trimmed.indexOf('login') !== -1) {
+                    window.location.reload();
+                    return null;
+                }
+                throw new Error('Respons server tidak valid (HTTP ' + r.status + ').');
+            }
+            return JSON.parse(trimmed);
+        } catch (err) {
+            if (retryCount < 1) {
+                await new Promise(function (ok) { setTimeout(ok, 450); });
+                return fetchJsonSafe(url, opts, retryCount + 1);
+            }
+            throw err;
+        }
+    }
+
     window.ORTU_MON = {
         selectChild: function (siswaId, btnEl) {
             STATE.activeChildId = parseInt(siswaId, 10);
@@ -563,12 +596,9 @@ require_once BASE_PATH . '/includes/modal-template.php';
             if (!STATE.activeChildId) return;
             document.getElementById('ortuMonTableWrap').innerHTML = '<p style="text-align:center;padding:34px;color:#64748B;">Memuat data monitoring anak...</p>';
             try {
-                var r = await fetch(API_URL + '&id_siswa=' + encodeURIComponent(STATE.activeChildId), {
-                    credentials: 'same-origin',
-                    headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }
-                });
-                var res = await r.json();
-                if (res && res.success) {
+                var res = await fetchJsonSafe(API_URL + '&id_siswa=' + encodeURIComponent(STATE.activeChildId));
+                if (!res) return;
+                if (res.success) {
                     STATE.payload = res;
                     var nLen = (res.nilai || []).length;
                     var tList = res.tugas || [];
@@ -591,7 +621,7 @@ require_once BASE_PATH . '/includes/modal-template.php';
                     Ilmuna.error('Gagal Memuat', (res && res.message) || 'Gagal memuat data anak.');
                 }
             } catch (e) {
-                Ilmuna.error('Gagal Memuat', 'Koneksi ke server terganggu.');
+                Ilmuna.error('Gagal Memuat', (e && e.message) ? e.message : 'Koneksi ke server terganggu.');
             }
         },
         renderTab: function () {
