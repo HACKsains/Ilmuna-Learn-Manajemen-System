@@ -3102,7 +3102,7 @@
             }, 4000);
         },
 
-        scopePdfCss(rawCss, scopeId) {
+        scopePdfCss(rawCss, scopeClass) {
             const cleaned = String(rawCss || '').replace(/@page\s*\{[^}]*\}/gi, '');
             return cleaned.replace(/([^{}]+)\{([^{}]*)\}/g, function (_, selectorStr, body) {
                 const trimSel = selectorStr.trim();
@@ -3110,9 +3110,9 @@
                 const scoped = trimSel.split(',').map(function (part) {
                     const p = part.trim();
                     if (!p) return '';
-                    if (p === 'body' || p === 'html') return '#' + scopeId;
-                    if (p === '*') return '#' + scopeId + ' *';
-                    return '#' + scopeId + ' ' + p;
+                    if (p === 'body' || p === 'html') return '.' + scopeClass;
+                    if (p === '*') return '.' + scopeClass + ' *';
+                    return '.' + scopeClass + ' ' + p;
                 }).filter(Boolean).join(', ');
                 return scoped + ' {' + body + '}';
             });
@@ -3123,67 +3123,46 @@
             const doc = new DOMParser().parseFromString(String(htmlStr || ''), 'text/html');
             const styleTags = Array.from(doc.querySelectorAll('style')).map(function (st) { return st.textContent || ''; }).join('\n');
             const sheetSrc = doc.querySelector('.sheet') || doc.body;
-            const scopeId = 'maPdfSandbox';
+            const scopeClass = 'ma-pdf-root';
 
-            const oldHost = document.getElementById(scopeId);
-            if (oldHost) oldHost.remove();
-
-            const host = document.createElement('div');
-            host.id = scopeId;
-            // Lebar 700px pas untuk area cetak A4 (210mm - margin 24mm = 186mm) dan left:0 agar html2canvas tidak memotong sisi kiri!
-            host.style.cssText = 'position:fixed;left:0;top:0;width:700px;background:#FFFFFF;color:#0F172A;font-family:"Segoe UI",Tahoma,Arial,sans-serif;font-size:10pt;line-height:1.5;margin:0;padding:0;box-sizing:border-box;z-index:-9999;pointer-events:none;';
+            // Penting: <style> HARUS berada DI DALAM elemen yang diserahkan ke html2pdf().from(rootEl)
+            // karena html2pdf.js mengkloning rootEl ke .html2pdf__container sendiri!
+            const rootEl = document.createElement('div');
+            rootEl.className = scopeClass;
+            rootEl.style.cssText = 'width:100%;max-width:100%;background:#FFFFFF;color:#0F172A;font-family:"Segoe UI",Tahoma,Arial,Helvetica,sans-serif;font-size:9.8pt;line-height:1.52;margin:0;padding:0;box-sizing:border-box;';
 
             const scopedStyle = document.createElement('style');
-            scopedStyle.textContent = this.scopePdfCss(styleTags, scopeId);
-            host.appendChild(scopedStyle);
+            scopedStyle.textContent = this.scopePdfCss(styleTags, scopeClass);
+            rootEl.appendChild(scopedStyle);
 
             const sheetWrap = document.createElement('div');
             sheetWrap.className = 'sheet';
-            sheetWrap.style.cssText = 'width:700px;max-width:700px;background:#FFFFFF;padding:0;margin:0;box-sizing:border-box;';
+            sheetWrap.style.cssText = 'width:100%;background:#FFFFFF;padding:0;margin:0;box-sizing:border-box;';
             sheetWrap.innerHTML = sheetSrc ? sheetSrc.innerHTML : '';
-            host.appendChild(sheetWrap);
-            document.body.appendChild(host);
+            rootEl.appendChild(sheetWrap);
 
-            try {
-                // Tunggu seluruh gambar Base64 (Logo, Stempel, TTD, QR Code SVG) selesai decode
-                const imgs = Array.from(sheetWrap.querySelectorAll('img'));
-                await Promise.all(imgs.map(function (img) {
-                    if (img.complete && img.naturalWidth > 0) return Promise.resolve();
-                    return new Promise(function (res) {
-                        const timer = setTimeout(res, 2500);
-                        img.onload = function () { clearTimeout(timer); res(); };
-                        img.onerror = function () { clearTimeout(timer); res(); };
-                    });
-                }));
+            // Biarkan html2pdf.js mengatur lebar & posisi .html2pdf__container persis sesuai margin A4 (zero crop!)
+            const pdfBlob = await html2pdfFn()
+                .set({
+                    margin: [14, 15, 15, 15],
+                    filename: filename,
+                    image: { type: 'jpeg', quality: 0.96 },
+                    html2canvas: {
+                        scale: 2,
+                        useCORS: true,
+                        allowTaint: true,
+                        logging: false,
+                        backgroundColor: '#FFFFFF',
+                        scrollX: 0,
+                        scrollY: 0
+                    },
+                    jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait', compress: true },
+                    pagebreak: { mode: ['css', 'legacy'] }
+                })
+                .from(rootEl)
+                .outputPdf('blob');
 
-                const pdfBlob = await html2pdfFn()
-                    .set({
-                        margin: [12, 12, 14, 12],
-                        filename: filename,
-                        image: { type: 'jpeg', quality: 0.96 },
-                        html2canvas: {
-                            scale: 2,
-                            useCORS: true,
-                            allowTaint: true,
-                            logging: false,
-                            backgroundColor: '#FFFFFF',
-                            x: 0,
-                            y: 0,
-                            scrollX: 0,
-                            scrollY: 0,
-                            width: 700,
-                            windowWidth: 700
-                        },
-                        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait', compress: true },
-                        pagebreak: { mode: ['css', 'legacy'] }
-                    })
-                    .from(sheetWrap)
-                    .outputPdf('blob');
-
-                return pdfBlob;
-            } finally {
-                if (host.parentNode) host.parentNode.removeChild(host);
-            }
+            return pdfBlob;
         },
 
         async downloadPdfBlob(mode, id, btnEl) {
@@ -3222,6 +3201,9 @@
                 if (ctype.indexOf('application/json') !== -1) {
                     const data = await res.json();
                     if (data && data.status === 'client_pdf' && data.html) {
+                        if (data.headless_error) {
+                            console.info('[ModulAjar PDF] Menggunakan fallback client PDF:', data.headless_error);
+                        }
                         const fileName = data.filename || defaultName;
                         const pdfBlob = await this.renderHtmlToPdfBlob(data.html, fileName);
                         this.triggerBlobDownload(pdfBlob, fileName);
