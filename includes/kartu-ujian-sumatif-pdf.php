@@ -24,6 +24,9 @@ if (!defined('BASE_PATH')) {
 }
 
 require_once BASE_PATH . '/includes/qrcode_engine.php';
+if (file_exists(BASE_PATH . '/includes/headless-pdf-helper.php')) {
+    require_once BASE_PATH . '/includes/headless-pdf-helper.php';
+}
 if (file_exists(BASE_PATH . '/database.php')) {
     require_once BASE_PATH . '/database.php';
 }
@@ -1470,38 +1473,8 @@ function ilmuna_generate_kartu_ujian_sumatif_pdf(array $cardsData, $targetPdfPat
         return ['ok' => false, 'error' => 'Gagal menulis file HTML sementara ke: ' . $htmlTmp];
     }
 
-    $fileUri = 'file:///' . str_replace('\\', '/', $htmlTmp);
-    $userDataDir = sys_get_temp_dir() . '/edge_pdf_' . uniqid();
-    @mkdir($userDataDir, 0777, true);
-
-    // Gunakan modern Chromium headless flags yang super cepat & stabil di Windows/Apache
-    $cmd = '"' . $bin . '"'
-         . ' --headless=new'
-         . ' --disable-gpu'
-         . ' --no-sandbox'
-         . ' --disable-dev-shm-usage'
-         . ' --disable-software-rasterizer'
-         . ' --disable-extensions'
-         . ' --user-data-dir="' . $userDataDir . '"'
-         . ' --no-pdf-header-footer'
-         . ' --print-to-pdf="' . $targetPdfPath . '"'
-         . ' "' . $fileUri . '" 2>&1';
-
-    @set_time_limit(180);
-    exec($cmd, $out, $ret);
-
+    $resRender = ilmuna_render_html_file_to_pdf($htmlTmp, $targetPdfPath, 180);
     @unlink($htmlTmp);
-    @rmdir($userDataDir);
-
-    if (file_exists($targetPdfPath) && filesize($targetPdfPath) > 0) {
-        return ['ok' => true, 'path' => $targetPdfPath];
-    }
-
-    // PDF tidak terbentuk — kumpulkan info diagnostik
-    $outStr = implode(' | ', array_slice($out, -5));
-    return [
-        'ok'    => false,
-        'error' => 'Headless browser gagal membuat PDF. Exit code: ' . $ret . '. Output: ' . mb_substr($outStr, 0, 300),
-    ];
+    return $resRender;
 }
 

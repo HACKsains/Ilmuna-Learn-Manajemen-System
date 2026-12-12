@@ -19,6 +19,9 @@
 if (!defined('BASE_PATH')) {
     define('BASE_PATH', dirname(__DIR__));
 }
+if (file_exists(BASE_PATH . '/includes/headless-pdf-helper.php')) {
+    require_once BASE_PATH . '/includes/headless-pdf-helper.php';
+}
 
 require_once BASE_PATH . '/includes/qrcode_engine.php';
 if (file_exists(BASE_PATH . '/database.php')) {
@@ -828,35 +831,7 @@ function ilmuna_generate_daftar_token_pdf(array $tokensData, array $metaInfo = [
         return ['ok' => false, 'error' => 'Gagal menulis file HTML sementara ke: ' . $htmlTmp];
     }
 
-    $fileUri = 'file:///' . str_replace('\\', '/', $htmlTmp);
-    $userDataDir = sys_get_temp_dir() . '/edge_tok_' . uniqid();
-    @mkdir($userDataDir, 0777, true);
-
-    $cmd = '"' . $bin . '"'
-         . ' --headless=new'
-         . ' --disable-gpu'
-         . ' --no-sandbox'
-         . ' --disable-dev-shm-usage'
-         . ' --disable-software-rasterizer'
-         . ' --disable-extensions'
-         . ' --user-data-dir="' . $userDataDir . '"'
-         . ' --no-pdf-header-footer'
-         . ' --print-to-pdf="' . $targetPdfPath . '"'
-         . ' "' . $fileUri . '" 2>&1';
-
-    @set_time_limit(180);
-    exec($cmd, $out, $ret);
-
+    $resRender = ilmuna_render_html_file_to_pdf($htmlTmp, $targetPdfPath, 180);
     @unlink($htmlTmp);
-    @rmdir($userDataDir);
-
-    if (file_exists($targetPdfPath) && filesize($targetPdfPath) > 0) {
-        return ['ok' => true, 'path' => $targetPdfPath];
-    }
-
-    $outStr = implode(' | ', array_slice($out, -5));
-    return [
-        'ok'    => false,
-        'error' => 'Headless browser gagal membuat PDF token. Exit code: ' . $ret . '. Output: ' . mb_substr($outStr, 0, 300),
-    ];
+    return $resRender;
 }

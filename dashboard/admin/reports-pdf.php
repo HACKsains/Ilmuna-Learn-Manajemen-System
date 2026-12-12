@@ -21,6 +21,9 @@ if (!defined('ILMUNA_SKIP_GD_WAF_INTERSTITIAL')) {
 require_once __DIR__ . '/../../config.php';
 require_once __DIR__ . '/../../auth.php';
 require_once __DIR__ . '/../../database.php';
+if (file_exists(__DIR__ . '/../../includes/headless-pdf-helper.php')) {
+    require_once __DIR__ . '/../../includes/headless-pdf-helper.php';
+}
 
 if (php_sapi_name() !== 'cli') {
     requireRole(['admin', 'guru']);
@@ -882,10 +885,9 @@ if ($bin) {
 
     file_put_contents($htmlTmp, $html);
 
-    $cmd = '"' . $bin . '" --headless --disable-gpu --run-all-compositor-stages-before-draw --no-pdf-header-footer --print-to-pdf="' . $pdfTmp . '" "file:///' . str_replace('\\', '/', $htmlTmp) . '"';
-    exec($cmd, $o, $ret);
+    $resRender = ilmuna_render_html_file_to_pdf($htmlTmp, $pdfTmp, 180);
 
-    if (file_exists($pdfTmp) && filesize($pdfTmp) > 0) {
+    if (!empty($resRender['ok']) && file_exists($pdfTmp) && filesize($pdfTmp) > 0) {
         $filename = 'daftar-nilai-' . preg_replace('/[^a-zA-Z0-9_-]/', '_', $kelasInfo['nama_kelas']) . '-' . preg_replace('/[^a-zA-Z0-9_-]/', '_', $mapelInfo['nama_mata_pelajaran']) . '-' . date('Ymd-His') . '.pdf';
 
         while (ob_get_level() > 0) {

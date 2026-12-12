@@ -3130,7 +3130,8 @@
 
             const host = document.createElement('div');
             host.id = scopeId;
-            host.style.cssText = 'position:fixed;left:-12000px;top:0;width:794px;background:#FFFFFF;color:#0F172A;font-family:"Segoe UI",Tahoma,Arial,sans-serif;font-size:10.5px;line-height:1.48;margin:0;padding:0;box-sizing:border-box;z-index:-1;pointer-events:none;';
+            // Lebar 700px pas untuk area cetak A4 (210mm - margin 24mm = 186mm) dan left:0 agar html2canvas tidak memotong sisi kiri!
+            host.style.cssText = 'position:fixed;left:0;top:0;width:700px;background:#FFFFFF;color:#0F172A;font-family:"Segoe UI",Tahoma,Arial,sans-serif;font-size:10pt;line-height:1.5;margin:0;padding:0;box-sizing:border-box;z-index:-9999;pointer-events:none;';
 
             const scopedStyle = document.createElement('style');
             scopedStyle.textContent = this.scopePdfCss(styleTags, scopeId);
@@ -3138,7 +3139,7 @@
 
             const sheetWrap = document.createElement('div');
             sheetWrap.className = 'sheet';
-            sheetWrap.style.cssText = 'width:794px;background:#FFFFFF;padding:0;margin:0;box-sizing:border-box;';
+            sheetWrap.style.cssText = 'width:700px;max-width:700px;background:#FFFFFF;padding:0;margin:0;box-sizing:border-box;';
             sheetWrap.innerHTML = sheetSrc ? sheetSrc.innerHTML : '';
             host.appendChild(sheetWrap);
             document.body.appendChild(host);
@@ -3157,7 +3158,7 @@
 
                 const pdfBlob = await html2pdfFn()
                     .set({
-                        margin: [10, 11, 12, 11],
+                        margin: [12, 12, 14, 12],
                         filename: filename,
                         image: { type: 'jpeg', quality: 0.96 },
                         html2canvas: {
@@ -3166,11 +3167,15 @@
                             allowTaint: true,
                             logging: false,
                             backgroundColor: '#FFFFFF',
-                            width: 794,
-                            windowWidth: 794
+                            x: 0,
+                            y: 0,
+                            scrollX: 0,
+                            scrollY: 0,
+                            width: 700,
+                            windowWidth: 700
                         },
                         jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait', compress: true },
-                        pagebreak: { mode: ['avoid-all', 'css', 'legacy'] }
+                        pagebreak: { mode: ['css', 'legacy'] }
                     })
                     .from(sheetWrap)
                     .outputPdf('blob');

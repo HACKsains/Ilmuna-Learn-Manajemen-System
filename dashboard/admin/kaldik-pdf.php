@@ -58,6 +58,10 @@ if (!function_exists('getTanggalHijriyah')) {
     }
 }
 
+if (file_exists(__DIR__ . '/../../includes/headless-pdf-helper.php')) {
+    require_once __DIR__ . '/../../includes/headless-pdf-helper.php';
+}
+
 if (!function_exists('ilmuna_get_headless_browser_bin')) {
     function ilmuna_get_headless_browser_bin() {
         $candidates = [
@@ -1000,10 +1004,9 @@ if ($bin) {
 
     file_put_contents($htmlTmp, $html);
 
-    $cmd = '"' . $bin . '" --headless --disable-gpu --run-all-compositor-stages-before-draw --no-pdf-header-footer --print-to-pdf="' . $pdfTmp . '" "file:///' . str_replace('\\', '/', $htmlTmp) . '"';
-    exec($cmd, $o, $ret);
+    $resRender = ilmuna_render_html_file_to_pdf($htmlTmp, $pdfTmp, 180);
 
-    if (file_exists($pdfTmp) && filesize($pdfTmp) > 0) {
+    if (!empty($resRender['ok']) && file_exists($pdfTmp) && filesize($pdfTmp) > 0) {
         $filename = 'kalender-pendidikan-rpe-' . str_replace('/', '-', $tahun) . '-' . date('Ymd-His') . '.pdf';
 
         while (ob_get_level() > 0) {

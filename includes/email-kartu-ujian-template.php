@@ -19,6 +19,9 @@ if (!defined('BASE_PATH')) {
 }
 
 require_once BASE_PATH . '/dashboard/admin/users-email-template.php';
+if (file_exists(BASE_PATH . '/includes/headless-pdf-helper.php')) {
+    require_once BASE_PATH . '/includes/headless-pdf-helper.php';
+}
 
 /**
  * Deteksi peramban headless (Edge / Chrome) untuk ekspor PDF presisi tinggi
@@ -613,12 +616,10 @@ function ilmuna_generate_kartu_ujian_pdf($cardData, $targetPdfPath = null) {
         return false;
     }
 
-    $cmd = '"' . $bin . '" --headless --disable-gpu --run-all-compositor-stages-before-draw --no-pdf-header-footer --print-to-pdf="' . $targetPdfPath . '" "file:///' . str_replace('\\', '/', $htmlTmp) . '"';
-    exec($cmd, $out, $ret);
-
+    $resRender = ilmuna_render_html_file_to_pdf($htmlTmp, $targetPdfPath, 180);
     @unlink($htmlTmp);
 
-    if (file_exists($targetPdfPath) && filesize($targetPdfPath) > 0) {
+    if (!empty($resRender['ok']) && file_exists($targetPdfPath) && filesize($targetPdfPath) > 0) {
         return $targetPdfPath;
     }
 

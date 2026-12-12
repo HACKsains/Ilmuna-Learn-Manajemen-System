@@ -23,6 +23,9 @@ if (!defined('BASE_PATH')) {
 if (file_exists(BASE_PATH . '/includes/qrcode_engine.php')) {
     require_once BASE_PATH . '/includes/qrcode_engine.php';
 }
+if (file_exists(BASE_PATH . '/includes/headless-pdf-helper.php')) {
+    require_once BASE_PATH . '/includes/headless-pdf-helper.php';
+}
 
 /**
  * 1. Deteksi Headless Browser (Microsoft Edge / Google Chrome / Chromium)
@@ -309,40 +312,49 @@ function ilmuna_ma_render_qr_attachments_html(array $lampiranList) {
  */
 function ilmuna_ma_pdf_base_css() {
     return '
-        @page { size: A4 portrait; margin: 13mm 14mm 14mm 14mm; }
+        @page { size: A4 portrait; margin: 14mm 14mm 15mm 14mm; }
         * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-        body { font-family: "Segoe UI", Tahoma, Arial, sans-serif; font-size: 10.5px; color: #0F172A; background: #FFFFFF; margin: 0; padding: 0; line-height: 1.48; }
-        .sheet { width: 100%; }
-        .header-kop { display: flex; align-items: center; justify-content: space-between; border-bottom: 3px double #1D3B5E; padding-bottom: 8px; margin-bottom: 12px; }
+        html, body { margin: 0; padding: 0; background: #FFFFFF; color: #0F172A; font-family: "Segoe UI", Tahoma, Arial, Helvetica, sans-serif; font-size: 10pt; line-height: 1.5; }
+        .sheet { width: 100%; max-width: 100%; margin: 0; padding: 0; }
+        .header-kop { display: flex; align-items: center; justify-content: space-between; gap: 10px; border-bottom: 3px double #1D3B5E; padding-bottom: 9px; margin-bottom: 12px; }
         .kop-logo { width: 62px; height: 62px; object-fit: contain; flex-shrink: 0; }
-        .kop-text { text-align: center; flex: 1; padding: 0 10px; }
-        .kop-text h2 { margin: 0 0 2px; font-size: 14.5px; font-weight: 800; color: #1D3B5E; text-transform: uppercase; letter-spacing: 0.4px; }
-        .kop-text p { margin: 1px 0 0; font-size: 9.5px; color: #475569; }
-        .doc-title-box { text-align: center; margin: 8px 0 12px; }
-        .doc-title { margin: 0; font-size: 14px; font-weight: 800; color: #1D3B5E; text-transform: uppercase; letter-spacing: 0.5px; }
-        .doc-subtitle { margin: 3px 0 0; font-size: 10.5px; font-weight: 600; color: #0D7A87; }
-        .sec-head { background: linear-gradient(90deg, #1D3B5E 0%, #0D7A87 100%); color: #FFFFFF; font-weight: 700; font-size: 10.5px; padding: 5px 10px; border-radius: 5px; text-transform: uppercase; letter-spacing: 0.4px; margin: 12px 0 7px; page-break-after: avoid; }
-        table.meta { width: 100%; border-collapse: collapse; margin-bottom: 10px; font-size: 10.2px; }
-        table.meta td { border: 1px solid #CBD5E1; padding: 5px 8px; vertical-align: top; }
-        table.meta td.lbl { width: 20%; font-weight: 700; background: #F1F5F9; color: #1E293B; }
-        table.grid { width: 100%; border-collapse: collapse; margin-bottom: 10px; font-size: 10.2px; }
-        table.grid th, table.grid td { border: 1px solid #CBD5E1; padding: 6px 8px; vertical-align: top; }
+        .kop-spacer { width: 62px; flex-shrink: 0; }
+        .kop-text { text-align: center; flex: 1; min-width: 0; padding: 0 6px; }
+        .kop-text h2 { margin: 0 0 2px; font-size: 13.5pt; font-weight: 800; color: #1D3B5E; text-transform: uppercase; letter-spacing: 0.35px; line-height: 1.25; }
+        .kop-text p { margin: 1.5px 0 0; font-size: 8.8pt; color: #475569; line-height: 1.35; }
+        .doc-title-box { text-align: center; margin: 8px 0 12px; padding: 8px 12px; background: #F8FAFC; border: 1px solid #CBD5E1; border-top: 3px solid #0D7A87; border-radius: 6px; }
+        .doc-title { margin: 0; font-size: 12.5pt; font-weight: 800; color: #1D3B5E; text-transform: uppercase; letter-spacing: 0.5px; }
+        .doc-subtitle { margin: 3px 0 0; font-size: 9.5pt; font-weight: 600; color: #0D7A87; line-height: 1.35; }
+        .sec-head { background: #1D3B5E; background-image: linear-gradient(90deg, #1D3B5E 0%, #0D7A87 100%); color: #FFFFFF; font-weight: 700; font-size: 9.8pt; padding: 5.5px 10px; border-radius: 4px; text-transform: uppercase; letter-spacing: 0.35px; margin: 13px 0 6px; break-after: avoid; page-break-after: avoid; }
+        table.meta, table.grid { width: 100%; table-layout: fixed; border-collapse: collapse; margin-bottom: 10px; font-size: 9.4pt; }
+        table.meta td { border: 1px solid #CBD5E1; padding: 5px 8px; vertical-align: top; overflow-wrap: break-word; word-wrap: break-word; line-height: 1.45; }
+        table.meta tr { break-inside: avoid; page-break-inside: avoid; }
+        table.meta td.lbl { width: 19%; font-weight: 700; background: #F1F5F9; color: #1E293B; }
+        table.meta td.val { width: 31%; color: #0F172A; }
+        table.grid thead { display: table-header-group; }
+        table.grid th, table.grid td { border: 1px solid #CBD5E1; padding: 6px 8px; vertical-align: top; overflow-wrap: break-word; word-wrap: break-word; line-height: 1.5; }
         table.grid th { background: #F1F5F9; color: #1D3B5E; font-weight: 700; text-align: left; }
-        .text-block { white-space: pre-line; word-break: break-word; }
-        .badge { display: inline-block; padding: 2px 7px; border-radius: 4px; font-size: 9.5px; font-weight: 700; }
-        .qr-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 4px; }
-        .qr-card { display: flex; align-items: center; gap: 10px; border: 1px solid #CBD5E1; border-radius: 8px; padding: 8px; background: #F8FAFC; page-break-inside: avoid; }
-        .qr-box { width: 96px; height: 96px; flex-shrink: 0; background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 6px; padding: 2px; display: flex; align-items: center; justify-content: center; }
+        table.grid tbody tr.no-split { break-inside: avoid; page-break-inside: avoid; }
+        .text-block { white-space: pre-line; text-align: left; overflow-wrap: break-word; word-wrap: break-word; }
+        .text-justify { white-space: pre-line; text-align: justify; overflow-wrap: break-word; word-wrap: break-word; }
+        .cp-item, .tp-item { margin-bottom: 5px; text-align: justify; }
+        .cp-item:last-child, .tp-item:last-child { margin-bottom: 0; }
+        .badge { display: inline-block; padding: 2px 7px; border-radius: 4px; font-size: 8.5pt; font-weight: 700; }
+        .qr-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin-top: 5px; }
+        .qr-card { display: flex; align-items: center; gap: 9px; border: 1px solid #CBD5E1; border-radius: 6px; padding: 7px; background: #F8FAFC; break-inside: avoid; page-break-inside: avoid; }
+        .qr-box { width: 88px; height: 88px; flex-shrink: 0; background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 5px; padding: 2px; display: flex; align-items: center; justify-content: center; }
+        .qr-box img { width: 82px !important; height: 82px !important; display: block; }
         .qr-info { flex: 1; min-width: 0; }
-        .qr-idx { font-size: 9px; font-weight: 700; color: #0D7A87; text-transform: uppercase; margin-bottom: 2px; }
-        .qr-name { font-size: 10.5px; font-weight: 800; color: #0F172A; word-break: break-word; margin-bottom: 3px; }
-        .qr-hint { font-size: 8.8px; color: #475569; margin-bottom: 2px; }
-        .qr-url { font-size: 8px; color: #0284C7; word-break: break-all; font-family: Consolas, monospace; }
-        table.sig { width: 100%; margin-top: 22px; border-collapse: collapse; font-size: 10.5px; page-break-inside: avoid; }
-        table.sig td { width: 50%; text-align: center; vertical-align: top; padding: 4px 10px; }
-        .sig-space { height: 58px; position: relative; }
-        .stempel-img { position: absolute; left: 22%; top: -8px; width: 76px; opacity: 0.82; pointer-events: none; }
-        .ttd-img { position: absolute; left: 36%; top: 0; height: 54px; pointer-events: none; }
+        .qr-idx { font-size: 8pt; font-weight: 700; color: #0D7A87; text-transform: uppercase; margin-bottom: 2px; }
+        .qr-name { font-size: 9.2pt; font-weight: 800; color: #0F172A; overflow-wrap: break-word; margin-bottom: 2px; }
+        .qr-hint { font-size: 8pt; color: #475569; margin-bottom: 2px; }
+        .qr-url { font-size: 7.5pt; color: #0284C7; word-break: break-all; font-family: Consolas, "Courier New", monospace; }
+        .sig-wrap { break-inside: avoid; page-break-inside: avoid; margin-top: 20px; }
+        table.sig { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 9.5pt; }
+        table.sig td { width: 50%; text-align: center; vertical-align: top; padding: 4px 12px; }
+        .sig-space { height: 60px; position: relative; }
+        .stempel-img { position: absolute; left: 22%; top: -6px; width: 74px; opacity: 0.82; pointer-events: none; }
+        .ttd-img { position: absolute; left: 36%; top: 2px; height: 52px; pointer-events: none; }
     ';
 }
 
@@ -357,10 +369,17 @@ function ilmuna_render_modul_ajar_pdf_html(array $data) {
     $metodeNames = $data['metode_names'] ?? [];
     $meta        = ilmuna_ma_extract_school_meta($data);
 
+    $jamMulaiClean   = trim((string)($modul['jam_mulai'] ?? ''));
+    $jamSelesaiClean = trim((string)($modul['jam_selesai'] ?? ''));
     $jamStr = '';
-    if (!empty($modul['jam_mulai']) || !empty($modul['jam_selesai'])) {
-        $jamStr = ' (' . htmlspecialchars(trim(($modul['jam_mulai'] ?? '') . ' - ' . ($modul['jam_selesai'] ?? ''), ' -'), ENT_QUOTES, 'UTF-8') . ' WIB)';
+    if ($jamMulaiClean !== '' && $jamSelesaiClean !== '') {
+        $jamStr = ' (' . htmlspecialchars($jamMulaiClean . ' - ' . $jamSelesaiClean, ENT_QUOTES, 'UTF-8') . ' WIB)';
+    } elseif ($jamMulaiClean !== '') {
+        $jamStr = ' (' . htmlspecialchars($jamMulaiClean, ENT_QUOTES, 'UTF-8') . ' WIB)';
     }
+    $tglDisplay = ilmuna_ma_indo_date($modul['tanggal'] ?? null, true);
+    $tglJamDisplay = ($tglDisplay !== '-' ? $tglDisplay : '') . $jamStr;
+    if (trim($tglJamDisplay) === '') $tglJamDisplay = '-';
     $lampiranHtml = ilmuna_ma_render_qr_attachments_html($modul['lampiran'] ?? []);
 
     ob_start();
@@ -378,49 +397,57 @@ function ilmuna_render_modul_ajar_pdf_html(array $data) {
         <?php if ($meta['logo_b64'] !== ''): ?>
             <img src="<?= $meta['logo_b64'] ?>" class="kop-logo" alt="Logo">
         <?php else: ?>
-            <div style="width:62px;"></div>
+            <div class="kop-spacer"></div>
         <?php endif; ?>
         <div class="kop-text">
             <h2><?= $meta['nama_sekolah'] ?></h2>
             <?php if ($meta['alamat_sekolah'] !== ''): ?><p><?= $meta['alamat_sekolah'] ?></p><?php endif; ?>
             <?php if ($meta['kontak_sekolah'] !== ''): ?><p><?= $meta['kontak_sekolah'] ?></p><?php endif; ?>
         </div>
-        <div style="width:62px;"></div>
+        <div class="kop-spacer"></div>
     </div>
 
     <div class="doc-title-box">
         <div class="doc-title">MODUL AJAR KURIKULUM MERDEKA</div>
-        <div class="doc-subtitle"><?= htmlspecialchars($modul['nama_mata_pelajaran'] ?? '', ENT_QUOTES, 'UTF-8') ?> &bull; <?= htmlspecialchars($modul['nama_kelas'] ?? '', ENT_QUOTES, 'UTF-8') ?> &bull; Pertemuan ke-<?= (int)($modul['pertemuan_ke'] ?? 1) ?></div>
+        <div class="doc-subtitle"><?= htmlspecialchars($modul['nama_mata_pelajaran'] ?? '', ENT_QUOTES, 'UTF-8') ?> &bull; Kelas <?= htmlspecialchars($modul['nama_kelas'] ?? '', ENT_QUOTES, 'UTF-8') ?> &bull; Pertemuan ke-<?= (int)($modul['pertemuan_ke'] ?? 1) ?></div>
     </div>
 
     <div class="sec-head">I. Informasi Umum &amp; Identitas Modul</div>
     <table class="meta">
+        <colgroup>
+            <col style="width:19%;">
+            <col style="width:31%;">
+            <col style="width:19%;">
+            <col style="width:31%;">
+        </colgroup>
         <tr>
-            <td class="lbl">Satuan Pendidikan</td><td><?= $meta['nama_sekolah'] ?></td>
-            <td class="lbl">Tahun / Semester</td><td><?= htmlspecialchars($modul['tahun_pelajaran'] ?? '2026/2027', ENT_QUOTES, 'UTF-8') ?> / <?= htmlspecialchars($modul['semester'] ?? 'Ganjil', ENT_QUOTES, 'UTF-8') ?></td>
+            <td class="lbl">Satuan Pendidikan</td><td class="val"><?= $meta['nama_sekolah'] ?></td>
+            <td class="lbl">Tahun / Semester</td><td class="val"><?= htmlspecialchars($modul['tahun_pelajaran'] ?? '2026/2027', ENT_QUOTES, 'UTF-8') ?> / <?= htmlspecialchars($modul['semester'] ?? 'Ganjil', ENT_QUOTES, 'UTF-8') ?></td>
         </tr>
         <tr>
-            <td class="lbl">Mata Pelajaran</td><td><?= htmlspecialchars($modul['nama_mata_pelajaran'] ?? '-', ENT_QUOTES, 'UTF-8') ?></td>
-            <td class="lbl">Kelas / Fase</td><td><?= htmlspecialchars($modul['nama_kelas'] ?? '-', ENT_QUOTES, 'UTF-8') ?> / <?= htmlspecialchars($modul['fase'] ?? 'Fase E', ENT_QUOTES, 'UTF-8') ?></td>
+            <td class="lbl">Mata Pelajaran</td><td class="val"><?= htmlspecialchars($modul['nama_mata_pelajaran'] ?? '-', ENT_QUOTES, 'UTF-8') ?></td>
+            <td class="lbl">Kelas / Fase</td><td class="val"><?= htmlspecialchars($modul['nama_kelas'] ?? '-', ENT_QUOTES, 'UTF-8') ?> / <?= htmlspecialchars($modul['fase'] ?? 'Fase E', ENT_QUOTES, 'UTF-8') ?></td>
         </tr>
         <tr>
-            <td class="lbl">Guru Penyusun</td><td><?= $meta['nama_guru'] ?></td>
-            <td class="lbl">Pertemuan Ke-</td><td><strong>Pertemuan ke-<?= (int)($modul['pertemuan_ke'] ?? 1) ?></strong></td>
+            <td class="lbl">Guru Penyusun</td><td class="val"><?= $meta['nama_guru'] ?></td>
+            <td class="lbl">Pertemuan Ke-</td><td class="val"><strong>Pertemuan ke-<?= (int)($modul['pertemuan_ke'] ?? 1) ?></strong></td>
         </tr>
         <tr>
             <td class="lbl">Nama Modul Ajar</td><td colspan="3"><strong><?= htmlspecialchars($modul['judul_modul'] ?? '-', ENT_QUOTES, 'UTF-8') ?></strong></td>
         </tr>
         <tr>
-            <td class="lbl">Tanggal &amp; Jam</td><td><?= ilmuna_ma_indo_date($modul['tanggal'] ?? null, true) . $jamStr ?></td>
-            <td class="lbl">Alokasi Waktu</td><td><?= (int)($modul['jumlah_jp'] ?? 2) ?> JP &times; <?= (int)($modul['alokasi_per_jp'] ?? 45) ?> Menit (<?= (int)($modul['total_menit'] ?? 90) ?> Menit)</td>
+            <td class="lbl">Tanggal &amp; Jam</td><td class="val"><?= $tglJamDisplay ?></td>
+            <td class="lbl">Alokasi Waktu</td><td class="val"><?= (int)($modul['jumlah_jp'] ?? 2) ?> JP &times; <?= (int)($modul['alokasi_per_jp'] ?? 45) ?> Menit (<?= (int)($modul['total_menit'] ?? 90) ?> Menit)</td>
         </tr>
         <tr>
-            <td class="lbl">Target Peserta Didik</td><td><?= htmlspecialchars(ilmuna_ma_val($modul, 'target_peserta_didik', 'Peserta Didik Reguler / Tipikal'), ENT_QUOTES, 'UTF-8') ?></td>
-            <td class="lbl">Model Pembelajaran</td><td><?= htmlspecialchars(!empty($modelNames) ? implode(', ', $modelNames) : '-', ENT_QUOTES, 'UTF-8') ?></td>
+            <td class="lbl">Target Peserta Didik</td><td class="val"><?= htmlspecialchars(ilmuna_ma_val($modul, 'target_peserta_didik', 'Peserta Didik Reguler / Tipikal'), ENT_QUOTES, 'UTF-8') ?></td>
+            <td class="lbl">Status Modul</td><td class="val"><?= htmlspecialchars(($modul['status'] ?? 'Draft') . (($modul['meeting_status'] ?? '') === 'final' ? ' (Final / Terkunci)' : ''), ENT_QUOTES, 'UTF-8') ?></td>
         </tr>
         <tr>
-            <td class="lbl">Metode Pembelajaran</td><td><?= htmlspecialchars(!empty($metodeNames) ? implode(', ', $metodeNames) : '-', ENT_QUOTES, 'UTF-8') ?></td>
-            <td class="lbl">Status Modul</td><td><?= htmlspecialchars(($modul['status'] ?? 'Draft') . (($modul['meeting_status'] ?? '') === 'final' ? ' (Final / Terkunci)' : ''), ENT_QUOTES, 'UTF-8') ?></td>
+            <td class="lbl">Model Pembelajaran</td><td colspan="3" class="text-block"><?= htmlspecialchars(!empty($modelNames) ? implode(', ', $modelNames) : '-', ENT_QUOTES, 'UTF-8') ?></td>
+        </tr>
+        <tr>
+            <td class="lbl">Metode Pembelajaran</td><td colspan="3" class="text-block"><?= htmlspecialchars(!empty($metodeNames) ? implode(', ', $metodeNames) : '-', ENT_QUOTES, 'UTF-8') ?></td>
         </tr>
         <tr>
             <td class="lbl">Profil Pelajar Pancasila</td><td colspan="3" class="text-block"><?= htmlspecialchars(ilmuna_ma_val($modul, 'profil_pelajar_pancasila'), ENT_QUOTES, 'UTF-8') ?></td>
@@ -435,12 +462,16 @@ function ilmuna_render_modul_ajar_pdf_html(array $data) {
 
     <div class="sec-head">II. Kompetensi Inti (CP, TP, ATP &amp; ITP)</div>
     <table class="grid">
+        <colgroup>
+            <col style="width:24%;">
+            <col style="width:76%;">
+        </colgroup>
         <tr>
-            <th style="width:24%;">Capaian Pembelajaran (CP)</th>
+            <th>Capaian Pembelajaran (CP)</th>
             <td>
                 <?php if (!empty($cpRows)): ?>
                     <?php foreach ($cpRows as $c): ?>
-                        <div style="margin-bottom:5px;">
+                        <div class="cp-item">
                             <?php if (!empty($c['nama_elemen'])): ?><strong>[<?= htmlspecialchars($c['nama_elemen'], ENT_QUOTES, 'UTF-8') ?>]</strong> <?php endif; ?>
                             <?= nl2br(htmlspecialchars((string)($c['cp'] ?? ''), ENT_QUOTES, 'UTF-8')) ?>
                         </div>
@@ -453,49 +484,54 @@ function ilmuna_render_modul_ajar_pdf_html(array $data) {
             <td>
                 <?php if (!empty($tpRows)): ?>
                     <?php foreach ($tpRows as $t): ?>
-                        <div style="margin-bottom:4px;">
+                        <div class="tp-item">
                             <?php if (!empty($t['kode_tp'])): ?><strong>(<?= htmlspecialchars($t['kode_tp'], ENT_QUOTES, 'UTF-8') ?>)</strong> <?php endif; ?>
                             <?= nl2br(htmlspecialchars((string)($t['tp'] ?? ''), ENT_QUOTES, 'UTF-8')) ?>
                         </div>
                     <?php endforeach; ?>
                 <?php endif; ?>
                 <?php if (!empty($modul['tp_custom']) && empty($tpRows)): ?>
-                    <div class="text-block"><?= htmlspecialchars((string)$modul['tp_custom'], ENT_QUOTES, 'UTF-8') ?></div>
+                    <div class="text-justify"><?= htmlspecialchars((string)$modul['tp_custom'], ENT_QUOTES, 'UTF-8') ?></div>
                 <?php elseif (empty($tpRows)): ?>-<?php endif; ?>
             </td>
         </tr>
-        <tr><th>Alur Tujuan Pembelajaran (ATP)</th><td class="text-block"><?= htmlspecialchars(ilmuna_ma_val($modul, 'atp_custom'), ENT_QUOTES, 'UTF-8') ?></td></tr>
-        <tr><th>Indikator Ketercapaian (ITP)</th><td class="text-block"><?= htmlspecialchars(ilmuna_ma_val($modul, 'itp_custom'), ENT_QUOTES, 'UTF-8') ?></td></tr>
-        <tr><th>Pemahaman Bermakna</th><td class="text-block"><?= htmlspecialchars(ilmuna_ma_val($modul, 'pemahaman_bermakna'), ENT_QUOTES, 'UTF-8') ?></td></tr>
-        <tr><th>Pertanyaan Pemantik</th><td class="text-block"><?= htmlspecialchars(ilmuna_ma_val($modul, 'pertanyaan_pemantik'), ENT_QUOTES, 'UTF-8') ?></td></tr>
+        <tr><th>Alur Tujuan Pembelajaran (ATP)</th><td class="text-justify"><?= htmlspecialchars(ilmuna_ma_val($modul, 'atp_custom'), ENT_QUOTES, 'UTF-8') ?></td></tr>
+        <tr><th>Indikator Ketercapaian (ITP)</th><td class="text-justify"><?= htmlspecialchars(ilmuna_ma_val($modul, 'itp_custom'), ENT_QUOTES, 'UTF-8') ?></td></tr>
+        <tr><th>Pemahaman Bermakna</th><td class="text-justify"><?= htmlspecialchars(ilmuna_ma_val($modul, 'pemahaman_bermakna'), ENT_QUOTES, 'UTF-8') ?></td></tr>
+        <tr><th>Pertanyaan Pemantik</th><td class="text-justify"><?= htmlspecialchars(ilmuna_ma_val($modul, 'pertanyaan_pemantik'), ENT_QUOTES, 'UTF-8') ?></td></tr>
         <?php if (!empty($modul['persiapan_pembelajaran'])): ?>
-        <tr><th>Persiapan Pembelajaran</th><td class="text-block"><?= htmlspecialchars((string)$modul['persiapan_pembelajaran'], ENT_QUOTES, 'UTF-8') ?></td></tr>
+        <tr><th>Persiapan Pembelajaran</th><td class="text-justify"><?= htmlspecialchars((string)$modul['persiapan_pembelajaran'], ENT_QUOTES, 'UTF-8') ?></td></tr>
         <?php endif; ?>
     </table>
 
     <div class="sec-head">III. Skenario Kegiatan Pembelajaran</div>
     <table class="grid">
+        <colgroup>
+            <col style="width:20%;">
+            <col style="width:67%;">
+            <col style="width:13%;">
+        </colgroup>
         <thead>
             <tr>
-                <th style="width:22%;">Tahap Kegiatan</th>
+                <th>Tahap Kegiatan</th>
                 <th>Uraian Aktivitas Pembelajaran</th>
-                <th style="width:13%;text-align:center;">Alokasi</th>
+                <th style="text-align:center;">Alokasi</th>
             </tr>
         </thead>
         <tbody>
             <tr>
                 <td><strong>1. Pendahuluan / Pembukaan</strong></td>
-                <td class="text-block"><?= htmlspecialchars(ilmuna_ma_val($modul, 'kegiatan_pendahuluan'), ENT_QUOTES, 'UTF-8') ?></td>
+                <td class="text-justify"><?= htmlspecialchars(ilmuna_ma_val($modul, 'kegiatan_pendahuluan'), ENT_QUOTES, 'UTF-8') ?></td>
                 <td style="text-align:center;font-weight:700;"><?= (int)($modul['durasi_pembukaan'] ?? 15) ?> Menit</td>
             </tr>
             <tr>
                 <td><strong>2. Kegiatan Inti</strong></td>
-                <td class="text-block"><?= htmlspecialchars(ilmuna_ma_val($modul, 'kegiatan_inti'), ENT_QUOTES, 'UTF-8') ?></td>
+                <td class="text-justify"><?= htmlspecialchars(ilmuna_ma_val($modul, 'kegiatan_inti'), ENT_QUOTES, 'UTF-8') ?></td>
                 <td style="text-align:center;font-weight:700;"><?= (int)($modul['durasi_inti'] ?? 60) ?> Menit</td>
             </tr>
             <tr>
                 <td><strong>3. Penutup</strong></td>
-                <td class="text-block"><?= htmlspecialchars(ilmuna_ma_val($modul, 'kegiatan_penutup'), ENT_QUOTES, 'UTF-8') ?></td>
+                <td class="text-justify"><?= htmlspecialchars(ilmuna_ma_val($modul, 'kegiatan_penutup'), ENT_QUOTES, 'UTF-8') ?></td>
                 <td style="text-align:center;font-weight:700;"><?= (int)($modul['durasi_penutup'] ?? 15) ?> Menit</td>
             </tr>
         </tbody>
@@ -503,46 +539,56 @@ function ilmuna_render_modul_ajar_pdf_html(array $data) {
 
     <div class="sec-head">IV. Asesmen, Pengayaan &amp; Refleksi</div>
     <table class="grid">
-        <?php if (!empty($modul['asesmen_diagnostik'])): ?><tr><th style="width:24%;">Asesmen Diagnostik</th><td class="text-block"><?= htmlspecialchars((string)$modul['asesmen_diagnostik'], ENT_QUOTES, 'UTF-8') ?></td></tr><?php endif; ?>
-        <?php if (!empty($modul['asesmen_formatif'])): ?><tr><th style="width:24%;">Asesmen Formatif</th><td class="text-block"><?= htmlspecialchars((string)$modul['asesmen_formatif'], ENT_QUOTES, 'UTF-8') ?></td></tr><?php endif; ?>
-        <?php if (!empty($modul['asesmen_sumatif'])): ?><tr><th style="width:24%;">Asesmen Sumatif</th><td class="text-block"><?= htmlspecialchars((string)$modul['asesmen_sumatif'], ENT_QUOTES, 'UTF-8') ?></td></tr><?php endif; ?>
-        <?php if (!empty($modul['pengayaan_remedial'])): ?><tr><th style="width:24%;">Pengayaan &amp; Remedial</th><td class="text-block"><?= htmlspecialchars((string)$modul['pengayaan_remedial'], ENT_QUOTES, 'UTF-8') ?></td></tr><?php endif; ?>
-        <tr><th style="width:24%;">Refleksi Guru</th><td class="text-block"><?= htmlspecialchars(ilmuna_ma_val($modul, 'refleksi_guru'), ENT_QUOTES, 'UTF-8') ?></td></tr>
-        <tr><th style="width:24%;">Refleksi Peserta Didik</th><td class="text-block"><?= htmlspecialchars(ilmuna_ma_val($modul, 'refleksi_siswa'), ENT_QUOTES, 'UTF-8') ?></td></tr>
+        <colgroup>
+            <col style="width:24%;">
+            <col style="width:76%;">
+        </colgroup>
+        <?php if (!empty($modul['asesmen_diagnostik'])): ?><tr><th>Asesmen Diagnostik</th><td class="text-justify"><?= htmlspecialchars((string)$modul['asesmen_diagnostik'], ENT_QUOTES, 'UTF-8') ?></td></tr><?php endif; ?>
+        <?php if (!empty($modul['asesmen_formatif'])): ?><tr><th>Asesmen Formatif</th><td class="text-justify"><?= htmlspecialchars((string)$modul['asesmen_formatif'], ENT_QUOTES, 'UTF-8') ?></td></tr><?php endif; ?>
+        <?php if (!empty($modul['asesmen_sumatif'])): ?><tr><th>Asesmen Sumatif</th><td class="text-justify"><?= htmlspecialchars((string)$modul['asesmen_sumatif'], ENT_QUOTES, 'UTF-8') ?></td></tr><?php endif; ?>
+        <?php if (!empty($modul['pengayaan_remedial'])): ?><tr><th>Pengayaan &amp; Remedial</th><td class="text-justify"><?= htmlspecialchars((string)$modul['pengayaan_remedial'], ENT_QUOTES, 'UTF-8') ?></td></tr><?php endif; ?>
+        <tr><th>Refleksi Guru</th><td class="text-justify"><?= htmlspecialchars(ilmuna_ma_val($modul, 'refleksi_guru'), ENT_QUOTES, 'UTF-8') ?></td></tr>
+        <tr><th>Refleksi Peserta Didik</th><td class="text-justify"><?= htmlspecialchars(ilmuna_ma_val($modul, 'refleksi_siswa'), ENT_QUOTES, 'UTF-8') ?></td></tr>
     </table>
 
     <div class="sec-head">V. LKPD, Bahan Bacaan, Glosarium &amp; Lampiran Digital (QR Code)</div>
     <table class="grid">
-        <?php if (!empty($modul['lkpd'])): ?><tr><th style="width:24%;">Panduan LKPD</th><td class="text-block"><?= htmlspecialchars((string)$modul['lkpd'], ENT_QUOTES, 'UTF-8') ?></td></tr><?php endif; ?>
-        <?php if (!empty($modul['bahan_bacaan'])): ?><tr><th style="width:24%;">Bahan Bacaan</th><td class="text-block"><?= htmlspecialchars((string)$modul['bahan_bacaan'], ENT_QUOTES, 'UTF-8') ?></td></tr><?php endif; ?>
-        <tr><th style="width:24%;">Glosarium</th><td class="text-block"><?= htmlspecialchars(ilmuna_ma_val($modul, 'glosarium'), ENT_QUOTES, 'UTF-8') ?></td></tr>
+        <colgroup>
+            <col style="width:24%;">
+            <col style="width:76%;">
+        </colgroup>
+        <?php if (!empty($modul['lkpd'])): ?><tr><th>Panduan LKPD</th><td class="text-justify"><?= htmlspecialchars((string)$modul['lkpd'], ENT_QUOTES, 'UTF-8') ?></td></tr><?php endif; ?>
+        <?php if (!empty($modul['bahan_bacaan'])): ?><tr><th>Bahan Bacaan</th><td class="text-justify"><?= htmlspecialchars((string)$modul['bahan_bacaan'], ENT_QUOTES, 'UTF-8') ?></td></tr><?php endif; ?>
+        <tr><th>Glosarium</th><td class="text-justify"><?= htmlspecialchars(ilmuna_ma_val($modul, 'glosarium'), ENT_QUOTES, 'UTF-8') ?></td></tr>
     </table>
 
-    <div style="margin-top:6px;">
-        <div style="font-size:10.5px;font-weight:700;color:#1D3B5E;margin-bottom:4px;">Lampiran Digital (Pindai QR Code untuk Mengakses File / Tautan):</div>
+    <div style="margin-top:8px;">
+        <div style="font-size:9.5pt;font-weight:700;color:#1D3B5E;margin-bottom:4px;">Lampiran Digital (Pindai QR Code untuk Mengakses File / Tautan):</div>
         <?= $lampiranHtml ?>
     </div>
 
-    <table class="sig">
-        <tr>
-            <td>
-                Mengetahui,<br>Kepala Sekolah
-                <div class="sig-space">
-                    <?php if ($meta['stempel_b64'] !== ''): ?><img src="<?= $meta['stempel_b64'] ?>" class="stempel-img" alt="Stempel"><?php endif; ?>
-                    <?php if ($meta['ttd_kepsek_b64'] !== ''): ?><img src="<?= $meta['ttd_kepsek_b64'] ?>" class="ttd-img" alt="TTD"><?php endif; ?>
-                </div>
-                <strong><?= $meta['nama_kepsek'] ?></strong><br>
-                <?= $meta['nip_kepsek'] ?>
-            </td>
-            <td>
-                <?= $meta['titimangsa'] ?>, <?= ilmuna_ma_indo_date(date('Y-m-d')) ?><br>
-                Guru Mata Pelajaran
-                <div class="sig-space"></div>
-                <strong><?= $meta['nama_guru'] ?></strong><br>
-                <?= $meta['nip_guru'] ?>
-            </td>
-        </tr>
-    </table>
+    <div class="sig-wrap">
+        <table class="sig">
+            <tr>
+                <td>
+                    Mengetahui,<br>Kepala Sekolah
+                    <div class="sig-space">
+                        <?php if ($meta['stempel_b64'] !== ''): ?><img src="<?= $meta['stempel_b64'] ?>" class="stempel-img" alt="Stempel"><?php endif; ?>
+                        <?php if ($meta['ttd_kepsek_b64'] !== ''): ?><img src="<?= $meta['ttd_kepsek_b64'] ?>" class="ttd-img" alt="TTD"><?php endif; ?>
+                    </div>
+                    <strong><?= $meta['nama_kepsek'] ?></strong><br>
+                    <?= $meta['nip_kepsek'] ?>
+                </td>
+                <td>
+                    <?= $meta['titimangsa'] ?>, <?= ilmuna_ma_indo_date(date('Y-m-d')) ?><br>
+                    Guru Mata Pelajaran
+                    <div class="sig-space"></div>
+                    <strong><?= $meta['nama_guru'] ?></strong><br>
+                    <?= $meta['nip_guru'] ?>
+                </td>
+            </tr>
+        </table>
+    </div>
 </div>
 </body>
 </html>
@@ -583,47 +629,59 @@ function ilmuna_render_laporan_modul_pdf_html(array $data) {
         <?php if ($meta['logo_b64'] !== ''): ?>
             <img src="<?= $meta['logo_b64'] ?>" class="kop-logo" alt="Logo">
         <?php else: ?>
-            <div style="width:62px;"></div>
+            <div class="kop-spacer"></div>
         <?php endif; ?>
         <div class="kop-text">
             <h2><?= $meta['nama_sekolah'] ?></h2>
             <?php if ($meta['alamat_sekolah'] !== ''): ?><p><?= $meta['alamat_sekolah'] ?></p><?php endif; ?>
             <?php if ($meta['kontak_sekolah'] !== ''): ?><p><?= $meta['kontak_sekolah'] ?></p><?php endif; ?>
         </div>
-        <div style="width:62px;"></div>
+        <div class="kop-spacer"></div>
     </div>
 
     <div class="doc-title-box">
         <div class="doc-title">LAPORAN KETERLAKSANAAN PEMBELAJARAN</div>
-        <div class="doc-subtitle"><?= htmlspecialchars($modul['nama_mata_pelajaran'] ?? '', ENT_QUOTES, 'UTF-8') ?> &bull; <?= htmlspecialchars($modul['nama_kelas'] ?? '', ENT_QUOTES, 'UTF-8') ?> &bull; Pertemuan ke-<?= (int)($modul['pertemuan_ke'] ?? 1) ?></div>
+        <div class="doc-subtitle"><?= htmlspecialchars($modul['nama_mata_pelajaran'] ?? '', ENT_QUOTES, 'UTF-8') ?> &bull; Kelas <?= htmlspecialchars($modul['nama_kelas'] ?? '', ENT_QUOTES, 'UTF-8') ?> &bull; Pertemuan ke-<?= (int)($modul['pertemuan_ke'] ?? 1) ?></div>
     </div>
 
     <div class="sec-head">I. Identitas Pelaksanaan KBM</div>
     <table class="meta">
+        <colgroup>
+            <col style="width:19%;">
+            <col style="width:31%;">
+            <col style="width:19%;">
+            <col style="width:31%;">
+        </colgroup>
         <tr>
-            <td class="lbl">Mata Pelajaran</td><td><?= htmlspecialchars($modul['nama_mata_pelajaran'] ?? '-', ENT_QUOTES, 'UTF-8') ?></td>
-            <td class="lbl">Kelas / Fase</td><td><?= htmlspecialchars($modul['nama_kelas'] ?? '-', ENT_QUOTES, 'UTF-8') ?> / <?= htmlspecialchars($modul['fase'] ?? 'Fase E', ENT_QUOTES, 'UTF-8') ?></td>
+            <td class="lbl">Mata Pelajaran</td><td class="val"><?= htmlspecialchars($modul['nama_mata_pelajaran'] ?? '-', ENT_QUOTES, 'UTF-8') ?></td>
+            <td class="lbl">Kelas / Fase</td><td class="val"><?= htmlspecialchars($modul['nama_kelas'] ?? '-', ENT_QUOTES, 'UTF-8') ?> / <?= htmlspecialchars($modul['fase'] ?? 'Fase E', ENT_QUOTES, 'UTF-8') ?></td>
         </tr>
         <tr>
-            <td class="lbl">Tahun / Semester</td><td><?= htmlspecialchars($modul['tahun_pelajaran'] ?? '2026/2027', ENT_QUOTES, 'UTF-8') ?> / <?= htmlspecialchars($modul['semester'] ?? 'Ganjil', ENT_QUOTES, 'UTF-8') ?></td>
-            <td class="lbl">Tanggal Pelaksanaan</td><td><?= ilmuna_ma_indo_date($modul['tanggal'] ?? null, true) ?></td>
+            <td class="lbl">Tahun / Semester</td><td class="val"><?= htmlspecialchars($modul['tahun_pelajaran'] ?? '2026/2027', ENT_QUOTES, 'UTF-8') ?> / <?= htmlspecialchars($modul['semester'] ?? 'Ganjil', ENT_QUOTES, 'UTF-8') ?></td>
+            <td class="lbl">Tanggal Pelaksanaan</td><td class="val"><?= ilmuna_ma_indo_date($modul['tanggal'] ?? null, true) ?></td>
         </tr>
         <tr>
             <td class="lbl">Nama Modul Ajar</td><td colspan="3"><strong><?= htmlspecialchars($modul['judul_modul'] ?? '-', ENT_QUOTES, 'UTF-8') ?></strong></td>
         </tr>
         <tr>
-            <td class="lbl">Status Pertemuan</td><td><strong><?= (($modul['meeting_status'] ?? '') === 'final') ? 'FINAL (TERKUNCI)' : 'BERJALAN' ?></strong></td>
-            <td class="lbl">Capaian Keterlaksanaan</td><td><strong style="color:#0D7A87;font-size:12px;"><?= $avgPct ?>%</strong></td>
+            <td class="lbl">Status Pertemuan</td><td class="val"><strong><?= (($modul['meeting_status'] ?? '') === 'final') ? 'FINAL (TERKUNCI)' : 'BERJALAN' ?></strong></td>
+            <td class="lbl">Capaian Keterlaksanaan</td><td class="val"><strong style="color:#0D7A87;font-size:11pt;"><?= $avgPct ?>%</strong></td>
         </tr>
     </table>
 
     <div class="sec-head">II. Rincian Keterlaksanaan Tahapan Kegiatan</div>
     <table class="grid">
+        <colgroup>
+            <col style="width:22%;">
+            <col style="width:12%;">
+            <col style="width:21%;">
+            <col style="width:45%;">
+        </colgroup>
         <thead>
             <tr>
-                <th style="width:22%;">Tahapan Kegiatan</th>
-                <th style="width:12%;text-align:center;">Durasi</th>
-                <th style="width:22%;text-align:center;">Status</th>
+                <th>Tahapan Kegiatan</th>
+                <th style="text-align:center;">Durasi</th>
+                <th style="text-align:center;">Status</th>
                 <th>Catatan Evaluasi / Kendala Guru</th>
             </tr>
         </thead>
@@ -632,27 +690,31 @@ function ilmuna_render_laporan_modul_pdf_html(array $data) {
                 <td><strong>1. Pembukaan / Pendahuluan</strong></td>
                 <td style="text-align:center;"><?= (int)($modul['durasi_pembukaan'] ?? 15) ?> Menit</td>
                 <td style="text-align:center;"><span class="badge" style="background:<?= $stP['bg'] ?>;color:<?= $stP['color'] ?>;"><?= $stP['label'] ?></span></td>
-                <td class="text-block"><?= htmlspecialchars(ilmuna_ma_val($modul, 'catatan_pembukaan'), ENT_QUOTES, 'UTF-8') ?></td>
+                <td class="text-justify"><?= htmlspecialchars(ilmuna_ma_val($modul, 'catatan_pembukaan'), ENT_QUOTES, 'UTF-8') ?></td>
             </tr>
             <tr>
                 <td><strong>2. Kegiatan Inti</strong></td>
                 <td style="text-align:center;"><?= (int)($modul['durasi_inti'] ?? 60) ?> Menit</td>
                 <td style="text-align:center;"><span class="badge" style="background:<?= $stI['bg'] ?>;color:<?= $stI['color'] ?>;"><?= $stI['label'] ?></span></td>
-                <td class="text-block"><?= htmlspecialchars(ilmuna_ma_val($modul, 'catatan_inti'), ENT_QUOTES, 'UTF-8') ?></td>
+                <td class="text-justify"><?= htmlspecialchars(ilmuna_ma_val($modul, 'catatan_inti'), ENT_QUOTES, 'UTF-8') ?></td>
             </tr>
             <tr>
                 <td><strong>3. Penutup</strong></td>
                 <td style="text-align:center;"><?= (int)($modul['durasi_penutup'] ?? 15) ?> Menit</td>
                 <td style="text-align:center;"><span class="badge" style="background:<?= $stN['bg'] ?>;color:<?= $stN['color'] ?>;"><?= $stN['label'] ?></span></td>
-                <td class="text-block"><?= htmlspecialchars(ilmuna_ma_val($modul, 'catatan_penutup'), ENT_QUOTES, 'UTF-8') ?></td>
+                <td class="text-justify"><?= htmlspecialchars(ilmuna_ma_val($modul, 'catatan_penutup'), ENT_QUOTES, 'UTF-8') ?></td>
             </tr>
         </tbody>
     </table>
 
     <div class="sec-head">III. Refleksi Pembelajaran</div>
     <table class="grid">
-        <tr><th style="width:24%;">Refleksi Guru</th><td class="text-block"><?= htmlspecialchars(ilmuna_ma_val($modul, 'refleksi_guru'), ENT_QUOTES, 'UTF-8') ?></td></tr>
-        <tr><th style="width:24%;">Refleksi Peserta Didik</th><td class="text-block"><?= htmlspecialchars(ilmuna_ma_val($modul, 'refleksi_siswa'), ENT_QUOTES, 'UTF-8') ?></td></tr>
+        <colgroup>
+            <col style="width:24%;">
+            <col style="width:76%;">
+        </colgroup>
+        <tr><th>Refleksi Guru</th><td class="text-justify"><?= htmlspecialchars(ilmuna_ma_val($modul, 'refleksi_guru'), ENT_QUOTES, 'UTF-8') ?></td></tr>
+        <tr><th>Refleksi Peserta Didik</th><td class="text-justify"><?= htmlspecialchars(ilmuna_ma_val($modul, 'refleksi_siswa'), ENT_QUOTES, 'UTF-8') ?></td></tr>
     </table>
 
     <?php if (!empty($modul['lampiran'])): ?>
@@ -660,26 +722,28 @@ function ilmuna_render_laporan_modul_pdf_html(array $data) {
     <?= $lampiranHtml ?>
     <?php endif; ?>
 
-    <table class="sig">
-        <tr>
-            <td>
-                Mengetahui,<br>Kepala Sekolah
-                <div class="sig-space">
-                    <?php if ($meta['stempel_b64'] !== ''): ?><img src="<?= $meta['stempel_b64'] ?>" class="stempel-img" alt="Stempel"><?php endif; ?>
-                    <?php if ($meta['ttd_kepsek_b64'] !== ''): ?><img src="<?= $meta['ttd_kepsek_b64'] ?>" class="ttd-img" alt="TTD"><?php endif; ?>
-                </div>
-                <strong><?= $meta['nama_kepsek'] ?></strong><br>
-                <?= $meta['nip_kepsek'] ?>
-            </td>
-            <td>
-                <?= $meta['titimangsa'] ?>, <?= ilmuna_ma_indo_date(date('Y-m-d')) ?><br>
-                Guru Mata Pelajaran
-                <div class="sig-space"></div>
-                <strong><?= $meta['nama_guru'] ?></strong><br>
-                <?= $meta['nip_guru'] ?>
-            </td>
-        </tr>
-    </table>
+    <div class="sig-wrap">
+        <table class="sig">
+            <tr>
+                <td>
+                    Mengetahui,<br>Kepala Sekolah
+                    <div class="sig-space">
+                        <?php if ($meta['stempel_b64'] !== ''): ?><img src="<?= $meta['stempel_b64'] ?>" class="stempel-img" alt="Stempel"><?php endif; ?>
+                        <?php if ($meta['ttd_kepsek_b64'] !== ''): ?><img src="<?= $meta['ttd_kepsek_b64'] ?>" class="ttd-img" alt="TTD"><?php endif; ?>
+                    </div>
+                    <strong><?= $meta['nama_kepsek'] ?></strong><br>
+                    <?= $meta['nip_kepsek'] ?>
+                </td>
+                <td>
+                    <?= $meta['titimangsa'] ?>, <?= ilmuna_ma_indo_date(date('Y-m-d')) ?><br>
+                    Guru Mata Pelajaran
+                    <div class="sig-space"></div>
+                    <strong><?= $meta['nama_guru'] ?></strong><br>
+                    <?= $meta['nip_guru'] ?>
+                </td>
+            </tr>
+        </table>
+    </div>
 </div>
 </body>
 </html>
@@ -717,33 +781,9 @@ function ilmuna_generate_modul_ajar_pdf(array $data, $mode = 'modul') {
         return ['ok' => false, 'error' => 'Gagal menulis HTML sementara.'];
     }
 
-    $fileUri = 'file:///' . str_replace('\\', '/', $htmlTmp);
-    $userDataDir = sys_get_temp_dir() . '/ilmuna_ma_pdf_' . uniqid();
-    @mkdir($userDataDir, 0777, true);
-
-    $cmd = '"' . $bin . '"'
-         . ' --headless=new'
-         . ' --disable-gpu'
-         . ' --no-sandbox'
-         . ' --disable-dev-shm-usage'
-         . ' --disable-software-rasterizer'
-         . ' --disable-extensions'
-         . ' --user-data-dir="' . $userDataDir . '"'
-         . ' --no-pdf-header-footer'
-         . ' --print-to-pdf="' . $pdfPath . '"'
-         . ' "' . $fileUri . '" 2>&1';
-
-    @set_time_limit(180);
-    @exec($cmd, $out, $ret);
-
+    $resRender = ilmuna_render_html_file_to_pdf($htmlTmp, $pdfPath, 180);
     @unlink($htmlTmp);
-    @rmdir($userDataDir);
-
-    if (file_exists($pdfPath) && filesize($pdfPath) > 0) {
-        return ['ok' => true, 'path' => $pdfPath];
-    }
-
-    return ['ok' => false, 'error' => 'Gagal mengenerate berkas PDF via headless browser.'];
+    return $resRender;
 }
 
 /**
