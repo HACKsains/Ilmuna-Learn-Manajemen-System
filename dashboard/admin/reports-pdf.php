@@ -27,10 +27,15 @@ if (file_exists(__DIR__ . '/../../includes/headless-pdf-helper.php')) {
 
 if (php_sapi_name() !== 'cli') {
     requireRole(['admin', 'guru']);
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        @session_write_close();
+    }
 }
 
 $pdo = getDBConnection();
-$pdo->exec("SET time_zone = '+07:00'");
+try {
+    $pdo->exec("SET time_zone = '+07:00'");
+} catch (Throwable $e) {}
 
 if (!function_exists('ilmuna_get_headless_browser_bin')) {
     function ilmuna_get_headless_browser_bin() {
@@ -837,14 +842,14 @@ ob_start();
                     <img src="<?= $ttdKepsekB64 ?>" alt="TTD Kepala Sekolah" style="max-height: 52px; max-width: 140px; position: relative; z-index: 2;">
                 <?php endif; ?>
             </div>
-            <div class="sig-name"><?= htmlspecialchars($sekolah['nama_kepala_sekolah'] ?: 'Dr. H. Muhammad Arifin, M.Pd.') ?></div>
+            <div class="sig-name"><?= htmlspecialchars(!empty($sekolah['nama_kepala_sekolah']) ? $sekolah['nama_kepala_sekolah'] : 'Dr. H. Muhammad Arifin, M.Pd.', ENT_QUOTES, 'UTF-8') ?></div>
             <div style="color: #64748B; font-size: 9.5px;">
                 <?= !empty($sekolah['nip_kepala_sekolah']) ? 'NIP. ' . htmlspecialchars($sekolah['nip_kepala_sekolah']) : 'NIP. -' ?>
             </div>
         </div>
 
         <div class="sig-box">
-            <div><?= htmlspecialchars($sekolah['titimangsa_tempat'] ?: 'Bojonegoro') ?>, <?= date('d F Y') ?></div>
+            <div><?= htmlspecialchars(!empty($sekolah['titimangsa_tempat']) ? $sekolah['titimangsa_tempat'] : 'Bojonegoro', ENT_QUOTES, 'UTF-8') ?>, <?= date('d F Y') ?></div>
             <div style="font-weight: 700; color: #0D7A87;">Guru Mata Pelajaran</div>
             <div class="sig-space"></div>
             <div class="sig-name"><?= htmlspecialchars($mapelInfo['nama_guru']) ?></div>
@@ -894,8 +899,9 @@ if ($bin) {
             ob_end_clean();
         }
 
+        $disposition = !empty($_GET['inline']) ? 'inline' : 'attachment';
         header('Content-Type: application/pdf');
-        header('Content-Disposition: attachment; filename="' . $filename . '"');
+        header('Content-Disposition: ' . $disposition . '; filename="' . $filename . '"');
         header('Access-Control-Expose-Headers: Content-Disposition');
         header('Cache-Control: max-age=0, no-cache, no-store, must-revalidate');
         header('Pragma: public');

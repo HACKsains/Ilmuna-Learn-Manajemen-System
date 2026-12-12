@@ -16,16 +16,25 @@
  * ==============================================================================
  */
 
+if (!defined('ILMUNA_SKIP_GD_WAF_INTERSTITIAL')) {
+    define('ILMUNA_SKIP_GD_WAF_INTERSTITIAL', true);
+}
+
 require_once __DIR__ . '/../../config.php';
 require_once __DIR__ . '/../../auth.php';
 require_once __DIR__ . '/../../database.php';
 
 if (php_sapi_name() !== 'cli') {
-    requireRole('admin');
+    requireRole(['admin', 'guru']);
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        @session_write_close();
+    }
 }
 
 $pdo = getDBConnection();
-$pdo->exec("SET time_zone = '+07:00'");
+try {
+    $pdo->exec("SET time_zone = '+07:00'");
+} catch (Throwable $e) {}
 
 /* ==============================================================================
  * HELPERS: NAMA HARI, BULAN, & FORMAT HIJRIYAH
@@ -950,7 +959,7 @@ ob_start();
         $ttdWakaB64   = ilmuna_kaldik_file_to_b64($sekolah['ttd_waka_kurikulum'] ?? '');
         $ttdKepsekB64 = ilmuna_kaldik_file_to_b64($sekolah['ttd_kepala_sekolah'] ?? '');
         $stempelB64   = ilmuna_kaldik_file_to_b64($sekolah['cap_stempel_path'] ?? '');
-        $kotaSekolah  = $sekolah['titimangsa_tempat'] ?: 'Bojonegoro';
+        $kotaSekolah  = !empty($sekolah['titimangsa_tempat']) ? $sekolah['titimangsa_tempat'] : 'Bojonegoro';
         ?>
         <div class="sign-grid">
             <div class="sign-col">
@@ -960,7 +969,7 @@ ob_start();
                         <img src="<?= $ttdWakaB64 ?>" alt="TTD Waka" style="max-height: 44px; max-width: 120px; position: relative; z-index: 2;">
                     <?php endif; ?>
                 </div>
-                <p class="sign-name"><?= htmlspecialchars($sekolah['nama_waka_kurikulum'] ?: 'Ustadz Rahmat Hidayat, M.Pd.I') ?></p>
+                <p class="sign-name"><?= htmlspecialchars(!empty($sekolah['nama_waka_kurikulum']) ? $sekolah['nama_waka_kurikulum'] : 'Ustadz Rahmat Hidayat, M.Pd.I', ENT_QUOTES, 'UTF-8') ?></p>
                 <p style="font-size: 8px; color: #64748B;"><?= !empty($sekolah['nip_waka_kurikulum']) ? 'NIP. ' . htmlspecialchars($sekolah['nip_waka_kurikulum']) : 'NIP. -' ?></p>
             </div>
             <div class="sign-col">
@@ -974,7 +983,7 @@ ob_start();
                         <img src="<?= $ttdKepsekB64 ?>" alt="TTD Kepala Sekolah" style="max-height: 44px; max-width: 120px; position: relative; z-index: 2;">
                     <?php endif; ?>
                 </div>
-                <p class="sign-name"><?= htmlspecialchars($sekolah['nama_kepala_sekolah'] ?: 'Dr. H. Muhammad Arifin, M.Pd.') ?></p>
+                <p class="sign-name"><?= htmlspecialchars(!empty($sekolah['nama_kepala_sekolah']) ? $sekolah['nama_kepala_sekolah'] : 'Dr. H. Muhammad Arifin, M.Pd.', ENT_QUOTES, 'UTF-8') ?></p>
                 <p style="font-size: 8px; color: #64748B;"><?= !empty($sekolah['nip_kepala_sekolah']) ? 'NIP. ' . htmlspecialchars($sekolah['nip_kepala_sekolah']) : 'NIP. -' ?></p>
             </div>
         </div>
@@ -1013,8 +1022,9 @@ if ($bin) {
             ob_end_clean();
         }
 
+        $disposition = !empty($_GET['inline']) ? 'inline' : 'attachment';
         header('Content-Type: application/pdf');
-        header('Content-Disposition: attachment; filename="' . $filename . '"');
+        header('Content-Disposition: ' . $disposition . '; filename="' . $filename . '"');
         header('Access-Control-Expose-Headers: Content-Disposition');
         header('Cache-Control: max-age=0, no-cache, no-store, must-revalidate');
         header('Pragma: public');

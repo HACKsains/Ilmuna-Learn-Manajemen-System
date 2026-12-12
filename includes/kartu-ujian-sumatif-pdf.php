@@ -1192,7 +1192,7 @@ function ilmuna_render_kartu_ujian_sumatif_a4_pdf_html(array $cardsData) {
                                         * <strong>Token Sesi</strong> diumumkan saat ujian. Wajib bawa kartu.
                                     </div>
                                     <div class="sign-box">
-                                        <div class="sign-box__title"><?= htmlspecialchars($sekolah['titimangsa_tempat'] ?: 'Bojonegoro') ?>, Proktor / Pengawas</div>
+                                        <div class="sign-box__title"><?= htmlspecialchars(!empty($sekolah['titimangsa_tempat']) ? $sekolah['titimangsa_tempat'] : 'Bojonegoro', ENT_QUOTES, 'UTF-8') ?>, Proktor / Pengawas</div>
                                         <div class="sign-box__line"></div>
                                     </div>
                                 </div>

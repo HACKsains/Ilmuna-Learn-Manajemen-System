@@ -746,7 +746,7 @@ function ilmuna_render_daftar_token_pdf_html(array $tokensData, array $metaInfo 
     <?php
     $ttdKepsekB64 = ilmuna_token_file_to_b64($sekolah['ttd_kepala_sekolah'] ?? '');
     $stempelB64   = ilmuna_token_file_to_b64($sekolah['cap_stempel_path'] ?? '');
-    $kotaSekolah  = $sekolah['titimangsa_tempat'] ?: 'Bojonegoro';
+    $kotaSekolah  = !empty($sekolah['titimangsa_tempat']) ? $sekolah['titimangsa_tempat'] : 'Bojonegoro';
     ?>
     <div class="sign-section">
         <div class="sign-box">
@@ -770,7 +770,7 @@ function ilmuna_render_daftar_token_pdf_html(array $tokensData, array $metaInfo 
                 <?php endif; ?>
             </div>
             <div class="sign-line"></div>
-            <div class="sign-name"><?= htmlspecialchars($sekolah['nama_kepala_sekolah'] ?: 'Dr. H. Muhammad Arifin, M.Pd.') ?></div>
+            <div class="sign-name"><?= htmlspecialchars(!empty($sekolah['nama_kepala_sekolah']) ? $sekolah['nama_kepala_sekolah'] : 'Dr. H. Muhammad Arifin, M.Pd.', ENT_QUOTES, 'UTF-8') ?></div>
             <div class="sign-nip"><?= !empty($sekolah['nip_kepala_sekolah']) ? 'NIP. ' . htmlspecialchars($sekolah['nip_kepala_sekolah']) : 'NIP/NUPTK: -' ?></div>
         </div>
     </div>
