@@ -807,6 +807,9 @@
     display: flex;
     flex-wrap: wrap;
     gap: 7px;
+    position: relative;
+    z-index: 3;
+    pointer-events: auto;
 }
 .ma-chip-btn {
     display: inline-flex;
@@ -820,6 +823,11 @@
     font-size: 12px;
     font-weight: 600;
     cursor: pointer;
+    position: relative;
+    z-index: 3;
+    pointer-events: auto;
+    user-select: none;
+    -webkit-user-select: none;
     transition: all 0.15s ease;
 }
 .ma-chip-btn:hover {
@@ -830,6 +838,7 @@
     background: #0D7A87;
     border-color: #0D7A87;
     color: #FFFFFF;
+    box-shadow: 0 2px 8px rgba(13, 122, 135, 0.22);
 }
 
 /* ===== EXECUTION STATUS BOXES (STATUS KETERLAKSANAAN) ===== */

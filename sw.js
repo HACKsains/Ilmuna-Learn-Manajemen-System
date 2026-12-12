@@ -14,7 +14,7 @@
  * Naikkan CACHE_VERSION setiap kali ingin memaksa semua cache lama dibuang.
  * =============================================================================
  */
-var CACHE_VERSION = 'v4';
+var CACHE_VERSION = 'v5';
 var STATIC_CACHE  = 'ilmuna-static-' + CACHE_VERSION;
 var META_CACHE    = 'ilmuna-pwa-meta';
 var SCOPE         = self.registration.scope; // mis. https://learn.ilmuna.my.id/
@@ -49,7 +49,7 @@ self.addEventListener('activate', function (event) {
             }
         }));
         if (self.registration.navigationPreload) {
-            try { await self.registration.navigationPreload.enable(); } catch (e) { /* abaikan */ }
+            try { await self.registration.navigationPreload.disable(); } catch (e) { /* abaikan */ }
         }
         await self.clients.claim();
     })());
@@ -66,7 +66,12 @@ function isStaticAsset(url, request) {
 
 self.addEventListener('fetch', function (event) {
     var request = event.request;
-    if (request.method !== 'GET') return;
+    if (request.method !== 'GET') {
+        if (event.preloadResponse) {
+            event.waitUntil(Promise.resolve(event.preloadResponse).catch(function () {}));
+        }
+        return;
+    }
 
     var url = new URL(request.url);
 
@@ -74,7 +79,9 @@ self.addEventListener('fetch', function (event) {
     if (request.mode === 'navigate') {
         event.respondWith((async function () {
             try {
-                var preload = await event.preloadResponse;
+                var preload = event.preloadResponse
+                    ? await Promise.resolve(event.preloadResponse).catch(function () { return null; })
+                    : null;
                 if (preload) return preload;
                 return await fetch(request);
             } catch (err) {
@@ -85,6 +92,10 @@ self.addEventListener('fetch', function (event) {
             }
         })());
         return;
+    }
+
+    if (event.preloadResponse) {
+        event.waitUntil(Promise.resolve(event.preloadResponse).catch(function () {}));
     }
 
     // 2) Aset statis -> stale-while-revalidate

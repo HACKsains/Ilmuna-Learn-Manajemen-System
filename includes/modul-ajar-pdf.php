@@ -285,10 +285,13 @@ function ilmuna_ma_render_qr_attachments_html(array $lampiranList) {
         $name = htmlspecialchars($att['file_name'] ?? ('Lampiran ' . ($idx + 1)), ENT_QUOTES, 'UTF-8');
         $sizeLabel = htmlspecialchars(ilmuna_ma_format_bytes($att['file_size'] ?? 0), ENT_QUOTES, 'UTF-8');
         $qrSvg = ilmuna_ma_generate_qr_svg($url, 96);
+        $qrImgHtml = $qrSvg
+            ? '<img src="data:image/svg+xml;base64,' . base64_encode($qrSvg) . '" width="92" height="92" alt="QR Code" style="display:block;width:92px;height:92px;">'
+            : '<div style="font-size:9px;color:#94A3B8;padding:12px;">QR</div>';
         $shortUrl = htmlspecialchars(ilmuna_ma_truncate($url, 58), ENT_QUOTES, 'UTF-8');
 
         $html .= '<div class="qr-card">'
-            . '<div class="qr-box">' . ($qrSvg ?: '<div style="font-size:9px;color:#94A3B8;padding:12px;">QR</div>') . '</div>'
+            . '<div class="qr-box">' . $qrImgHtml . '</div>'
             . '<div class="qr-info">'
                 . '<div class="qr-idx">Lampiran #' . ($idx + 1) . ' &bull; ' . $sizeLabel . '</div>'
                 . '<div class="qr-name">' . $name . '</div>'
@@ -744,9 +747,9 @@ function ilmuna_generate_modul_ajar_pdf(array $data, $mode = 'modul') {
 }
 
 /**
- * 13. Output Langsung (Direct PDF Download bila Headless Tersedia, atau Print-to-PDF HTML Fallback)
+ * 13. Output Langsung (Direct PDF Blob via Headless Browser, atau Client-Side Blob PDF JSON tanpa window.print)
  */
-function ilmuna_output_modul_ajar_pdf(array $data, $mode = 'modul', $forceHtmlPrint = false) {
+function ilmuna_output_modul_ajar_pdf(array $data, $mode = 'modul', $forceHtmlPrint = false, $blobMode = false) {
     $modul = $data['modul'] ?? [];
     $cleanTitle = preg_replace('/[^a-zA-Z0-9_\-]/', '_', (string)($modul['judul_modul'] ?? 'Modul_Ajar'));
     $cleanTitle = trim(preg_replace('/_+/', '_', $cleanTitle), '_');
@@ -759,6 +762,7 @@ function ilmuna_output_modul_ajar_pdf(array $data, $mode = 'modul', $forceHtmlPr
             while (ob_get_level()) ob_end_clean();
             header('Content-Type: application/pdf');
             header('Content-Disposition: attachment; filename="' . $filename . '"');
+            header('Access-Control-Expose-Headers: Content-Disposition');
             header('Content-Length: ' . filesize($gen['path']));
             header('Cache-Control: private, max-age=0, must-revalidate');
             header('Pragma: public');
@@ -768,11 +772,24 @@ function ilmuna_output_modul_ajar_pdf(array $data, $mode = 'modul', $forceHtmlPr
         }
     }
 
-    // Fallback Print-to-PDF HTML A4 lengkap dengan toolbar cetak rapi
     $html = ($mode === 'laporan')
         ? ilmuna_render_laporan_modul_pdf_html($data)
         : ilmuna_render_modul_ajar_pdf_html($data);
 
+    // Mode Direct Blob (Client-Side PDF Generator via html2pdf.js) — TANPA dialog window.print()!
+    if ($blobMode) {
+        while (ob_get_level()) ob_end_clean();
+        header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+        echo json_encode([
+            'status'   => 'client_pdf',
+            'filename' => $filename,
+            'html'     => $html,
+        ], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
+    // Fallback Print-to-PDF HTML A4 hanya jika URL dibuka langsung di tab browser tanpa mode blob
     $toolbar = '
     <style>
         .ilmuna-no-print-bar { max-width: 820px; margin: 14px auto; padding: 10px 14px; background: #F8FAFC; border: 1px solid #CBD5E1; border-radius: 10px; display: flex; justify-content: space-between; align-items: center; gap: 10px; font-family: "Segoe UI", Arial, sans-serif; font-size: 12.5px; }

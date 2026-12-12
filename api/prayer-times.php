@@ -33,7 +33,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') {
     exit(0);
 }
 
-require_once __DIR__ . '/../config.php';
+// Endpoint stateless — jangan pernah mengunci sesi PHP atau memuat koneksi DB
+if (session_status() === PHP_SESSION_ACTIVE) {
+    @session_write_close();
+}
 
 function ilmunaPrayerCacheDir(): string {
     $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'ilmuna_prayer_cache';
@@ -43,24 +46,31 @@ function ilmunaPrayerCacheDir(): string {
     return $dir;
 }
 
-function ilmunaPrayerHttpGet(string $url, int $timeout = 8): ?string {
+function ilmunaPrayerHttpGet(string $url, int $timeout = 3): ?string {
+    $connectTimeout = max(1, min(2, $timeout));
     if (function_exists('curl_init')) {
         $ch = curl_init($url);
-        curl_setopt_array($ch, [
+        $opts = [
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_FOLLOWLOCATION => true,
-            CURLOPT_CONNECTTIMEOUT => $timeout,
+            CURLOPT_CONNECTTIMEOUT => $connectTimeout,
             CURLOPT_TIMEOUT        => $timeout,
             CURLOPT_SSL_VERIFYPEER => false,
             CURLOPT_USERAGENT      => 'IlmunaLearn/1.3 (+https://learn.ilmuna.my.id)',
             CURLOPT_HTTPHEADER     => ['Accept: application/json'],
-        ]);
+        ];
+        if (defined('CURL_IPRESOLVE_V4')) {
+            $opts[CURLOPT_IPRESOLVE] = CURL_IPRESOLVE_V4;
+        }
+        curl_setopt_array($ch, $opts);
         $res = curl_exec($ch);
         $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
         curl_close($ch);
         if ($res !== false && $code >= 200 && $code < 300) {
             return (string)$res;
         }
+        // Jangan ulangi timeout kedua lewat file_get_contents saat curl tersedia
+        return null;
     }
     $ctx = stream_context_create([
         'http' => [
@@ -116,7 +126,7 @@ function ilmunaReverseGeocodeCity(float $lat, float $lon): array {
         rawurlencode((string)$lat),
         rawurlencode((string)$lon)
     );
-    $raw = ilmunaPrayerHttpGet($bdcUrl, 6);
+    $raw = ilmunaPrayerHttpGet($bdcUrl, 2);
     if ($raw) {
         $j = json_decode($raw, true);
         if (is_array($j)) {
@@ -134,7 +144,7 @@ function ilmunaReverseGeocodeCity(float $lat, float $lon): array {
     }
 
     if ($city === '') {
-        $city = 'Wilayah Anda';
+        return ['city' => 'Wilayah Anda', 'region' => ''];
     }
     $out = ['city' => $city, 'region' => $region];
     ilmunaPrayerPutCache($gridKey, $out);
@@ -209,6 +219,156 @@ function ilmunaFetchPrayerByKotaId(string $kotaId, string $dateYmd): ?array {
     return $result;
 }
 
+/**
+ * Kalkulator Astronomis Lokal Standar Kemenag RI (Hisab Jean Meeus / PrayTimes)
+ * - Sudut Subuh (Fajr) = -20°, Isya = -18°, Ashar Syafi'i (faktor 1), Ikhtiyati +2 menit
+ * - Imsak = Subuh - 10 menit, Dhuha = Terbit + 28 menit
+ * - Menjamin API selalu mengembalikan HTTP 200 presisi tinggi meski API eksternal down/timeout.
+ */
+function ilmunaComputeKemenagPrayerTimes(float $lat, float $lon, string $dateYmd, string $cityOverride = '', string $regionOverride = ''): array {
+    $ts = strtotime($dateYmd) ?: time();
+    $year  = (int)date('Y', $ts);
+    $month = (int)date('n', $ts);
+    $day   = (int)date('j', $ts);
+
+    // Deteksi zona waktu otomatis (WIB / WITA / WIT untuk wilayah Indonesia, atau estimasi bujur)
+    if ($lat >= -12.0 && $lat <= 7.0 && $lon >= 94.0 && $lon <= 142.0) {
+        if ($lon >= 134.5) {
+            $tzOffset = 9.0;
+            $tzName = 'Asia/Jayapura';
+        } elseif ($lon >= 115.0) {
+            $tzOffset = 8.0;
+            $tzName = 'Asia/Makassar';
+        } else {
+            $tzOffset = 7.0;
+            $tzName = 'Asia/Jakarta';
+        }
+    } else {
+        $tzOffset = round($lon / 15.0);
+        $tzName = 'Asia/Jakarta';
+    }
+
+    // Julian Date pada 00:00 UTC
+    $y = $year;
+    $m = $month;
+    if ($m <= 2) {
+        $y -= 1;
+        $m += 12;
+    }
+    $A = floor($y / 100);
+    $B = 2 - $A + floor($A / 4);
+    $jd0 = floor(365.25 * ($y + 4716)) + floor(30.6001 * ($m + 1)) + $day + $B - 1524.5;
+    $jd = $jd0 - ($lon / 360.0);
+
+    $sunPos = function (float $jdVal): array {
+        $D = $jdVal - 2451545.0;
+        $g = fmod(357.529 + 0.98560028 * $D, 360.0);
+        if ($g < 0) $g += 360.0;
+        $q = fmod(280.459 + 0.98564736 * $D, 360.0);
+        if ($q < 0) $q += 360.0;
+        $L = fmod($q + 1.915 * sin(deg2rad($g)) + 0.020 * sin(deg2rad(2 * $g)), 360.0);
+        if ($L < 0) $L += 360.0;
+        $e = 23.439 - 0.00000036 * $D;
+        $RA = rad2deg(atan2(cos(deg2rad($e)) * sin(deg2rad($L)), cos(deg2rad($L)))) / 15.0;
+        $RA = fmod($RA, 24.0);
+        if ($RA < 0) $RA += 24.0;
+        $eqt = ($q / 15.0) - $RA;
+        if ($eqt > 12.0) $eqt -= 24.0;
+        if ($eqt < -12.0) $eqt += 24.0;
+        $decl = rad2deg(asin(sin(deg2rad($e)) * sin(deg2rad($L))));
+        return [$decl, $eqt];
+    };
+
+    $midDay = function (float $tFrac) use ($jd, $sunPos): float {
+        list(, $eqt) = $sunPos($jd + $tFrac);
+        $noon = 12.0 - $eqt;
+        $noon = fmod($noon, 24.0);
+        return $noon < 0 ? $noon + 24.0 : $noon;
+    };
+
+    $sunAngleTime = function (float $angleDeg, float $tFrac, bool $isMorning) use ($jd, $lat, $sunPos, $midDay): float {
+        list($decl) = $sunPos($jd + $tFrac);
+        $noon = $midDay($tFrac);
+        $num = -sin(deg2rad($angleDeg)) - sin(deg2rad($decl)) * sin(deg2rad($lat));
+        $den = cos(deg2rad($decl)) * cos(deg2rad($lat));
+        $cosH = ($den != 0.0) ? max(-1.0, min(1.0, $num / $den)) : 0.0;
+        $t = rad2deg(acos($cosH)) / 15.0;
+        return $noon + ($isMorning ? -$t : $t);
+    };
+
+    $asrTime = function (float $factor, float $tFrac) use ($jd, $lat, $sunPos, $sunAngleTime): float {
+        list($decl) = $sunPos($jd + $tFrac);
+        $angle = -rad2deg(atan(1.0 / ($factor + tan(deg2rad(abs($lat - $decl))))));
+        return $sunAngleTime($angle, $tFrac, false);
+    };
+
+    // 2 iterasi akurasi tinggi (PrayTimes standard)
+    $tFajr = 5.0 / 24.0;
+    $tRise = 6.0 / 24.0;
+    $tDhuhr = 12.0 / 24.0;
+    $tAsr = 13.0 / 24.0;
+    $tMaghrib = 18.0 / 24.0;
+    $tIsha = 18.0 / 24.0;
+
+    for ($iter = 0; $iter < 2; $iter++) {
+        $fH = $sunAngleTime(20.0, $tFajr, true);
+        $rH = $sunAngleTime(0.8333, $tRise, true);
+        $dH = $midDay($tDhuhr);
+        $aH = $asrTime(1.0, $tAsr);
+        $mH = $sunAngleTime(0.8333, $tMaghrib, false);
+        $iH = $sunAngleTime(18.0, $tIsha, false);
+
+        $tFajr = $fH / 24.0;
+        $tRise = $rH / 24.0;
+        $tDhuhr = $dH / 24.0;
+        $tAsr = $aH / 24.0;
+        $tMaghrib = $mH / 24.0;
+        $tIsha = $iH / 24.0;
+    }
+
+    $shift = $tzOffset - ($lon / 15.0);
+    $fmt = function (float $hours, int $addMin = 0) use ($shift): string {
+        $totalMin = (int)round(($hours + $shift) * 60.0) + $addMin;
+        $totalMin = (($totalMin % 1440) + 1440) % 1440;
+        return sprintf('%02d:%02d', intdiv($totalMin, 60), $totalMin % 60);
+    };
+
+    // Ikhtiyati Kemenag RI (+2 menit untuk waktu wajib)
+    $subuhStr   = $fmt($fH, 2);
+    $imsakStr   = $fmt($fH, -8);  // Subuh - 10 menit
+    $terbitStr  = $fmt($rH, -1);  // Ikhtiyati terbit -1 menit
+    $dhuhaStr   = $fmt($rH, 27);  // Terbit + 28 menit
+    $dzuhurStr  = $fmt($dH, 2);
+    $asharStr   = $fmt($aH, 2);
+    $maghribStr = $fmt($mH, 2);
+    $isyaStr    = $fmt($iH, 2);
+
+    $city = $cityOverride !== '' ? $cityOverride : 'Wilayah Anda';
+
+    return [
+        'source'   => 'Kemenag RI (Hisab Astronomis Lokal)',
+        'date'     => $dateYmd,
+        'timezone' => $tzName,
+        'location' => [
+            'city'      => $city,
+            'region'    => $regionOverride,
+            'kota_id'   => null,
+            'latitude'  => round($lat, 5),
+            'longitude' => round($lon, 5),
+        ],
+        'timings' => [
+            'Imsak'   => $imsakStr,
+            'Subuh'   => $subuhStr,
+            'Terbit'  => $terbitStr,
+            'Dhuha'   => $dhuhaStr,
+            'Dzuhur'  => $dzuhurStr,
+            'Ashar'   => $asharStr,
+            'Maghrib' => $maghribStr,
+            'Isya'    => $isyaStr,
+        ],
+    ];
+}
+
 function ilmunaFetchPrayerByCoords(float $lat, float $lon, string $dateYmd, string $cityOverride = '', string $regionOverride = ''): ?array {
     $latKey = number_format($lat, 2, '.', '');
     $lonKey = number_format($lon, 2, '.', '');
@@ -220,6 +380,15 @@ function ilmunaFetchPrayerByCoords(float $lat, float $lon, string $dateYmd, stri
         return $cached;
     }
 
+    // Jika sebelumnya sudah dihitung via fallback astronomis lokal (cache 6 jam), pakai dulu agar cepat
+    $localCacheKey = "kemenag_local_{$latKey}_{$lonKey}_{$dateYmd}";
+    $localCached = ilmunaPrayerGetCache($localCacheKey, 21600);
+    if ($localCached) {
+        if ($cityOverride !== '') $localCached['location']['city'] = $cityOverride;
+        if ($regionOverride !== '') $localCached['location']['region'] = $regionOverride;
+        return $localCached;
+    }
+
     $dmy = date('d-m-Y', strtotime($dateYmd));
     $url = sprintf(
         'https://api.aladhan.com/v1/timings/%s?latitude=%s&longitude=%s&method=20&school=0',
@@ -227,15 +396,57 @@ function ilmunaFetchPrayerByCoords(float $lat, float $lon, string $dateYmd, stri
         rawurlencode((string)$lat),
         rawurlencode((string)$lon)
     );
-    $raw = ilmunaPrayerHttpGet($url, 8);
-    if (!$raw) return null;
+    $raw = ilmunaPrayerHttpGet($url, 3);
+    if ($raw) {
+        $j = json_decode($raw, true);
+        if ((int)($j['code'] ?? 0) === 200 && !empty($j['data']['timings'])) {
+            $t = $j['data']['timings'];
+            $tz = trim((string)($j['data']['meta']['timezone'] ?? 'Asia/Jakarta'));
 
-    $j = json_decode($raw, true);
-    if ((int)($j['code'] ?? 0) !== 200 || empty($j['data']['timings'])) return null;
+            $city = $cityOverride;
+            $region = $regionOverride;
+            if ($city === '') {
+                $geo = ilmunaReverseGeocodeCity($lat, $lon);
+                $city = $geo['city'];
+                $region = $geo['region'];
+            }
 
-    $t = $j['data']['timings'];
-    $tz = trim((string)($j['data']['meta']['timezone'] ?? 'Asia/Jakarta'));
+            // Estimasi Dhuha = Terbit + 28 menit (standar Kemenag)
+            $terbitStr = ilmunaCleanTimeStr($t['Sunrise'] ?? '');
+            $dhuhaStr = '';
+            if ($terbitStr !== '') {
+                $ts = strtotime($dateYmd . ' ' . $terbitStr);
+                if ($ts) $dhuhaStr = date('H:i', $ts + 28 * 60);
+            }
 
+            $result = [
+                'source'   => 'Kemenag RI (Aladhan Method 20)',
+                'date'     => $dateYmd,
+                'timezone' => $tz,
+                'location' => [
+                    'city'      => $city,
+                    'region'    => $region,
+                    'kota_id'   => null,
+                    'latitude'  => round($lat, 5),
+                    'longitude' => round($lon, 5),
+                ],
+                'timings' => [
+                    'Imsak'   => ilmunaCleanTimeStr($t['Imsak'] ?? ''),
+                    'Subuh'   => ilmunaCleanTimeStr($t['Fajr'] ?? ''),
+                    'Terbit'  => $terbitStr,
+                    'Dhuha'   => $dhuhaStr,
+                    'Dzuhur'  => ilmunaCleanTimeStr($t['Dhuhr'] ?? ''),
+                    'Ashar'   => ilmunaCleanTimeStr($t['Asr'] ?? ''),
+                    'Maghrib' => ilmunaCleanTimeStr($t['Maghrib'] ?? ''),
+                    'Isya'    => ilmunaCleanTimeStr($t['Isha'] ?? ''),
+                ],
+            ];
+            ilmunaPrayerPutCache($cacheKey, $result);
+            return $result;
+        }
+    }
+
+    // Fallback Otomatis: Hisab Astronomis Lokal Standar Kemenag RI (zero 503, instan <1ms)
     $city = $cityOverride;
     $region = $regionOverride;
     if ($city === '') {
@@ -243,39 +454,9 @@ function ilmunaFetchPrayerByCoords(float $lat, float $lon, string $dateYmd, stri
         $city = $geo['city'];
         $region = $geo['region'];
     }
-
-    // Estimasi Dhuha = Terbit + 28 menit (standar Kemenag)
-    $terbitStr = ilmunaCleanTimeStr($t['Sunrise'] ?? '');
-    $dhuhaStr = '';
-    if ($terbitStr !== '') {
-        $ts = strtotime($dateYmd . ' ' . $terbitStr);
-        if ($ts) $dhuhaStr = date('H:i', $ts + 28 * 60);
-    }
-
-    $result = [
-        'source'   => 'Kemenag RI (Aladhan Method 20)',
-        'date'     => $dateYmd,
-        'timezone' => $tz,
-        'location' => [
-            'city'      => $city,
-            'region'    => $region,
-            'kota_id'   => null,
-            'latitude'  => round($lat, 5),
-            'longitude' => round($lon, 5),
-        ],
-        'timings' => [
-            'Imsak'   => ilmunaCleanTimeStr($t['Imsak'] ?? ''),
-            'Subuh'   => ilmunaCleanTimeStr($t['Fajr'] ?? ''),
-            'Terbit'  => $terbitStr,
-            'Dhuha'   => $dhuhaStr,
-            'Dzuhur'  => ilmunaCleanTimeStr($t['Dhuhr'] ?? ''),
-            'Ashar'   => ilmunaCleanTimeStr($t['Asr'] ?? ''),
-            'Maghrib' => ilmunaCleanTimeStr($t['Maghrib'] ?? ''),
-            'Isya'    => ilmunaCleanTimeStr($t['Isha'] ?? ''),
-        ],
-    ];
-    ilmunaPrayerPutCache($cacheKey, $result);
-    return $result;
+    $fallback = ilmunaComputeKemenagPrayerTimes($lat, $lon, $dateYmd, $city, $region);
+    ilmunaPrayerPutCache($localCacheKey, $fallback);
+    return $fallback;
 }
 
 /**

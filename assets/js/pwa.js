@@ -460,22 +460,67 @@
         });
     }
 
-    function fetchPrayerSchedule(prefs) {
+    function readPrayerLocalCache(lat, lon) {
+        try {
+            var raw = localStorage.getItem('ilmuna_pwa_prayer_cache_v1');
+            if (!raw) return null;
+            var obj = JSON.parse(raw);
+            if (!obj || !obj.data || !obj.data.timings) return null;
+            var now = new Date();
+            var todayKey = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+            var coordKey = Number(lat).toFixed(2) + ',' + Number(lon).toFixed(2);
+            if (obj.date === todayKey && obj.coord === coordKey) {
+                return obj.data;
+            }
+        } catch (e) {}
+        return null;
+    }
+
+    function writePrayerLocalCache(lat, lon, data) {
+        try {
+            var now = new Date();
+            var todayKey = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+            var coordKey = Number(lat).toFixed(2) + ',' + Number(lon).toFixed(2);
+            localStorage.setItem('ilmuna_pwa_prayer_cache_v1', JSON.stringify({
+                date: todayKey,
+                coord: coordKey,
+                data: data
+            }));
+        } catch (e) {}
+    }
+
+    function fetchPrayerSchedule(prefs, forceRefresh) {
         prefs = prefs || loadPrefs();
         if (prefs.lat == null || prefs.lon == null) {
             cachedSchedule = null;
             updateHeaderPrayerLabel();
             return Promise.resolve(null);
         }
+        if (!forceRefresh) {
+            var localHit = readPrayerLocalCache(prefs.lat, prefs.lon);
+            if (localHit) {
+                cachedSchedule = localHit;
+                updateHeaderPrayerLabel();
+                return Promise.resolve(localHit);
+            }
+        }
         var qp = new URLSearchParams();
         qp.set('lat', String(prefs.lat));
         qp.set('lon', String(prefs.lon));
+        if (prefs.city_label && prefs.city_label !== 'Wilayah Anda') {
+            qp.set('city', String(prefs.city_label));
+        }
 
-        return fetch(BASE + 'api/prayer-times.php?' + qp.toString(), { credentials: 'same-origin' })
-            .then(function (r) { return r.json(); })
+        // Stateless public endpoint: credentials 'omit' agar tidak pernah menyentuh PHP session lock
+        return fetch(BASE + 'api/prayer-times.php?' + qp.toString(), { credentials: 'omit' })
+            .then(function (r) {
+                if (!r || !r.ok) return null;
+                return r.json();
+            })
             .then(function (data) {
                 if (data && data.success && data.timings) {
                     cachedSchedule = data;
+                    writePrayerLocalCache(prefs.lat, prefs.lon, data);
                     if (data.location && data.location.city) {
                         prefs.city_label = data.location.city;
                         savePrefs(prefs);
@@ -780,7 +825,7 @@
                     showToast('warning', 'GPS Diperlukan', 'Aktifkan GPS dan izinkan akses lokasi pada browser agar jadwal shalat sesuai posisi Anda.');
                     return null;
                 }
-                return fetchPrayerSchedule(res.prefs).then(function (data) {
+                return fetchPrayerSchedule(res.prefs, true).then(function (data) {
                     if (btnEl) {
                         btnEl.disabled = false;
                         btnEl.textContent = '📍 Deteksi Lokasi GPS Saya';

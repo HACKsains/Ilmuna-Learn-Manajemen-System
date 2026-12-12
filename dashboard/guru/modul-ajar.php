@@ -16,7 +16,11 @@
 
 date_default_timezone_set('Asia/Jakarta');
 
-if (isset($_GET['api']) && $_GET['api'] == '1' && !defined('ILMUNA_SKIP_GD_WAF_INTERSTITIAL')) {
+if (
+    ((isset($_GET['api']) && $_GET['api'] == '1')
+        || (isset($_GET['action']) && in_array($_GET['action'], ['print_modul', 'download_modul_pdf', 'print_laporan', 'download_laporan_pdf'], true)))
+    && !defined('ILMUNA_SKIP_GD_WAF_INTERSTITIAL')
+) {
     define('ILMUNA_SKIP_GD_WAF_INTERSTITIAL', true);
 }
 
@@ -55,6 +59,12 @@ $canManageModul = ($activeRole === 'guru');              // Guru buat/isi/edit/p
 $canUnlockFinal = ($activeRole === 'admin' && $isAdmin); // Admin buka kunci Final -> kembalikan ke Guru
 
 $idUserLogged = (int)($currentUser['id'] ?? 0);
+
+// Lepaskan PHP session file lock pada panggilan AJAX (?api=1) agar request paralel
+// (bootstrap, list_cp, list_tp, list_modul, dll.) tidak saling mengunci hingga timeout
+if (isset($_GET['api']) && $_GET['api'] == '1' && session_status() === PHP_SESSION_ACTIVE) {
+    @session_write_close();
+}
 
 // Identifikasi profil guru pengampu (Smart Resolver anti-orphan id_user)
 $resolvedGuru   = ilmuna_resolve_logged_guru($pdo, $currentUser);
@@ -127,7 +137,10 @@ function ensureModulAjarSchema($pdo) {
     } catch (Exception $e) {}
 }
 
-ensureModulAjarSchema($pdo);
+// Jalankan pengecekan skema hanya saat halaman dimuat atau saat menyimpan modul ajar
+if (!isset($_GET['api']) || $_GET['api'] != '1' || in_array(($_GET['action'] ?? $_POST['action'] ?? ''), ['save_modul', 'save_modul_draft', 'bootstrap'], true)) {
+    ensureModulAjarSchema($pdo);
+}
 
 /* ==============================================================================
  * HELPERS: FASE, GRADE, AUTO TITLE, JSON, MULTI-UPLOAD, SCOPE, PLANNING SLOTS
@@ -500,6 +513,9 @@ function getIndoDayFromDate($ymd) {
  * DIRECT PDF DOWNLOAD & PRINT ROUTES (TERPUSAT DI includes/modul-ajar-pdf.php)
  * ============================================================================== */
 if (isset($_GET['action']) && in_array($_GET['action'], ['print_modul', 'download_modul_pdf', 'print_laporan', 'download_laporan_pdf'], true) && empty($_GET['api'])) {
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        @session_write_close();
+    }
     require_once BASE_PATH . '/includes/modul-ajar-pdf.php';
 
     $mode = (strpos($_GET['action'], 'laporan') !== false) ? 'laporan' : 'modul';
@@ -577,7 +593,8 @@ if (isset($_GET['action']) && in_array($_GET['action'], ['print_modul', 'downloa
     ];
 
     $forceHtml = !empty($_GET['preview']);
-    ilmuna_output_modul_ajar_pdf($pdfData, $mode, $forceHtml);
+    $blobMode  = (($_GET['format'] ?? '') === 'blob');
+    ilmuna_output_modul_ajar_pdf($pdfData, $mode, $forceHtml, $blobMode);
     exit;
 }
 
@@ -3500,6 +3517,7 @@ include BASE_PATH . '/includes/sidebar.php';
     window.ILMUNA_MODUL_AJAR_CFG = {
         baseUrl: <?= json_encode(BASE_URL) ?>,
         endpoint: <?= json_encode(BASE_URL . '/dashboard/guru/modul-ajar') ?>,
+        html2pdfUrl: <?= json_encode(BASE_URL . '/assets/js/html2pdf.bundle.min.js?v=' . (file_exists(BASE_PATH . '/assets/js/html2pdf.bundle.min.js') ? filemtime(BASE_PATH . '/assets/js/html2pdf.bundle.min.js') : '1')) ?>,
         activeRole: <?= json_encode($activeRole) ?>,
         isAdmin: <?= $isAdmin ? 'true' : 'false' ?>,
         canManageCp: <?= $canManageCp ? 'true' : 'false' ?>,

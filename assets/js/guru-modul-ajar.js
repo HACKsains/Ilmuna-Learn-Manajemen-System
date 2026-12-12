@@ -111,17 +111,28 @@
         }
     }
 
-    async function apiGet(action, params) {
+    async function apiGet(action, params, _retry) {
+        const retry = _retry || 0;
         const qs = new URLSearchParams(Object.assign({ api: '1', action: action }, params || {}));
-        const res = await fetch(CFG.endpoint + '?' + qs.toString(), {
-            credentials: 'same-origin',
-            headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
-        });
-        const json = await parseJsonSafe(res);
-        if (!res.ok || json.status !== 'success') {
-            throw new Error(json.message || 'Permintaan gagal diproses.');
+        try {
+            const res = await fetch(CFG.endpoint + '?' + qs.toString(), {
+                credentials: 'same-origin',
+                headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
+            });
+            const json = await parseJsonSafe(res);
+            if (!res.ok || json.status !== 'success') {
+                throw new Error(json.message || 'Permintaan gagal diproses.');
+            }
+            return json;
+        } catch (err) {
+            // Auto-retry 1x khusus gangguan jaringan / timeout sementara (bukan error validasi bisnis)
+            const isNetErr = err && (err.name === 'TypeError' || /network|failed to fetch|timed? ?out|load failed/i.test(String(err.message || '')));
+            if (isNetErr && retry < 1) {
+                await new Promise(function (resolve) { setTimeout(resolve, 550); });
+                return apiGet(action, params, retry + 1);
+            }
+            throw err;
         }
-        return json;
     }
 
     async function apiPost(action, payload, isFormData) {
@@ -801,9 +812,6 @@
                     stBadge = '<span class="ma-status-pill ma-status-pill--archived"><iconify-icon icon="solar:archive-bold"></iconify-icon> Archived</span>';
                 }
 
-                const dlModulUrl = CFG.endpoint + '?action=download_modul_pdf&id=' + m.id;
-                const dlLapUrl = CFG.endpoint + '?action=download_laporan_pdf&id=' + m.id;
-
                 let rightActions = '';
                 if (CFG.canUnlockFinal && isFinal) {
                     rightActions += '<button type="button" class="ilmuna-btn ilmuna-btn--gold ilmuna-btn--sm" onclick="MA.unlockFinalModul(' + m.id + ', false)" title="Buka Kunci Final & Kembalikan ke Guru">' +
@@ -843,10 +851,10 @@
                             '<button type="button" class="ilmuna-btn ilmuna-btn--teal ilmuna-btn--sm" onclick="MA.openModulDetail(' + m.id + ')">' +
                                 '<iconify-icon icon="solar:eye-bold"></iconify-icon> Detail' +
                             '</button>' +
-                            '<a href="' + dlModulUrl + '" target="_blank" class="ilmuna-btn ilmuna-btn--sky ilmuna-btn--sm" title="Unduh PDF Modul Ajar">' +
+                            '<button type="button" class="ilmuna-btn ilmuna-btn--sky ilmuna-btn--sm" onclick="MA.downloadPdfBlob(\'modul\',' + m.id + ',this)" title="Unduh PDF Modul Ajar Langsung">' +
                                 '<iconify-icon icon="solar:download-minimalistic-bold"></iconify-icon> PDF Modul' +
-                            '</a>' +
-                            ((isPub || isFinal) ? '<a href="' + dlLapUrl + '" target="_blank" class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" title="Unduh Laporan Keterlaksanaan"><iconify-icon icon="solar:document-text-bold"></iconify-icon> Laporan PDF</a>' : '') +
+                            '</button>' +
+                            ((isPub || isFinal) ? '<button type="button" class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" onclick="MA.downloadPdfBlob(\'laporan\',' + m.id + ',this)" title="Unduh Laporan Keterlaksanaan PDF Langsung"><iconify-icon icon="solar:document-text-bold"></iconify-icon> Laporan PDF</button>' : '') +
                         '</div>' +
                         '<div class="ma-card-actions">' + rightActions + '</div>' +
                     '</div>' +
@@ -1000,8 +1008,6 @@
                 '<span><iconify-icon icon="solar:user-speak-bold"></iconify-icon> ' + esc(m.nama_guru) + '</span>' +
                 '<span><iconify-icon icon="solar:clock-circle-bold"></iconify-icon> ' + m.jumlah_jp + ' JP &times; ' + m.alokasi_per_jp + ' mnt = ' + m.total_menit + ' Menit</span>';
 
-            const dlModulUrl = CFG.endpoint + '?action=download_modul_pdf&id=' + m.id;
-            const dlLapUrl = CFG.endpoint + '?action=download_laporan_pdf&id=' + m.id;
             let actHtml = '';
 
             if (CFG.canManageModul) {
@@ -1024,9 +1030,9 @@
                 actHtml += '<button type="button" class="ilmuna-btn ilmuna-btn--gold ilmuna-btn--sm" onclick="MA.unlockFinalModul(' + m.id + ', true)"><iconify-icon icon="solar:lock-unlocked-bold"></iconify-icon> Buka Kunci Final (Kembalikan ke Guru)</button>';
             }
 
-            actHtml += '<a href="' + dlModulUrl + '" target="_blank" class="ilmuna-btn ilmuna-btn--sky ilmuna-btn--sm"><iconify-icon icon="solar:download-minimalistic-bold"></iconify-icon> Unduh PDF Modul</a>';
+            actHtml += '<button type="button" class="ilmuna-btn ilmuna-btn--sky ilmuna-btn--sm" onclick="MA.downloadPdfBlob(\'modul\',' + m.id + ',this)"><iconify-icon icon="solar:download-minimalistic-bold"></iconify-icon> Unduh PDF Modul</button>';
             if (isPub || isFinal) {
-                actHtml += '<a href="' + dlLapUrl + '" target="_blank" class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm"><iconify-icon icon="solar:document-text-bold"></iconify-icon> Unduh Laporan PDF</a>';
+                actHtml += '<button type="button" class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" onclick="MA.downloadPdfBlob(\'laporan\',' + m.id + ',this)"><iconify-icon icon="solar:document-text-bold"></iconify-icon> Unduh Laporan PDF</button>';
             }
             if (CFG.canManageModul && !isFinal) {
                 actHtml += '<button type="button" class="ilmuna-btn ilmuna-btn--danger ilmuna-btn--sm" onclick="MA.deleteModul(' + m.id + ', true)"><iconify-icon icon="solar:trash-bin-trash-bold"></iconify-icon> Hapus</button>';
@@ -1615,12 +1621,47 @@
         },
 
         renderWizardChips() {
+            const self = this;
             const buildChips = function (containerId, presets, inputId) {
                 const el = document.getElementById(containerId);
+                const inp = document.getElementById(inputId);
                 if (!el) return;
-                el.innerHTML = presets.map(function (item) {
-                    return '<button type="button" class="ma-chip-btn" onclick="MA.togglePresetChip(this,\'' + inputId + '\',\'' + esc(item).replace(/'/g, "\\'") + '\')">' + esc(item) + '</button>';
-                }).join('');
+                const sep = (inputId === 'wizP5') ? '; ' : ', ';
+                const splitRe = (inputId === 'wizP5') ? /\s*;\s*/ : /\s*,\s*/;
+                const currentItems = inp
+                    ? String(inp.value || '').split(splitRe).map(function (s) { return s.trim(); }).filter(Boolean)
+                    : [];
+
+                el.innerHTML = '';
+                presets.forEach(function (item) {
+                    const isAct = currentItems.indexOf(item) !== -1;
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'ma-chip-btn' + (isAct ? ' is-active' : '');
+                    btn.setAttribute('data-preset-input', inputId);
+                    btn.setAttribute('data-preset-val', item);
+                    btn.setAttribute('aria-pressed', isAct ? 'true' : 'false');
+                    btn.textContent = item;
+                    btn.addEventListener('click', function (ev) {
+                        ev.preventDefault();
+                        ev.stopPropagation();
+                        self.togglePresetChip(btn, inputId, item);
+                    });
+                    el.appendChild(btn);
+                });
+
+                if (inp && !inp.__maChipSynced) {
+                    inp.__maChipSynced = true;
+                    inp.addEventListener('input', function () {
+                        const vals = String(inp.value || '').split(splitRe).map(function (s) { return s.trim(); }).filter(Boolean);
+                        el.querySelectorAll('.ma-chip-btn').forEach(function (b) {
+                            const v = b.getAttribute('data-preset-val') || '';
+                            const active = vals.indexOf(v) !== -1;
+                            b.classList.toggle('is-active', active);
+                            b.setAttribute('aria-pressed', active ? 'true' : 'false');
+                        });
+                    });
+                }
             };
             buildChips('wizMediaChips', MEDIA_PRESETS, 'wizMedia');
             buildChips('wizSumberChips', SUMBER_PRESETS, 'wizSumber');
@@ -1631,10 +1672,24 @@
             const inp = document.getElementById(inputId);
             if (!inp) return;
             const sep = (inputId === 'wizP5') ? '; ' : ', ';
-            const items = inp.value.split(/[;,]\s*/).map(function (s) { return s.trim(); }).filter(Boolean);
-            const idx = items.indexOf(textVal);
-            if (idx === -1) { items.push(textVal); btn.classList.add('is-active'); }
-            else { items.splice(idx, 1); btn.classList.remove('is-active'); }
+            const splitRe = (inputId === 'wizP5') ? /\s*;\s*/ : /\s*,\s*/;
+            const val = String(textVal || (btn && btn.getAttribute('data-preset-val')) || '').trim();
+            if (!val) return;
+            const items = String(inp.value || '').split(splitRe).map(function (s) { return s.trim(); }).filter(Boolean);
+            const idx = items.indexOf(val);
+            if (idx === -1) {
+                items.push(val);
+                if (btn) {
+                    btn.classList.add('is-active');
+                    btn.setAttribute('aria-pressed', 'true');
+                }
+            } else {
+                items.splice(idx, 1);
+                if (btn) {
+                    btn.classList.remove('is-active');
+                    btn.setAttribute('aria-pressed', 'false');
+                }
+            }
             inp.value = items.join(sep);
         },
 
@@ -3004,6 +3059,181 @@
                 await this.loadTpTab();
             } catch (err) {
                 notify('error', err.message);
+            }
+        },
+
+        /* ======================================================================
+         * DIRECT BLOB PDF DOWNLOAD (TANPA DIALOG WINDOW.PRINT / TANPA TAB BARU)
+         * ====================================================================== */
+        loadHtml2PdfLib() {
+            if (typeof window.html2pdf === 'function') {
+                return Promise.resolve(window.html2pdf);
+            }
+            if (this._html2pdfPromise) return this._html2pdfPromise;
+            const src = CFG.html2pdfUrl || ((CFG.baseUrl || '') + '/assets/js/html2pdf.bundle.min.js');
+            this._html2pdfPromise = new Promise(function (resolve, reject) {
+                const s = document.createElement('script');
+                s.src = src;
+                s.async = true;
+                s.onload = function () {
+                    if (typeof window.html2pdf === 'function') resolve(window.html2pdf);
+                    else reject(new Error('Library generator PDF (html2pdf) gagal dimuat.'));
+                };
+                s.onerror = function () {
+                    reject(new Error('Gagal memuat berkas html2pdf.bundle.min.js.'));
+                };
+                document.head.appendChild(s);
+            });
+            return this._html2pdfPromise;
+        },
+
+        triggerBlobDownload(blob, filename) {
+            const safeName = (filename && /\.pdf$/i.test(filename)) ? filename : ((filename || 'Modul_Ajar') + '.pdf');
+            const blobUrl = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = blobUrl;
+            a.download = safeName;
+            a.style.display = 'none';
+            document.body.appendChild(a);
+            a.click();
+            setTimeout(function () {
+                if (a.parentNode) a.parentNode.removeChild(a);
+                URL.revokeObjectURL(blobUrl);
+            }, 4000);
+        },
+
+        scopePdfCss(rawCss, scopeId) {
+            const cleaned = String(rawCss || '').replace(/@page\s*\{[^}]*\}/gi, '');
+            return cleaned.replace(/([^{}]+)\{([^{}]*)\}/g, function (_, selectorStr, body) {
+                const trimSel = selectorStr.trim();
+                if (!trimSel || trimSel.charAt(0) === '@') return '';
+                const scoped = trimSel.split(',').map(function (part) {
+                    const p = part.trim();
+                    if (!p) return '';
+                    if (p === 'body' || p === 'html') return '#' + scopeId;
+                    if (p === '*') return '#' + scopeId + ' *';
+                    return '#' + scopeId + ' ' + p;
+                }).filter(Boolean).join(', ');
+                return scoped + ' {' + body + '}';
+            });
+        },
+
+        async renderHtmlToPdfBlob(htmlStr, filename) {
+            const html2pdfFn = await this.loadHtml2PdfLib();
+            const doc = new DOMParser().parseFromString(String(htmlStr || ''), 'text/html');
+            const styleTags = Array.from(doc.querySelectorAll('style')).map(function (st) { return st.textContent || ''; }).join('\n');
+            const sheetSrc = doc.querySelector('.sheet') || doc.body;
+            const scopeId = 'maPdfSandbox';
+
+            const oldHost = document.getElementById(scopeId);
+            if (oldHost) oldHost.remove();
+
+            const host = document.createElement('div');
+            host.id = scopeId;
+            host.style.cssText = 'position:fixed;left:-12000px;top:0;width:794px;background:#FFFFFF;color:#0F172A;font-family:"Segoe UI",Tahoma,Arial,sans-serif;font-size:10.5px;line-height:1.48;margin:0;padding:0;box-sizing:border-box;z-index:-1;pointer-events:none;';
+
+            const scopedStyle = document.createElement('style');
+            scopedStyle.textContent = this.scopePdfCss(styleTags, scopeId);
+            host.appendChild(scopedStyle);
+
+            const sheetWrap = document.createElement('div');
+            sheetWrap.className = 'sheet';
+            sheetWrap.style.cssText = 'width:794px;background:#FFFFFF;padding:0;margin:0;box-sizing:border-box;';
+            sheetWrap.innerHTML = sheetSrc ? sheetSrc.innerHTML : '';
+            host.appendChild(sheetWrap);
+            document.body.appendChild(host);
+
+            try {
+                // Tunggu seluruh gambar Base64 (Logo, Stempel, TTD, QR Code SVG) selesai decode
+                const imgs = Array.from(sheetWrap.querySelectorAll('img'));
+                await Promise.all(imgs.map(function (img) {
+                    if (img.complete && img.naturalWidth > 0) return Promise.resolve();
+                    return new Promise(function (res) {
+                        const timer = setTimeout(res, 2500);
+                        img.onload = function () { clearTimeout(timer); res(); };
+                        img.onerror = function () { clearTimeout(timer); res(); };
+                    });
+                }));
+
+                const pdfBlob = await html2pdfFn()
+                    .set({
+                        margin: [10, 11, 12, 11],
+                        filename: filename,
+                        image: { type: 'jpeg', quality: 0.96 },
+                        html2canvas: {
+                            scale: 2,
+                            useCORS: true,
+                            allowTaint: true,
+                            logging: false,
+                            backgroundColor: '#FFFFFF',
+                            width: 794,
+                            windowWidth: 794
+                        },
+                        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait', compress: true },
+                        pagebreak: { mode: ['avoid-all', 'css', 'legacy'] }
+                    })
+                    .from(sheetWrap)
+                    .outputPdf('blob');
+
+                return pdfBlob;
+            } finally {
+                if (host.parentNode) host.parentNode.removeChild(host);
+            }
+        },
+
+        async downloadPdfBlob(mode, id, btnEl) {
+            const action = (mode === 'laporan') ? 'download_laporan_pdf' : 'download_modul_pdf';
+            const defaultName = ((mode === 'laporan') ? 'Laporan_Keterlaksanaan_' : 'Modul_Ajar_') + id + '.pdf';
+            const url = CFG.endpoint + '?action=' + action + '&id=' + encodeURIComponent(id) + '&format=blob';
+
+            const origHtml = btnEl ? btnEl.innerHTML : '';
+            if (btnEl) {
+                btnEl.disabled = true;
+                btnEl.innerHTML = '<iconify-icon icon="solar:refresh-bold"></iconify-icon> Menyiapkan PDF...';
+            }
+
+            try {
+                const res = await fetch(url, {
+                    credentials: 'same-origin',
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                });
+                if (!res.ok) {
+                    throw new Error('Gagal mengunduh dokumen PDF (HTTP ' + res.status + ').');
+                }
+                const ctype = (res.headers.get('Content-Type') || '').toLowerCase();
+
+                // Jalur 1: Server langsung mengembalikan binary PDF (Headless Chrome/Edge tersedia)
+                if (ctype.indexOf('application/pdf') !== -1) {
+                    const disp = res.headers.get('Content-Disposition') || '';
+                    const mName = disp.match(/filename\*?=(?:UTF-8''|")?([^";\r\n"]+)/i);
+                    const fileName = mName ? decodeURIComponent(mName[1].trim()) : defaultName;
+                    const blob = await res.blob();
+                    this.triggerBlobDownload(blob, fileName);
+                    notify('success', 'PDF berhasil diunduh: ' + fileName);
+                    return;
+                }
+
+                // Jalur 2: Shared Hosting tanpa Headless Chrome -> Konversi HTML resmi ke PDF Blob di browser (TANPA window.print!)
+                if (ctype.indexOf('application/json') !== -1) {
+                    const data = await res.json();
+                    if (data && data.status === 'client_pdf' && data.html) {
+                        const fileName = data.filename || defaultName;
+                        const pdfBlob = await this.renderHtmlToPdfBlob(data.html, fileName);
+                        this.triggerBlobDownload(pdfBlob, fileName);
+                        notify('success', 'PDF berhasil diunduh: ' + fileName);
+                        return;
+                    }
+                    throw new Error((data && data.message) || 'Gagal menyiapkan dokumen PDF.');
+                }
+
+                throw new Error('Respons server bukan PDF yang valid. Pastikan sesi login masih aktif.');
+            } catch (err) {
+                notify('error', (err && err.message) ? err.message : 'Gagal mengunduh PDF Modul Ajar.');
+            } finally {
+                if (btnEl) {
+                    btnEl.disabled = false;
+                    btnEl.innerHTML = origHtml;
+                }
             }
         },
 

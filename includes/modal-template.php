@@ -856,6 +856,20 @@ function openIlmunaModal(modalId) {
     const modal = document.getElementById(cleanId) || document.querySelector(modalId.startsWith('#') ? modalId : '#' + modalId);
     if (!modal) return;
 
+    if (modal.__ilmCloseTimer) {
+        clearTimeout(modal.__ilmCloseTimer);
+        modal.__ilmCloseTimer = null;
+    }
+
+    if (document.activeElement && document.activeElement !== document.body && !modal.contains(document.activeElement)) {
+        modal.__ilmPrevFocus = document.activeElement;
+    }
+
+    // Pastikan aksesibilitas aktif SEBELUM elemen di dalamnya menerima fokus (cegah warning aria-hidden)
+    modal.inert = false;
+    modal.removeAttribute('inert');
+    modal.setAttribute('aria-hidden', 'false');
+
     modal.classList.add('ilm-modal-backdrop', 'is-open', 'show', 'active');
     modal.style.display = 'flex';
     document.body.style.overflow = 'hidden';
@@ -867,9 +881,13 @@ function openIlmunaModal(modalId) {
 
     decorateIlmunaModalDialogs();
 
-    const firstInput = modal.querySelector('input:not([type="hidden"]):not([readonly]), select, textarea');
+    const firstInput = modal.querySelector('input:not([type="hidden"]):not([readonly]):not([disabled]), select:not([disabled]), textarea:not([readonly]):not([disabled])');
     if (firstInput) {
-        setTimeout(() => firstInput.focus(), 150);
+        setTimeout(() => {
+            if (modal.classList.contains('is-open') && modal.getAttribute('aria-hidden') !== 'true') {
+                try { firstInput.focus({ preventScroll: true }); } catch (e) { firstInput.focus(); }
+            }
+        }, 150);
     }
 }
 
@@ -879,9 +897,29 @@ function closeIlmunaModal(modalId) {
     const modal = document.getElementById(cleanId) || document.querySelector(modalId.startsWith('#') ? modalId : '#' + modalId);
     if (!modal) return;
 
-    modal.classList.remove('is-open', 'show', 'active');
+    // Lepaskan fokus dari elemen di dalam modal SEBELUM aria-hidden="true" / inert diterapkan
+    const activeEl = document.activeElement;
+    if (activeEl && modal.contains(activeEl) && typeof activeEl.blur === 'function') {
+        activeEl.blur();
+    }
 
-    setTimeout(() => {
+    modal.classList.remove('is-open', 'show', 'active');
+    modal.setAttribute('aria-hidden', 'true');
+    modal.inert = true;
+
+    if (modal.__ilmPrevFocus && modal.__ilmPrevFocus.isConnected && !modal.contains(modal.__ilmPrevFocus)) {
+        const prev = modal.__ilmPrevFocus;
+        modal.__ilmPrevFocus = null;
+        if (typeof prev.focus === 'function' && !prev.closest('[aria-hidden="true"]')) {
+            try { prev.focus({ preventScroll: true }); } catch (e) {}
+        }
+    }
+
+    if (modal.__ilmCloseTimer) {
+        clearTimeout(modal.__ilmCloseTimer);
+    }
+    modal.__ilmCloseTimer = setTimeout(() => {
+        modal.__ilmCloseTimer = null;
         if (!modal.classList.contains('is-open') && !modal.classList.contains('show') && !modal.classList.contains('active')) {
             modal.style.display = 'none';
         }
