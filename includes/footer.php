@@ -1,22 +1,21 @@
 <?php
 /**
  * ==============================================================================
- * ILMUNA LEARN — ROYAL LUMINA × NUSANTARA PORTAL FOOTER & FLUID MOBILE DOCK
+ * ILMUNA LEARN — BASE TEMPLATE FOOTER (FULL-WIDTH SPRING DOCK & NUSANTARA SHEET)
  * ==============================================================================
- * 1. Royal Architectural Portal Footer (.ilmuna-portal-footer):
- *    - Kanvas Velvet Midnight-Navy -> Imperial Teal (#0C1D33 -> #153354 -> #0B5E6A)
- *      dengan pendaran cahaya Aurora Emas & Cyan lembut, pola Batik Kawung emas tipis,
- *      siluet Gunungan Wayang berparalaks halus, dan garis mahkota emas berkilau.
- *    - Kapsul navigasi cepat dengan Magnetic Sliding Hover Spotlight.
- *    - Tombol Scroll-to-Top Orb dengan cincin progres scroll SVG 24K Gold live.
- *    - Telemetri real-time: Indikator Sistem Online berdenyut, Peran Aktif, Jam WIB
- *      digital detik-nyata, dan lencana keamanan Guardian Dome.
- * 2. Fluid Spring-Physics Mobile Floating Dock (#ilmunaBottomNav):
- *    - Floating Glass Island dengan fisika pegas nyata (velocity + stiffness + damping)
- *      serta mahkota cahaya emas di atas tab aktif & ikon Bento Menu morphing.
- * 3. Nusantara Crystal Bottom Sheet (#ilmunaSheet):
- *    - Pencarian menu instan, swipe-down gesture elastis (rubber-band + velocity dismiss),
- *      highlight rute aktif otomatis, animasi bertingkat & indikator kapsul halaman.
+ * Palet Warna Resmi:
+ *   - Biru Tua (Navy)       : #1D3B5E  rgb(29, 59, 94)
+ *   - Teal / Hijau Toska    : #0D7A87  rgb(13, 122, 135)
+ *   - Biru Muda (Sky Blue)  : #52B2DC  rgb(82, 178, 220)
+ *
+ * Fitur UI/UX & Animasi:
+ *   - Full-Width Mobile Bottom Navigation Dock (#ilmunaBottomNav) menempel penuh
+ *     di dasar layar (left: 0; right: 0; bottom: 0; width: 100%)
+ *   - Kapsul aktif berfisika pegas nyata (Underdamped Spring Solver) dengan
+ *     pendaran cahaya Sky Blue (#52B2DC) & pantulan ikon halus
+ *   - Tombol Menu Bento 2x2 morphing yang membuka Nusantara Crystal Sheet
+ *   - Pencarian menu instan, swipe-down elastis, highlight rute aktif otomatis,
+ *     animasi masuk bertingkat & reposisi otomatis badge Guardian
  * ==============================================================================
  */
 
@@ -28,59 +27,6 @@ $activeRole    = $GLOBALS['activeRole'] ?? $activeRole ?? getActiveRole();
 $currentScript = basename($_SERVER['PHP_SELF']);
 $requestUri    = $_SERVER['REQUEST_URI'] ?? '';
 $baseUrlFooter = defined('BASE_URL') ? rtrim((string)BASE_URL, '/') : '';
-
-// -------- Ambil Identitas Sekolah dengan Cache Sesi Ringan (TTL 180 detik) --------
-$_footerSchool = [
-    'nama_sekolah'    => defined('APP_NAME') ? APP_NAME : 'Ilmuna Learn',
-    'kurikulum_utama' => 'Kurikulum Merdeka',
-    'tahun_ajaran'    => '',
-    'semester'        => '',
-    'kota'            => '',
-    'akreditasi'      => '',
-    'motto'           => 'Ekosistem Pembelajaran Digital & Akademik Terpadu',
-];
-
-try {
-    $nowTs = time();
-    $cacheValid = isset($_SESSION['_ilmuna_footer_school_v1'])
-        && is_array($_SESSION['_ilmuna_footer_school_v1'])
-        && (($nowTs - (int)($_SESSION['_ilmuna_footer_school_v1']['_ts'] ?? 0)) < 180)
-        && ($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST';
-
-    if ($cacheValid) {
-        $_footerSchool = array_merge($_footerSchool, $_SESSION['_ilmuna_footer_school_v1']);
-    } elseif (function_exists('getDBConnection')) {
-        $dbFt = getDBConnection();
-        $stFt = $dbFt->query("SELECT nama_sekolah, kurikulum_utama, tahun_pelajaran_aktif, semester_aktif, kabupaten_kota, akreditasi, semboyan_motto FROM identitas_sekolah ORDER BY is_active DESC, id ASC LIMIT 1");
-        $rowFt = $stFt ? $stFt->fetch(PDO::FETCH_ASSOC) : null;
-        if ($rowFt) {
-            if (!empty(trim((string)($rowFt['nama_sekolah'] ?? '')))) {
-                $_footerSchool['nama_sekolah'] = trim((string)$rowFt['nama_sekolah']);
-            }
-            if (!empty(trim((string)($rowFt['kurikulum_utama'] ?? '')))) {
-                $_footerSchool['kurikulum_utama'] = trim((string)$rowFt['kurikulum_utama']);
-            }
-            if (!empty(trim((string)($rowFt['tahun_pelajaran_aktif'] ?? '')))) {
-                $_footerSchool['tahun_ajaran'] = trim((string)$rowFt['tahun_pelajaran_aktif']);
-            }
-            if (!empty(trim((string)($rowFt['semester_aktif'] ?? '')))) {
-                $_footerSchool['semester'] = trim((string)$rowFt['semester_aktif']);
-            }
-            if (!empty(trim((string)($rowFt['kabupaten_kota'] ?? '')))) {
-                $_footerSchool['kota'] = trim((string)$rowFt['kabupaten_kota']);
-            }
-            if (!empty(trim((string)($rowFt['akreditasi'] ?? '')))) {
-                $_footerSchool['akreditasi'] = trim((string)$rowFt['akreditasi']);
-            }
-            if (!empty(trim((string)($rowFt['semboyan_motto'] ?? '')))) {
-                $_footerSchool['motto'] = trim((string)$rowFt['semboyan_motto']);
-            }
-        }
-        $_SESSION['_ilmuna_footer_school_v1'] = array_merge($_footerSchool, ['_ts' => $nowTs]);
-    }
-} catch (Throwable $_eFt) {
-    // Fallback aman tanpa mengganggu render halaman
-}
 
 $_roleDisplayMap = [
     'admin'     => ['label' => 'Administrator',    'icon' => 'solar:shield-user-bold-duotone'],
@@ -97,12 +43,10 @@ if (!empty($currentRoleMeta['name'])) {
     $_roleBadge['label'] = (string)$currentRoleMeta['name'];
 }
 
-// Ornamen Nusantara SVG (versi terang untuk Sheet/Modal & versi Emas-Putih untuk Royal Dark Footer)
+// Ornamen Nusantara SVG murni palet Navy (#1D3B5E) & Sky Blue (#52B2DC)
 $_ftKawungLightSvg = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cg fill='none' stroke='%231D3B5E' stroke-width='0.6' opacity='0.045'%3E%3Cellipse cx='10' cy='10' rx='6' ry='6'/%3E%3Cellipse cx='30' cy='10' rx='6' ry='6'/%3E%3Cellipse cx='10' cy='30' rx='6' ry='6'/%3E%3Cellipse cx='30' cy='30' rx='6' ry='6'/%3E%3C/g%3E%3C/svg%3E";
-$_ftKawungGoldSvg  = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44'%3E%3Cg fill='none' stroke='%23FDE68A' stroke-width='0.65' opacity='0.07'%3E%3Cellipse cx='11' cy='11' rx='6.5' ry='6.5'/%3E%3Cellipse cx='33' cy='11' rx='6.5' ry='6.5'/%3E%3Cellipse cx='11' cy='33' rx='6.5' ry='6.5'/%3E%3Cellipse cx='33' cy='33' rx='6.5' ry='6.5'/%3E%3Ccircle cx='22' cy='22' r='1.3' fill='%23F59E0B' stroke='none'/%3E%3C/g%3E%3C/svg%3E";
-$_ftCornerGoldSvg  = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'%3E%3Cg fill='none' stroke='%23FDE68A' stroke-width='1.2' stroke-linecap='round' opacity='0.18'%3E%3Cpath d='M0,54 Q54,54 54,0'/%3E%3Cpath d='M0,86 Q86,86 86,0'/%3E%3Cpath d='M0,118 Q118,118 118,0'/%3E%3Cpath d='M0,150 Q150,150 150,0'/%3E%3Ccircle cx='28' cy='28' r='2.2' fill='%23F59E0B' stroke='none'/%3E%3Ccircle cx='58' cy='58' r='1.8' fill='%2352B2DC' stroke='none'/%3E%3Ccircle cx='88' cy='88' r='1.8' fill='%23F59E0B' stroke='none'/%3E%3C/g%3E%3C/svg%3E";
+$_ftKawungSkySvg   = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44'%3E%3Cg fill='none' stroke='%2352B2DC' stroke-width='0.65' opacity='0.075'%3E%3Cellipse cx='11' cy='11' rx='6.5' ry='6.5'/%3E%3Cellipse cx='33' cy='11' rx='6.5' ry='6.5'/%3E%3Cellipse cx='11' cy='33' rx='6.5' ry='6.5'/%3E%3Cellipse cx='33' cy='33' rx='6.5' ry='6.5'/%3E%3Ccircle cx='22' cy='22' r='1.2' fill='%2352B2DC' stroke='none'/%3E%3C/g%3E%3C/svg%3E";
 $_ftGununganUrl    = $baseUrlFooter . '/assets/img/gunungan.png';
-$_ftLogoUrl        = $baseUrlFooter . '/assets/images/logo-learn.png';
 
 // -------- Load daftar menu dari file konfigurasi terpusat (menu.php) --------
 require_once __DIR__ . '/menu.php';
@@ -117,6 +61,7 @@ if (!empty($sidebarMenus[$activeRole]) && is_array($sidebarMenus[$activeRole])) 
     }
 }
 
+// Primary tabs (maks 4 di bottom bar): gunakan primary dari menu.php, fallback 4 item pertama dari $sidebarMenus
 $roleNavPrimary = !empty($_mobileNav['primary']) ? $_mobileNav['primary'] : [];
 if (empty($roleNavPrimary) && !empty($_sidebarItems)) {
     foreach (array_slice($_sidebarItems, 0, 4) as $_sItem) {
@@ -129,6 +74,7 @@ if (empty($roleNavPrimary) && !empty($_sidebarItems)) {
     }
 }
 
+// Sheet menu: ambil SEMUA item secara otomatis dari $sidebarMenus[$activeRole]
 $_primaryHrefs = [];
 foreach ($roleNavPrimary as $_pItem) {
     if (!empty($_pItem['href'])) {
@@ -187,6 +133,9 @@ if (!$_hasLogout) {
 
 $sheetPages = array_chunk($roleNavSheet, 12);
 
+/**
+ * Deteksi index menu utama yang sedang aktif
+ */
 if (!function_exists('ilmunaResolveActiveNavIndex')) {
     function ilmunaResolveActiveNavIndex(array $items, string $currentScript, string $requestUri): int {
         $scriptLower = strtolower($currentScript);
@@ -246,700 +195,91 @@ foreach ($roleNavSheet as $_rns) {
     </main><!-- Close .ilmuna-content-area -->
 
     <!-- ======================================================================
-     * ROYAL LUMINA × NUSANTARA ARCHITECTURAL PORTAL FOOTER
-     * ====================================================================== -->
-    <footer class="ilmuna-portal-footer ilmuna-footer-nav" id="ilmunaPortalFooter" role="contentinfo">
-        <div class="ilm-ft-royal">
-            <!-- Lapisan Cahaya Aurora, Crest Emas, Batik & Gunungan Wayang -->
-            <div class="ilm-ft-crest" aria-hidden="true"></div>
-            <div class="ilm-ft-aurora ilm-ft-aurora--gold" aria-hidden="true"></div>
-            <div class="ilm-ft-aurora ilm-ft-aurora--cyan" aria-hidden="true"></div>
-            <div class="ilm-ft-ornament-tl" aria-hidden="true"></div>
-            <div class="ilm-ft-gunungan" aria-hidden="true"></div>
-
-            <!-- Baris Utama: Identitas Lembaga & Kapsul Navigasi Magnetik -->
-            <div class="ilm-ft-main">
-                <div class="ilm-ft-identity">
-                    <a href="<?= htmlspecialchars($baseUrlFooter ?: '/') ?>" class="ilm-ft-emblem" title="Beranda <?= htmlspecialchars(defined('APP_NAME') ? APP_NAME : 'Ilmuna Learn') ?>">
-                        <img src="<?= htmlspecialchars($_ftLogoUrl) ?>" alt="Ilmuna Learn" class="ilm-ft-emblem-img" loading="lazy">
-                    </a>
-                    <div class="ilm-ft-identity-text">
-                        <div class="ilm-ft-school-row">
-                            <span class="ilm-ft-school-name"><?= htmlspecialchars($_footerSchool['nama_sekolah']) ?></span>
-                            <?php if ($_footerSchool['akreditasi'] !== ''): ?>
-                                <span class="ilm-ft-chip ilm-ft-chip--gold">
-                                    <iconify-icon icon="solar:medal-ribbons-star-bold" width="12"></iconify-icon>
-                                    Akreditasi <?= htmlspecialchars($_footerSchool['akreditasi']) ?>
-                                </span>
-                            <?php endif; ?>
-                            <?php if ($_footerSchool['tahun_ajaran'] !== ''): ?>
-                                <span class="ilm-ft-chip ilm-ft-chip--glass">
-                                    <iconify-icon icon="solar:calendar-mark-bold" width="12"></iconify-icon>
-                                    TA <?= htmlspecialchars($_footerSchool['tahun_ajaran']) ?><?= $_footerSchool['semester'] !== '' ? ' · ' . htmlspecialchars($_footerSchool['semester']) : '' ?>
-                                </span>
-                            <?php endif; ?>
-                        </div>
-                        <p class="ilm-ft-tagline">
-                            <span><?= htmlspecialchars($_footerSchool['motto']) ?></span>
-                            <?php if ($_footerSchool['kota'] !== ''): ?>
-                                <span class="ilm-ft-sep">•</span>
-                                <span><?= htmlspecialchars($_footerSchool['kota']) ?></span>
-                            <?php endif; ?>
-                        </p>
-                    </div>
-                </div>
-
-                <div class="ilm-ft-controls">
-                    <nav class="ilm-ft-nav-dock" id="ilmunaFtLinks" aria-label="Navigasi Informasi Portal">
-                        <span class="ilm-ft-nav-spot" id="ilmunaFtLinkSpot" aria-hidden="true"></span>
-                        <a href="<?= htmlspecialchars($baseUrlFooter) ?>/about" class="ilm-ft-nav-link">
-                            <iconify-icon icon="solar:compass-big-bold-duotone" width="15"></iconify-icon>
-                            <span>Tentang</span>
-                        </a>
-                        <a href="<?= htmlspecialchars($baseUrlFooter) ?>/download-exam" class="ilm-ft-nav-link">
-                            <iconify-icon icon="solar:smartphone-2-bold-duotone" width="15"></iconify-icon>
-                            <span>Exam APK</span>
-                        </a>
-                        <a href="<?= htmlspecialchars($baseUrlFooter) ?>/privacy" class="ilm-ft-nav-link">
-                            <iconify-icon icon="solar:shield-check-bold-duotone" width="15"></iconify-icon>
-                            <span>Privasi</span>
-                        </a>
-                        <a href="<?= htmlspecialchars($baseUrlFooter) ?>/terms" class="ilm-ft-nav-link">
-                            <iconify-icon icon="solar:document-text-bold-duotone" width="15"></iconify-icon>
-                            <span>Ketentuan</span>
-                        </a>
-                    </nav>
-
-                    <button type="button" class="ilm-ft-orb-top" id="ilmunaScrollTopBtn" onclick="ilmunaScrollToTop()" title="Kembali ke Atas Halaman" aria-label="Kembali ke Atas Halaman">
-                        <svg class="ilm-ft-orb-ring" viewBox="0 0 40 40" aria-hidden="true">
-                            <circle class="ilm-ft-orb-track" cx="20" cy="20" r="17.5"></circle>
-                            <circle class="ilm-ft-orb-prog" id="ilmunaScrollRingCircle" cx="20" cy="20" r="17.5"></circle>
-                        </svg>
-                        <iconify-icon icon="solar:alt-arrow-up-bold" width="17" class="ilm-ft-orb-arrow"></iconify-icon>
-                    </button>
-                </div>
-            </div>
-
-            <!-- Ornamen Pembatas Ketupat Emas Nusantara -->
-            <div class="ilm-ft-ketupat-rule" aria-hidden="true">
-                <span class="ilm-ft-ketupat-line"></span>
-                <span class="ilm-ft-ketupat-dot"></span>
-                <span class="ilm-ft-ketupat-gem"></span>
-                <span class="ilm-ft-ketupat-dot"></span>
-                <span class="ilm-ft-ketupat-line"></span>
-            </div>
-
-            <!-- Baris Bawah: Hak Cipta & Telemetri Live -->
-            <div class="ilm-ft-meta-bar">
-                <div class="ilm-ft-copyright">
-                    <span>&copy; <?= date('Y') ?> <strong><?= htmlspecialchars(defined('APP_NAME') ? APP_NAME : 'Ilmuna Learn') ?></strong></span>
-                    <span class="ilm-ft-sep">•</span>
-                    <span><?= htmlspecialchars($_footerSchool['kurikulum_utama']) ?> &amp; Evaluasi CBT Terpadu</span>
-                </div>
-
-                <div class="ilm-ft-telemetry" aria-label="Telemetri Sistem">
-                    <span class="ilm-ft-tele-item ilm-ft-tele-item--live" title="Koneksi Portal &amp; Basis Data Aktif">
-                        <span class="ilm-ft-live-beacon" aria-hidden="true"></span>
-                        <span>Online</span>
-                    </span>
-                    <span class="ilm-ft-tele-item">
-                        <iconify-icon icon="<?= htmlspecialchars($_roleBadge['icon']) ?>" width="13"></iconify-icon>
-                        <span><?= htmlspecialchars($_roleBadge['label']) ?></span>
-                    </span>
-                    <span class="ilm-ft-tele-item ilm-ft-tele-item--clock" title="Waktu Indonesia Barat">
-                        <iconify-icon icon="solar:clock-circle-bold-duotone" width="13"></iconify-icon>
-                        <span id="ilmunaFooterClock"><?= date('H:i:s') ?> WIB</span>
-                    </span>
-                    <span class="ilm-ft-tele-item ilm-ft-tele-item--shield" title="Dilindungi Sistem Pertahanan Siber Guardian Dome">
-                        <iconify-icon icon="solar:shield-keyhole-bold-duotone" width="13"></iconify-icon>
-                        <span>Guardian Dome</span>
-                    </span>
-                </div>
-            </div>
-        </div>
-    </footer>
-
-    <!-- ======================================================================
-     * STYLES: ROYAL PORTAL FOOTER, SPRING MOBILE DOCK & NUSANTARA SHEET
+     * STYLES: FULL-WIDTH MOBILE DOCK & NUSANTARA CRYSTAL SHEET
+     * Palet: Navy #1D3B5E (29,59,94) | Teal #0D7A87 (13,122,135) | Sky #52B2DC (82,178,220)
      * ====================================================================== -->
     <style id="ilmuna-footer-react-styles">
-    /* Pastikan area konten utama mendorong footer ke dasar layar secara mulus */
-    html body .ilmuna-mhs > .ilmuna-content-area {
-        min-height: auto !important;
-        flex: 1 0 auto !important;
-    }
-
-    /* ---------- 1. ROYAL ARCHITECTURAL PORTAL FOOTER ---------- */
-    .ilmuna-portal-footer {
-        margin-left: 265px;
-        padding: 6px 30px 28px;
-        flex-shrink: 0;
-        position: relative;
-        z-index: 10;
-        transition: margin-left 0.3s ease;
-    }
-
-    .ilm-ft-royal {
-        position: relative;
-        overflow: hidden;
-        border-radius: 24px;
-        background-color: #0E223B;
-        background-image:
-            url("<?= $_ftKawungGoldSvg ?>"),
-            linear-gradient(135deg, #0B1B30 0%, #143252 46%, #0B5C67 100%);
-        background-size: 42px 42px, 100% 100%;
-        background-repeat: repeat, no-repeat;
-        border: 1px solid rgba(255, 255, 255, 0.12);
-        box-shadow:
-            0 22px 48px -14px rgba(11, 27, 48, 0.42),
-            0 4px 16px rgba(13, 122, 135, 0.16),
-            inset 0 1px 0 rgba(255, 255, 255, 0.16);
-        padding: 22px 28px 17px;
-        color: #F8FAFC;
-        transition: transform 0.4s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.4s ease, border-color 0.4s ease;
-    }
-
-    .ilm-ft-royal:hover {
-        border-color: rgba(245, 158, 11, 0.28);
-        box-shadow:
-            0 26px 56px -14px rgba(11, 27, 48, 0.5),
-            0 8px 24px rgba(13, 122, 135, 0.22),
-            inset 0 1px 0 rgba(255, 255, 255, 0.22);
-    }
-
-    /* Garis Mahkota Cahaya Emas & Cyan Mengalir Halus */
-    .ilm-ft-crest {
-        position: absolute;
-        top: 0;
-        left: 0;
-        right: 0;
-        height: 3px;
-        background: linear-gradient(90deg, rgba(82, 178, 220, 0.2) 0%, #52B2DC 22%, #FDE68A 48%, #F59E0B 60%, #14B8A6 82%, rgba(82, 178, 220, 0.2) 100%);
-        background-size: 240% 100%;
-        animation: ilmRoyalCrestGlide 8s ease-in-out infinite;
-        z-index: 3;
-    }
-
-    @keyframes ilmRoyalCrestGlide {
-        0%, 100% { background-position: 0% 50%; }
-        50%      { background-position: 100% 50%; }
-    }
-
-    /* Pendaran Cahaya Aurora Bernapas Halus */
-    .ilm-ft-aurora {
-        position: absolute;
-        border-radius: 50%;
-        filter: blur(48px);
-        pointer-events: none;
-        z-index: 0;
-        will-change: transform, opacity;
-    }
-
-    .ilm-ft-aurora--gold {
-        width: 240px;
-        height: 150px;
-        top: -55px;
-        left: -40px;
-        background: radial-gradient(circle, rgba(245, 158, 11, 0.22) 0%, rgba(245, 158, 11, 0) 72%);
-        animation: ilmAuroraBreathe 9s ease-in-out infinite;
-    }
-
-    .ilm-ft-aurora--cyan {
-        width: 280px;
-        height: 180px;
-        bottom: -70px;
-        right: 8%;
-        background: radial-gradient(circle, rgba(82, 178, 220, 0.22) 0%, rgba(20, 184, 166, 0) 72%);
-        animation: ilmAuroraBreathe 11s ease-in-out infinite reverse;
-    }
-
-    @keyframes ilmAuroraBreathe {
-        0%, 100% { transform: translate3d(0, 0, 0) scale(1); opacity: 0.78; }
-        50%      { transform: translate3d(14px, 6px, 0) scale(1.12); opacity: 1; }
-    }
-
-    .ilm-ft-ornament-tl {
-        position: absolute;
-        top: 3px;
-        left: 0;
-        width: 145px;
-        height: 145px;
-        background-image: url("<?= $_ftCornerGoldSvg ?>");
-        background-size: contain;
-        background-repeat: no-repeat;
-        pointer-events: none;
-        z-index: 0;
-    }
-
-    .ilm-ft-gunungan {
-        position: absolute;
-        right: -10px;
-        bottom: -16px;
-        width: 165px;
-        height: 200px;
-        background-image: url("<?= htmlspecialchars($_ftGununganUrl) ?>");
-        background-size: contain;
-        background-position: right bottom;
-        background-repeat: no-repeat;
-        opacity: 0.14;
-        filter: brightness(1.85) contrast(0.95);
-        pointer-events: none;
-        z-index: 0;
-        transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.45s ease;
-    }
-
-    .ilm-ft-royal:hover .ilm-ft-gunungan {
-        transform: translate3d(-5px, -5px, 0) scale(1.04);
-        opacity: 0.22;
-    }
-
-    .ilm-ft-main {
-        position: relative;
-        z-index: 2;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 22px;
-        flex-wrap: wrap;
-    }
-
-    .ilm-ft-identity {
-        display: flex;
-        align-items: center;
-        gap: 16px;
-        min-width: 0;
-        flex: 1 1 320px;
-    }
-
-    .ilm-ft-emblem {
-        position: relative;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        padding: 8px 14px;
-        border-radius: 15px;
-        background: linear-gradient(145deg, #FFFFFF 0%, #F1F5F9 100%);
-        border: 1px solid rgba(255, 255, 255, 0.85);
-        box-shadow:
-            0 8px 20px -4px rgba(5, 14, 28, 0.42),
-            0 0 0 3px rgba(255, 255, 255, 0.08);
-        text-decoration: none;
-        flex-shrink: 0;
-        transition: transform 0.32s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.3s ease;
-    }
-
-    .ilm-ft-emblem:hover {
-        transform: translateY(-2px) scale(1.03);
-        box-shadow:
-            0 12px 26px -4px rgba(5, 14, 28, 0.52),
-            0 0 0 3px rgba(245, 158, 11, 0.38);
-    }
-
-    .ilm-ft-emblem-img {
-        height: 32px;
-        width: auto;
-        max-width: 136px;
-        object-fit: contain;
-        display: block;
-    }
-
-    .ilm-ft-identity-text {
-        min-width: 0;
-        display: flex;
-        flex-direction: column;
-        gap: 5px;
-    }
-
-    .ilm-ft-school-row {
-        display: flex;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 8px;
-    }
-
-    .ilm-ft-school-name {
-        font-family: 'Outfit', sans-serif;
-        font-size: 16px;
-        font-weight: 800;
-        color: #FFFFFF;
-        letter-spacing: -0.01em;
-        line-height: 1.25;
-        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
-    }
-
-    .ilm-ft-chip {
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-        padding: 2.5px 9.5px;
-        border-radius: 999px;
-        font-size: 10.5px;
-        font-weight: 800;
-        letter-spacing: 0.02em;
-        white-space: nowrap;
-    }
-
-    .ilm-ft-chip--gold {
-        background: linear-gradient(135deg, rgba(245, 158, 11, 0.24), rgba(217, 119, 6, 0.34));
-        color: #FDE68A;
-        border: 1px solid rgba(251, 191, 36, 0.42);
-    }
-
-    .ilm-ft-chip--glass {
-        background: rgba(255, 255, 255, 0.1);
-        color: #E0F2FE;
-        border: 1px solid rgba(125, 211, 252, 0.28);
-        backdrop-filter: blur(6px);
-        -webkit-backdrop-filter: blur(6px);
-    }
-
-    .ilm-ft-tagline {
-        margin: 0;
-        font-size: 12px;
-        font-weight: 500;
-        color: rgba(226, 232, 240, 0.78);
-        line-height: 1.45;
-    }
-
-    .ilm-ft-sep {
-        color: rgba(251, 191, 36, 0.65);
-        margin: 0 6px;
-        font-weight: 800;
-    }
-
-    /* Kapsul Navigasi Cepat dengan Magnetic Hover Spotlight */
-    .ilm-ft-controls {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-        flex-wrap: wrap;
-    }
-
-    .ilm-ft-nav-dock {
-        position: relative;
-        display: inline-flex;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 2px;
-        padding: 4px;
-        border-radius: 15px;
-        background: rgba(8, 20, 38, 0.42);
-        border: 1px solid rgba(255, 255, 255, 0.13);
-        backdrop-filter: blur(12px);
-        -webkit-backdrop-filter: blur(12px);
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
-    }
-
-    .ilm-ft-nav-spot {
-        position: absolute;
-        top: 4px;
-        bottom: 4px;
-        left: 0;
-        width: 0;
-        opacity: 0;
-        border-radius: 11px;
-        background: linear-gradient(135deg, rgba(255, 255, 255, 0.16) 0%, rgba(245, 158, 11, 0.2) 100%);
-        border: 1px solid rgba(253, 230, 138, 0.34);
-        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
-        pointer-events: none;
-        transition:
-            transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
-            width 0.28s cubic-bezier(0.22, 1, 0.36, 1),
-            opacity 0.2s ease;
-        z-index: 0;
-    }
-
-    .ilm-ft-nav-link {
-        position: relative;
-        z-index: 1;
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        padding: 7px 12px;
-        border-radius: 11px;
-        font-size: 12px;
-        font-weight: 700;
-        color: rgba(241, 245, 249, 0.84);
-        text-decoration: none !important;
-        transition: color 0.22s ease, transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
-    }
-
-    .ilm-ft-nav-link iconify-icon {
-        color: #7DD3FC;
-        transition: transform 0.26s cubic-bezier(0.34, 1.56, 0.64, 1), color 0.22s ease;
-    }
-
-    .ilm-ft-nav-link:hover {
-        color: #FFFFFF;
-    }
-
-    .ilm-ft-nav-link:hover iconify-icon {
-        color: #FDE68A;
-        transform: translateY(-1px) scale(1.14);
-    }
-
-    /* Tombol Scroll-to-Top Orb dengan Cincin Progres Scroll SVG Emas */
-    .ilm-ft-orb-top {
-        position: relative;
-        width: 40px;
-        height: 40px;
-        padding: 0;
-        border-radius: 50%;
-        border: none;
-        background: rgba(255, 255, 255, 0.1);
-        color: #FFFFFF;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        cursor: pointer;
-        flex-shrink: 0;
-        backdrop-filter: blur(10px);
-        -webkit-backdrop-filter: blur(10px);
-        box-shadow: 0 6px 16px rgba(5, 15, 30, 0.3);
-        transition: transform 0.32s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.25s ease, box-shadow 0.25s ease;
-    }
-
-    .ilm-ft-orb-ring {
-        position: absolute;
-        inset: 0;
-        width: 40px;
-        height: 40px;
-        transform: rotate(-90deg);
-        pointer-events: none;
-    }
-
-    .ilm-ft-orb-track {
-        fill: none;
-        stroke: rgba(255, 255, 255, 0.16);
-        stroke-width: 2;
-    }
-
-    .ilm-ft-orb-prog {
-        fill: none;
-        stroke: #F59E0B;
-        stroke-width: 2.2;
-        stroke-linecap: round;
-        stroke-dasharray: 110;
-        stroke-dashoffset: 110;
-        transition: stroke-dashoffset 0.15s linear;
-    }
-
-    .ilm-ft-orb-arrow {
-        transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1), color 0.25s ease;
-    }
-
-    .ilm-ft-orb-top:hover {
-        transform: translateY(-3px) scale(1.06);
-        background: rgba(245, 158, 11, 0.22);
-        box-shadow: 0 10px 22px rgba(245, 158, 11, 0.28);
-    }
-
-    .ilm-ft-orb-top:hover .ilm-ft-orb-arrow {
-        color: #FDE68A;
-        transform: translateY(-2px);
-    }
-
-    .ilm-ft-orb-top:active {
-        transform: scale(0.93);
-    }
-
-    /* Garis Pemisah Ketupat Emas Nusantara */
-    .ilm-ft-ketupat-rule {
-        position: relative;
-        z-index: 2;
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        margin: 16px 0 13px;
-    }
-
-    .ilm-ft-ketupat-line {
-        flex: 1;
-        height: 1px;
-        background: linear-gradient(90deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0.18), rgba(253, 230, 138, 0.35), rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.03));
-    }
-
-    .ilm-ft-ketupat-dot {
-        width: 3.5px;
-        height: 3.5px;
-        border-radius: 50%;
-        background: rgba(253, 230, 138, 0.65);
-        flex-shrink: 0;
-    }
-
-    .ilm-ft-ketupat-gem {
-        width: 8px;
-        height: 8px;
-        transform: rotate(45deg);
-        border: 1.5px solid #F59E0B;
-        background: rgba(245, 158, 11, 0.28);
-        border-radius: 2px;
-        box-shadow: 0 0 10px rgba(245, 158, 11, 0.55);
-        flex-shrink: 0;
-    }
-
-    /* Baris Bawah: Hak Cipta & Telemetri */
-    .ilm-ft-meta-bar {
-        position: relative;
-        z-index: 2;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 12px;
-        flex-wrap: wrap;
-        font-size: 11.5px;
-        color: rgba(226, 232, 240, 0.75);
-    }
-
-    .ilm-ft-copyright strong {
-        color: #FFFFFF;
-        font-weight: 800;
-    }
-
-    .ilm-ft-telemetry {
-        display: flex;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 6px;
-    }
-
-    .ilm-ft-tele-item {
-        display: inline-flex;
-        align-items: center;
-        gap: 5px;
-        padding: 3.5px 10px;
-        border-radius: 999px;
-        background: rgba(255, 255, 255, 0.075);
-        border: 1px solid rgba(255, 255, 255, 0.12);
-        color: rgba(241, 245, 249, 0.9);
-        font-size: 10.8px;
-        font-weight: 700;
-        white-space: nowrap;
-    }
-
-    .ilm-ft-tele-item iconify-icon {
-        color: #7DD3FC;
-    }
-
-    .ilm-ft-tele-item--live {
-        background: rgba(16, 185, 129, 0.14);
-        border-color: rgba(52, 211, 153, 0.34);
-        color: #A7F3D0;
-    }
-
-    .ilm-ft-live-beacon {
-        position: relative;
-        width: 6.5px;
-        height: 6.5px;
-        border-radius: 50%;
-        background: #34D399;
-        flex-shrink: 0;
-    }
-
-    .ilm-ft-live-beacon::after {
-        content: "";
-        position: absolute;
-        inset: -3px;
-        border-radius: 50%;
-        border: 1.5px solid #34D399;
-        animation: ilmBeaconPulse 2.1s cubic-bezier(0.22, 1, 0.36, 1) infinite;
-    }
-
-    @keyframes ilmBeaconPulse {
-        0%   { transform: scale(0.65); opacity: 0.95; }
-        80%  { transform: scale(1.85); opacity: 0; }
-        100% { transform: scale(1.85); opacity: 0; }
-    }
-
-    .ilm-ft-tele-item--clock {
-        font-variant-numeric: tabular-nums;
-    }
-
-    .ilm-ft-tele-item--clock iconify-icon {
-        color: #FDE68A;
-    }
-
-    .ilm-ft-tele-item--shield {
-        background: rgba(245, 158, 11, 0.14);
-        border-color: rgba(251, 191, 36, 0.32);
-        color: #FDE68A;
-    }
-
-    .ilm-ft-tele-item--shield iconify-icon {
-        color: #FBBF24;
-    }
-
-    /* ---------- 2. FLUID SPRING MOBILE FLOATING DOCK (#ilmunaBottomNav) ---------- */
+    /* ---------- 1. FULL-WIDTH FLUSH BOTTOM MOBILE DOCK (#ilmunaBottomNav) ---------- */
     html body .ilmuna-mhs .ilmuna-bottomnav,
     html body .ilmuna-bottomnav {
         --pill-x: 10px;
         --pill-w: 64px;
         --pill-sx: 1;
         position: fixed !important;
-        left: 12px !important;
-        right: 12px !important;
-        bottom: calc(10px + env(safe-area-inset-bottom, 0px)) !important;
-        max-width: 500px !important;
-        margin: 0 auto !important;
-        height: 70px !important;
-        padding: 6px 8px !important;
-        background-color: rgba(12, 29, 51, 0.95) !important;
+        left: 0 !important;
+        right: 0 !important;
+        bottom: 0 !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        margin: 0 !important;
+        height: calc(66px + env(safe-area-inset-bottom, 0px)) !important;
+        padding: 6px 10px calc(4px + env(safe-area-inset-bottom, 0px)) 10px !important;
+        background-color: #1D3B5E !important;
         background-image:
-            url("<?= $_ftKawungGoldSvg ?>"),
-            linear-gradient(135deg, rgba(12, 29, 51, 0.96) 0%, rgba(18, 56, 84, 0.95) 52%, rgba(11, 108, 120, 0.95) 100%) !important;
+            url("<?= $_ftKawungSkySvg ?>"),
+            linear-gradient(135deg, #1D3B5E 0%, #145773 52%, #0D7A87 100%) !important;
         background-size: 38px 38px, 100% 100% !important;
-        backdrop-filter: blur(26px) saturate(190%) !important;
-        -webkit-backdrop-filter: blur(26px) saturate(190%) !important;
-        border: 1px solid rgba(255, 255, 255, 0.18) !important;
-        border-radius: 26px !important;
+        backdrop-filter: blur(24px) saturate(180%) !important;
+        -webkit-backdrop-filter: blur(24px) saturate(180%) !important;
+        border: none !important;
+        border-top: 1px solid rgba(82, 178, 220, 0.36) !important;
+        border-radius: 18px 18px 0 0 !important;
         box-shadow:
-            0 20px 44px -8px rgba(8, 20, 38, 0.55),
-            0 4px 16px rgba(13, 122, 135, 0.28),
-            inset 0 1px 0 rgba(255, 255, 255, 0.24) !important;
+            0 -10px 30px rgba(29, 59, 94, 0.32),
+            inset 0 1px 0 rgba(255, 255, 255, 0.18) !important;
         overflow: hidden !important;
         filter: none !important;
         z-index: 1200 !important;
         box-sizing: border-box !important;
     }
 
+    /* Garis Cahaya Horizon Sky Blue Mengalir Halus di Tepi Atas Bar */
     html body .ilmuna-mhs .ilmuna-bottomnav::before,
     html body .ilmuna-bottomnav::before {
         content: "" !important;
         position: absolute !important;
         top: 0 !important;
-        left: 14% !important;
-        right: 14% !important;
+        left: 0 !important;
+        right: 0 !important;
         height: 2px !important;
-        background: linear-gradient(90deg, transparent, rgba(82, 178, 220, 0.6), rgba(251, 191, 36, 0.85), rgba(82, 178, 220, 0.6), transparent) !important;
+        background: linear-gradient(90deg, rgba(29, 59, 94, 0.3) 0%, #0D7A87 24%, #52B2DC 50%, #0D7A87 76%, rgba(29, 59, 94, 0.3) 100%) !important;
+        background-size: 220% 100% !important;
+        animation: ilmDockHorizonGlide 7s ease-in-out infinite !important;
         -webkit-mask-image: none !important;
         mask-image: none !important;
-        border-radius: 999px !important;
+        border-radius: 0 !important;
         pointer-events: none !important;
         z-index: 2 !important;
     }
 
-    /* Kapsul Aktif Berfisika Pegas Nyata */
+    @keyframes ilmDockHorizonGlide {
+        0%, 100% { background-position: 0% 50%; }
+        50%      { background-position: 100% 50%; }
+    }
+
+    /* Kapsul Aktif Berfisika Pegas (Sky Blue #52B2DC Luminous Capsule) */
     .ilmuna-bnb-pill {
         position: absolute !important;
         top: 6px !important;
-        bottom: 6px !important;
+        height: 54px !important;
         left: 0 !important;
         width: var(--pill-w, 64px) !important;
         transform: translate3d(var(--pill-x, 8px), 0, 0) scaleX(var(--pill-sx, 1)) !important;
         transform-origin: center center !important;
-        border-radius: 20px !important;
+        border-radius: 15px !important;
         background:
-            radial-gradient(circle at 50% 0%, rgba(251, 191, 36, 0.22) 0%, rgba(251, 191, 36, 0) 68%),
-            linear-gradient(180deg, rgba(255, 255, 255, 0.2) 0%, rgba(82, 178, 220, 0.1) 100%) !important;
-        border: 1px solid rgba(255, 255, 255, 0.24) !important;
+            radial-gradient(circle at 50% 0%, rgba(82, 178, 220, 0.38) 0%, rgba(82, 178, 220, 0) 72%),
+            linear-gradient(180deg, rgba(255, 255, 255, 0.18) 0%, rgba(82, 178, 220, 0.1) 100%) !important;
+        border: 1px solid rgba(82, 178, 220, 0.46) !important;
         box-shadow:
-            0 8px 20px rgba(5, 14, 28, 0.32),
-            inset 0 1px 0 rgba(255, 255, 255, 0.28) !important;
+            0 6px 18px rgba(13, 28, 48, 0.28),
+            inset 0 1px 0 rgba(255, 255, 255, 0.26) !important;
         pointer-events: none !important;
         z-index: 1 !important;
         will-change: transform, width !important;
     }
 
+    /* Mahkota Cahaya Sky Blue di Bibir Atas Tab Aktif */
     .ilmuna-bnb-pill::after {
         content: "" !important;
         position: absolute !important;
@@ -949,8 +289,8 @@ foreach ($roleNavSheet as $_rns) {
         width: 26px !important;
         height: 3px !important;
         border-radius: 0 0 6px 6px !important;
-        background: linear-gradient(90deg, #FDE68A 0%, #F59E0B 50%, #FDE68A 100%) !important;
-        box-shadow: 0 2px 12px rgba(245, 158, 11, 0.95) !important;
+        background: linear-gradient(90deg, rgba(255, 255, 255, 0.75) 0%, #52B2DC 50%, rgba(255, 255, 255, 0.75) 100%) !important;
+        box-shadow: 0 2px 12px rgba(82, 178, 220, 0.95) !important;
     }
 
     html body .ilmuna-mhs .ilmuna-dock,
@@ -963,7 +303,7 @@ foreach ($roleNavSheet as $_rns) {
         align-items: stretch !important;
         width: 100% !important;
         max-width: 100% !important;
-        height: 100% !important;
+        height: 54px !important;
         padding: 0 !important;
         gap: 4px !important;
     }
@@ -976,15 +316,15 @@ foreach ($roleNavSheet as $_rns) {
         flex-direction: column !important;
         align-items: center !important;
         justify-content: center !important;
-        height: 100% !important;
+        height: 54px !important;
         padding: 4px 4px !important;
         gap: 3px !important;
         margin: 0 !important;
-        color: rgba(226, 232, 240, 0.68) !important;
+        color: rgba(226, 232, 240, 0.72) !important;
         background: transparent !important;
         box-shadow: none !important;
         border: none !important;
-        border-radius: 20px !important;
+        border-radius: 15px !important;
         cursor: pointer !important;
         text-decoration: none !important;
         font-family: inherit !important;
@@ -994,7 +334,7 @@ foreach ($roleNavSheet as $_rns) {
 
     html body .ilmuna-mhs .ilmuna-nav-item:hover,
     html body .ilmuna-nav-item:hover {
-        color: rgba(255, 255, 255, 0.96) !important;
+        color: #FFFFFF !important;
         background: transparent !important;
     }
 
@@ -1025,8 +365,8 @@ foreach ($roleNavSheet as $_rns) {
 
     html body .ilmuna-mhs .ilmuna-nav-item.active .ilmuna-nav-icon-wrap,
     html body .ilmuna-nav-item.active .ilmuna-nav-icon-wrap {
-        transform: translateY(-2px) scale(1.12) !important;
-        filter: drop-shadow(0 3px 9px rgba(251, 191, 36, 0.45)) !important;
+        transform: translateY(-1.5px) scale(1.11) !important;
+        filter: drop-shadow(0 3px 9px rgba(82, 178, 220, 0.65)) !important;
     }
 
     html body .ilmuna-mhs .ilmuna-nav-item.is-popping .ilmuna-nav-icon-wrap,
@@ -1037,7 +377,7 @@ foreach ($roleNavSheet as $_rns) {
     @keyframes ilmDockIconPop {
         0%   { transform: translateY(0) scale(0.86); }
         55%  { transform: translateY(-4px) scale(1.2); }
-        100% { transform: translateY(-2px) scale(1.12); }
+        100% { transform: translateY(-1.5px) scale(1.11); }
     }
 
     html body .ilmuna-mhs .ilmuna-nav-item > span,
@@ -1061,7 +401,7 @@ foreach ($roleNavSheet as $_rns) {
         color: #FFFFFF !important;
     }
 
-    /* Ikon Bento Menu 2x2 Morphing */
+    /* Ikon Bento Menu 2x2 Morphing (Sky Blue #52B2DC Accent) */
     .ilmuna-bento-grid {
         display: grid !important;
         grid-template-columns: repeat(2, 7.5px) !important;
@@ -1082,8 +422,8 @@ foreach ($roleNavSheet as $_rns) {
 
     .ilmuna-bento-grid > span:nth-child(2) {
         border-radius: 50% !important;
-        background: #F59E0B !important;
-        border-color: #F59E0B !important;
+        background: #52B2DC !important;
+        border-color: #52B2DC !important;
     }
 
     .ilmuna-bento-grid.active {
@@ -1096,8 +436,8 @@ foreach ($roleNavSheet as $_rns) {
     }
 
     .ilmuna-bento-grid.active > span:nth-child(2) {
-        background: #F59E0B !important;
-        border-color: #FDE68A !important;
+        background: #52B2DC !important;
+        border-color: #FFFFFF !important;
     }
 
     .ilmuna-menu-active-dot {
@@ -1107,36 +447,36 @@ foreach ($roleNavSheet as $_rns) {
         width: 6px;
         height: 6px;
         border-radius: 50%;
-        background: #F59E0B;
-        box-shadow: 0 0 0 2px rgba(12, 29, 51, 0.96);
+        background: #52B2DC;
+        box-shadow: 0 0 0 2px #1D3B5E;
     }
 
-    /* ---------- 3. NUSANTARA CRYSTAL BOTTOM SHEET (#ilmunaSheet) ---------- */
+    /* ---------- 2. NUSANTARA CRYSTAL BOTTOM SHEET (#ilmunaSheet) ---------- */
     html body .ilmuna-mhs .ilmuna-sheet,
     html body .ilmuna-sheet {
         position: fixed !important;
-        bottom: calc(90px + env(safe-area-inset-bottom, 0px)) !important;
-        left: 12px !important;
-        right: 12px !important;
-        max-width: 500px !important;
+        bottom: calc(74px + env(safe-area-inset-bottom, 0px)) !important;
+        left: 10px !important;
+        right: 10px !important;
+        max-width: 520px !important;
         margin: 0 auto !important;
         background-color: rgba(255, 255, 255, 0.97) !important;
         background-image: url("<?= $_ftKawungLightSvg ?>") !important;
         background-size: 36px 36px !important;
         backdrop-filter: blur(28px) saturate(185%) !important;
         -webkit-backdrop-filter: blur(28px) saturate(185%) !important;
-        border: 1px solid rgba(226, 232, 240, 0.92) !important;
-        border-radius: 30px !important;
+        border: 1px solid rgba(82, 178, 220, 0.3) !important;
+        border-radius: 26px !important;
         padding: 12px 16px 18px !important;
         max-height: 74vh !important;
         overflow-x: hidden !important;
         overflow-y: auto !important;
         box-shadow:
-            0 30px 64px -12px rgba(11, 27, 48, 0.38),
+            0 28px 60px -12px rgba(29, 59, 94, 0.36),
             0 0 0 1px rgba(255, 255, 255, 0.75) inset !important;
         opacity: 0 !important;
         pointer-events: none !important;
-        transform: translateY(calc(100% + 110px)) scale(0.95) !important;
+        transform: translateY(calc(100% + 100px)) scale(0.95) !important;
         transition:
             transform 0.4s cubic-bezier(0.22, 1, 0.36, 1),
             opacity 0.25s ease !important;
@@ -1157,8 +497,7 @@ foreach ($roleNavSheet as $_rns) {
         left: 0;
         right: 0;
         height: 3px;
-        background: linear-gradient(90deg, #1D3B5E, #0D7A87, #F59E0B, #0D7A87, #1D3B5E);
-        opacity: 0.92;
+        background: linear-gradient(90deg, #1D3B5E, #0D7A87, #52B2DC, #0D7A87, #1D3B5E);
     }
 
     .ilmuna-sheet-gunungan {
@@ -1192,7 +531,7 @@ foreach ($roleNavSheet as $_rns) {
     }
 
     .ilmuna-sheet-handle-zone:hover .ilmuna-sheet-handle {
-        background: #94A3B8;
+        background: #52B2DC;
         width: 56px;
     }
 
@@ -1260,9 +599,9 @@ foreach ($roleNavSheet as $_rns) {
     }
 
     .ilmuna-sheet-close-btn:hover {
-        background: #FEE2E2;
-        border-color: #FCA5A5;
-        color: #DC2626;
+        background: rgba(82, 178, 220, 0.14);
+        border-color: #52B2DC;
+        color: #1D3B5E;
         transform: rotate(90deg);
     }
 
@@ -1277,7 +616,7 @@ foreach ($roleNavSheet as $_rns) {
         left: 12px;
         top: 50%;
         transform: translateY(-50%);
-        color: #94A3B8;
+        color: #0D7A87;
         pointer-events: none;
         display: flex;
     }
@@ -1293,7 +632,7 @@ foreach ($roleNavSheet as $_rns) {
         font-family: inherit;
         font-size: 12.5px;
         font-weight: 600;
-        color: #1E293B;
+        color: #1D3B5E;
         outline: none;
         transition: all 0.2s ease;
     }
@@ -1301,7 +640,7 @@ foreach ($roleNavSheet as $_rns) {
     .ilmuna-sheet-search-input:focus {
         background: #FFFFFF;
         border-color: #0D7A87;
-        box-shadow: 0 0 0 3px rgba(13, 122, 135, 0.14);
+        box-shadow: 0 0 0 3px rgba(82, 178, 220, 0.22);
     }
 
     .ilmuna-sheet-grid-wrap {
@@ -1340,7 +679,7 @@ foreach ($roleNavSheet as $_rns) {
         padding: 18px 10px;
         font-size: 12px;
         font-weight: 600;
-        color: #94A3B8;
+        color: #64748B;
     }
 
     html body .ilmuna-mhs .ilmuna-sheet-item,
@@ -1355,7 +694,7 @@ foreach ($roleNavSheet as $_rns) {
         text-decoration: none !important;
         font-size: 10.5px !important;
         font-weight: 700 !important;
-        color: #334155 !important;
+        color: #1D3B5E !important;
         text-align: center !important;
         padding: 4px 2px !important;
         cursor: pointer !important;
@@ -1397,9 +736,9 @@ foreach ($roleNavSheet as $_rns) {
 
     html body .ilmuna-mhs .ilmuna-sheet-item:hover .ilmuna-sheet-icon,
     html body .ilmuna-sheet-item:hover .ilmuna-sheet-icon {
-        background: linear-gradient(145deg, #F0FDFA 0%, #CCFBF1 100%) !important;
+        background: linear-gradient(145deg, rgba(82, 178, 220, 0.12) 0%, rgba(13, 122, 135, 0.16) 100%) !important;
         color: #0D7A87 !important;
-        border-color: rgba(13, 122, 135, 0.32) !important;
+        border-color: rgba(82, 178, 220, 0.45) !important;
         box-shadow: 0 8px 18px -4px rgba(13, 122, 135, 0.22) !important;
     }
 
@@ -1413,7 +752,7 @@ foreach ($roleNavSheet as $_rns) {
     html body .ilmuna-sheet-item.is-current .ilmuna-sheet-icon {
         background: linear-gradient(135deg, #1D3B5E 0%, #0D7A87 100%) !important;
         color: #FFFFFF !important;
-        border-color: rgba(82, 178, 220, 0.45) !important;
+        border-color: #52B2DC !important;
         box-shadow: 0 8px 18px -4px rgba(13, 122, 135, 0.4) !important;
     }
 
@@ -1426,7 +765,7 @@ foreach ($roleNavSheet as $_rns) {
         width: 9px;
         height: 9px;
         border-radius: 50%;
-        background: #F59E0B;
+        background: #52B2DC;
         border: 2px solid #FFFFFF;
     }
 
@@ -1495,10 +834,10 @@ foreach ($roleNavSheet as $_rns) {
 
     .ilmuna-sheet-dot.active {
         width: 24px;
-        background: linear-gradient(90deg, #1D3B5E, #0D7A87);
+        background: linear-gradient(90deg, #1D3B5E, #0D7A87, #52B2DC);
     }
 
-    /* ---------- 4. NUSANTARA UPGRADED LOGOUT & CONFIRM POPUPS ---------- */
+    /* ---------- 3. NUSANTARA LOGOUT & CONFIRM POPUPS ---------- */
     .ilmuna-overlay {
         z-index: 1240 !important;
     }
@@ -1531,72 +870,11 @@ foreach ($roleNavSheet as $_rns) {
     }
 
     /* ---------- RESPONSIVE & PRINT ---------- */
-    @media (max-width: 1024px) {
-        .ilmuna-portal-footer {
-            padding: 6px 20px 24px;
-        }
-        .ilm-ft-main {
-            flex-direction: column;
-            align-items: flex-start;
-        }
-        .ilm-ft-controls {
-            width: 100%;
-            justify-content: space-between;
-        }
-    }
-
-    @media (max-width: 768px) {
-        .ilmuna-portal-footer {
-            margin-left: 0 !important;
-            padding: 4px 12px calc(96px + env(safe-area-inset-bottom, 0px)) !important;
-        }
-        html body .ilmuna-mhs > .ilmuna-content-area {
-            padding-bottom: 16px !important;
-        }
-        .ilm-ft-royal {
-            padding: 18px 16px 15px;
-            border-radius: 20px;
-        }
-        .ilm-ft-identity {
-            align-items: flex-start;
-            flex: 1 1 100%;
-        }
-        .ilm-ft-emblem {
-            padding: 6px 11px;
-            border-radius: 12px;
-        }
-        .ilm-ft-emblem-img {
-            height: 26px;
-            max-width: 112px;
-        }
-        .ilm-ft-school-name {
-            font-size: 14.5px;
-        }
-        .ilm-ft-nav-dock {
-            flex: 1 1 auto;
-            justify-content: space-between;
-        }
-        .ilm-ft-nav-link {
-            padding: 6px 8px;
-            font-size: 11px;
-            gap: 4px;
-        }
-        .ilm-ft-meta-bar {
-            flex-direction: column;
-            align-items: flex-start;
-            gap: 9px;
-        }
-    }
-
     @media (max-width: 390px) {
-        .ilm-ft-nav-link iconify-icon {
-            display: none;
-        }
         html body .ilmuna-mhs .ilmuna-bottomnav,
         html body .ilmuna-bottomnav {
-            left: 8px !important;
-            right: 8px !important;
-            padding: 6px 6px !important;
+            padding-left: 6px !important;
+            padding-right: 6px !important;
         }
         html body .ilmuna-mhs .ilmuna-nav-item > span,
         html body .ilmuna-nav-item > span {
@@ -1614,7 +892,6 @@ foreach ($roleNavSheet as $_rns) {
     }
 
     @media print {
-        .ilmuna-portal-footer,
         .ilmuna-bottomnav,
         .ilmuna-sheet,
         .ilmuna-overlay {
@@ -1624,7 +901,7 @@ foreach ($roleNavSheet as $_rns) {
     </style>
 
     <!-- ======================================================================
-     * MOBILE FLOATING GLASS DOCK
+     * FULL-WIDTH MOBILE BOTTOM NAVIGATION DOCK
      * ====================================================================== -->
     <div class="ilmuna-bottomnav" id="ilmunaBottomNav">
         <div class="ilmuna-bnb-pill" id="ilmunaBnbPill" aria-hidden="true"></div>
@@ -1770,7 +1047,7 @@ foreach ($roleNavSheet as $_rns) {
 <script src="<?= BASE_URL ?>/assets/js/alert.js"></script>
 <?php require_once BASE_PATH . '/includes/alert.php'; ilmuna_render_alerts(); ?>
 
-<!-- Core Interactive Client Script (Underdamped Spring Dock + Magnetic Spotlight + Scroll Ring + Swipe Sheet) -->
+<!-- Core Interactive Client Script (Spring Dock Animator + Swipe Sheet + Guardian Repositioner) -->
 <script>
 // Top Loader Bar Simulation
 (function() {
@@ -1793,85 +1070,7 @@ window.addEventListener('load', function() {
     if (overlay) overlay.classList.remove('active');
 });
 
-// Smooth Scroll to Top + Live Gold SVG Scroll-Progress Ring
-function ilmunaScrollToTop() {
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-}
-
-(function() {
-    var ring = document.getElementById('ilmunaScrollRingCircle');
-    if (!ring) return;
-    var circumference = 110;
-    var ticking = false;
-
-    function updateRing() {
-        ticking = false;
-        var docEl = document.documentElement;
-        var maxScroll = Math.max(1, (docEl.scrollHeight || document.body.scrollHeight) - window.innerHeight);
-        var ratio = Math.min(1, Math.max(0, window.scrollY / maxScroll));
-        ring.style.strokeDashoffset = (circumference * (1 - ratio)).toFixed(2);
-    }
-
-    window.addEventListener('scroll', function() {
-        if (!ticking) {
-            ticking = true;
-            requestAnimationFrame(updateRing);
-        }
-    }, { passive: true });
-    window.addEventListener('resize', updateRing, { passive: true });
-    updateRing();
-})();
-
-// Magnetic Sliding Hover Spotlight on Footer Navigation Dock
-(function() {
-    var dock = document.getElementById('ilmunaFtLinks');
-    var spot = document.getElementById('ilmunaFtLinkSpot');
-    if (!dock || !spot) return;
-
-    var links = dock.querySelectorAll('.ilm-ft-nav-link');
-    links.forEach(function(link) {
-        link.addEventListener('mouseenter', function() {
-            var dRect = dock.getBoundingClientRect();
-            var lRect = link.getBoundingClientRect();
-            var x = lRect.left - dRect.left;
-            spot.style.width = lRect.width.toFixed(1) + 'px';
-            spot.style.transform = 'translate3d(' + x.toFixed(1) + 'px, 0, 0)';
-            spot.style.opacity = '1';
-        });
-    });
-
-    dock.addEventListener('mouseleave', function() {
-        spot.style.opacity = '0';
-    });
-})();
-
-// Live WIB Digital Clock in Portal Footer
-(function() {
-    var clockEl = document.getElementById('ilmunaFooterClock');
-    if (!clockEl) return;
-    function tickWib() {
-        try {
-            var fmt = new Intl.DateTimeFormat('id-ID', {
-                timeZone: 'Asia/Jakarta',
-                hour: '2-digit',
-                minute: '2-digit',
-                second: '2-digit',
-                hour12: false
-            }).format(new Date()).replace(/\./g, ':');
-            clockEl.textContent = fmt + ' WIB';
-        } catch (e) {
-            var d = new Date();
-            var hh = String(d.getHours()).padStart(2, '0');
-            var mm = String(d.getMinutes()).padStart(2, '0');
-            var ss = String(d.getSeconds()).padStart(2, '0');
-            clockEl.textContent = hh + ':' + mm + ':' + ss + ' WIB';
-        }
-    }
-    tickWib();
-    setInterval(tickWib, 1000);
-})();
-
-// ---- Real Underdamped Spring-Physics Capsule Animator for Mobile Floating Dock ----
+// ---- Real Underdamped Spring-Physics Capsule Animator for Mobile Bottom Dock ----
 var _ilmSpring = {
     x: null,
     w: null,
@@ -2019,7 +1218,6 @@ function ilmunaPositionGuardianBadge() {
 
     var excludedIds = {
         ilmunaBottomNav: true,
-        ilmunaPortalFooter: true,
         ilmunaSheet: true,
         ilmunaOverlay: true,
         ilmunaModalLogout: true,
@@ -2046,7 +1244,7 @@ function ilmunaPositionGuardianBadge() {
             if (isBottomRightBadge || el.hasAttribute('data-ilmuna-badge')) {
                 el.setAttribute('data-ilmuna-badge', '1');
                 if (isMobile) {
-                    el.style.setProperty('bottom', 'calc(92px + env(safe-area-inset-bottom, 0px))', 'important');
+                    el.style.setProperty('bottom', 'calc(76px + env(safe-area-inset-bottom, 0px))', 'important');
                     el.style.setProperty('right', '14px', 'important');
                     el.style.setProperty('z-index', '1190', 'important');
                     el.style.setProperty('transition', 'bottom 0.25s ease, opacity 0.2s ease', 'important');
@@ -2250,7 +1448,6 @@ function ilmunaCloseSheet() {
     zone.addEventListener('touchmove', function(e) {
         if (startY === null || !e.touches.length) return;
         var raw = e.touches[0].clientY - startY;
-        // Rubber-band resistance saat ditarik ke atas, gerakan mulus saat ditarik ke bawah
         deltaY = raw < 0 ? (raw * 0.18) : raw;
         sheet.style.transform = 'translateY(' + deltaY.toFixed(1) + 'px)';
     }, { passive: true });
@@ -2258,7 +1455,7 @@ function ilmunaCloseSheet() {
     zone.addEventListener('touchend', function() {
         if (startY === null) return;
         var elapsed  = Math.max(16, performance.now() - startTs);
-        var velocity = deltaY / elapsed; // px/ms
+        var velocity = deltaY / elapsed;
         sheet.style.transition = '';
         if (deltaY > 75 || (deltaY > 28 && velocity > 0.55)) {
             ilmunaCloseSheet();
