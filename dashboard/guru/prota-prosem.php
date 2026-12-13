@@ -1429,18 +1429,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             exit;
         }
 
-        // 5. SIMPAN / SINKRONKAN ALOKASI HARI MENGAJAR
+        // 5. SINKRONKAN ALOKASI HARI MENGAJAR DARI JADWAL PELAJARAN ADMIN (READ-ONLY OTOMATIS)
         if ($action === 'save_alokasi_hari_mengajar') {
             $idKmp = (int)($_POST['id_kmp'] ?? 0);
             $semester = trim((string)($_POST['semester'] ?? 'Ganjil'));
-            $hari = trim((string)($_POST['hari'] ?? 'Senin'));
-            $jpPerMinggu = max(1, (int)($_POST['jp_per_minggu'] ?? 2));
             $tahun = trim((string)($_POST['tahun_pelajaran'] ?? '2026/2027'));
 
             if ($idKmp <= 0) throw new Exception("Pilih rombel dan mata pelajaran.");
             $assertGuruKmpAccess($idKmp);
 
-            // Jika Admin sudah menetapkan Jadwal Pelajaran resmi untuk kelas & mapel ini, kunci & sinkronkan langsung dari Jadwal Admin!
             if (function_exists('ilmuna_get_weekly_slots_for_kmp')) {
                 $adminSlots = ilmuna_get_weekly_slots_for_kmp($pdo, $idKmp, $tahun, $semester);
                 if (!empty($adminSlots)) {
@@ -1452,12 +1449,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     $ahmNow = $stAhmNow->fetch(PDO::FETCH_ASSOC) ?: [];
                     echo json_encode([
                         'success' => true,
-                        'message' => 'Hari KBM & JP/Minggu otomatis disinkronkan dengan Jadwal Mengajar resmi dari Admin!',
+                        'message' => 'Hari KBM & JP/Minggu berhasil disinkronkan dari Jadwal Pelajaran Admin!',
                         'data' => [
                             'synced_from_admin'      => true,
                             'hari'                   => $ahmNow['hari'] ?? ($adminSlots[0]['hari'] ?? 'Senin'),
                             'banyaknya_hari_efektif' => (int)($ahmNow['banyaknya_hari_efektif'] ?? 0),
-                            'jp_per_minggu'          => (int)($ahmNow['jp_per_minggu'] ?? $jpPerMinggu),
+                            'jp_per_minggu'          => (int)($ahmNow['jp_per_minggu'] ?? 2),
                             'total_jtm'              => (int)($ahmNow['total_jtm'] ?? 0),
                             'pola_pekan_mengajar'    => (string)($ahmNow['pola_pekan_mengajar'] ?? ''),
                         ]
@@ -1466,50 +1463,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 }
             }
 
-            // Hitung banyaknya hari efektif pada hari tersebut dari pekan_efektif / hari_efektif
-            $colDay = strtolower($hari);
-            $stmtPe = $pdo->prepare("SELECT SUM($colDay) FROM pekan_efektif WHERE id_kelas_mata_pelajaran = ? AND semester = ? AND tahun_pelajaran = ?");
-            $stmtPe->execute([$idKmp, $semester, $tahun]);
-            $banyakHari = (int)$stmtPe->fetchColumn();
-            if ($banyakHari === 0) {
-                // Fallback dari hari_efektif
-                $stmtHe = $pdo->prepare("SELECT COUNT(*) FROM hari_efektif WHERE id_kelas_mata_pelajaran = ? AND semester = ? AND hari = ? AND status_hari = 'Efektif KBM'");
-                $stmtHe->execute([$idKmp, $semester, $hari]);
-                $banyakHari = (int)$stmtHe->fetchColumn();
-            }
-            if ($banyakHari === 0) $banyakHari = 18;
-
-            $totalJtm = $banyakHari * $jpPerMinggu;
-
-            $stmtCheck = $pdo->prepare("SELECT id FROM alokasi_hari_mengajar WHERE id_kelas_mata_pelajaran = ? AND semester = ? LIMIT 1");
-            $stmtCheck->execute([$idKmp, $semester]);
-            $existingId = $stmtCheck->fetchColumn();
-
-            if ($existingId) {
-                $stmtUp = $pdo->prepare("
-                    UPDATE alokasi_hari_mengajar 
-                    SET hari = ?, jp_per_minggu = ?, banyaknya_hari_efektif = ?, total_jtm = ?, id_guru = ?
-                    WHERE id = ?
-                ");
-                $stmtUp->execute([$hari, $jpPerMinggu, $banyakHari, $totalJtm, ($idUserLogged > 0 ? $idUserLogged : null), $existingId]);
-            } else {
-                $stmtIn = $pdo->prepare("
-                    INSERT INTO alokasi_hari_mengajar 
-                        (id_kelas_mata_pelajaran, id_guru, semester, hari, banyaknya_hari_efektif, jp_per_minggu, total_jtm)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                ");
-                $stmtIn->execute([$idKmp, ($idUserLogged > 0 ? $idUserLogged : null), $semester, $hari, $banyakHari, $jpPerMinggu, $totalJtm]);
-            }
-
             echo json_encode([
-                'success' => true,
-                'message' => 'Alokasi hari mengajar berhasil diperbarui!',
-                'data' => [
-                    'hari' => $hari,
-                    'banyaknya_hari_efektif' => $banyakHari,
-                    'jp_per_minggu' => $jpPerMinggu,
-                    'total_jtm' => $totalJtm
-                ]
+                'success' => false,
+                'message' => 'Jadwal mengajar untuk kelas & mata pelajaran ini belum diatur oleh Administrator di menu Jadwal Pelajaran.'
             ]);
             exit;
         }
@@ -3347,19 +3303,16 @@ if (!in_array($tabActive, ['kaldik', 'prota', 'prosem', 'distribusi'], true)) {
             </select>
         </div>
 
-        <div class="pdp-filter-group" style="min-width: 215px; max-width: 270px;">
-            <label class="pdp-filter-label" for="selectHariMengajar" style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
-                <span>5. Hari KBM di Kelas</span>
-                <span id="badgeSyncJadwalAdmin" style="font-size:10px; font-weight:800; padding:1px 7px; border-radius:999px; background:#F1F5F9; color:#64748B; text-transform:none; letter-spacing:0;">Otomatis</span>
+        <div class="pdp-filter-group" style="min-width: 225px; max-width: 290px;">
+            <label class="pdp-filter-label" style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
+                <span>Hari KBM di Kelas</span>
+                <span id="badgeSyncJadwalAdmin" style="font-size:10px; font-weight:800; padding:1px 7px; border-radius:999px; background:#F1F5F9; color:#64748B; text-transform:none; letter-spacing:0;">Otomatis Admin</span>
             </label>
-            <select id="selectHariMengajar" class="pdp-select" title="Otomatis mengikuti Jadwal Mengajar resmi yang diatur Administrator untuk kelas ini">
-                <option value="Senin">Senin</option>
-                <option value="Selasa">Selasa</option>
-                <option value="Rabu">Rabu</option>
-                <option value="Kamis">Kamis</option>
-                <option value="Jumat">Jumat</option>
-                <option value="Sabtu">Sabtu</option>
-            </select>
+            <input type="hidden" id="selectHariMengajar" value="">
+            <div id="displayHariMengajar" title="Otomatis mengikuti Jadwal Pelajaran resmi dari Administrator untuk kelas ini" style="height:40px; padding:0 12px; border-radius:10px; border:1px solid #CBD5E1; background:#F8FAFC; color:#475569; font-size:13px; font-weight:700; display:flex; align-items:center; gap:7px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+                <iconify-icon icon="solar:calendar-date-bold" width="16" style="color:#0D7A87; flex-shrink:0;"></iconify-icon>
+                <span id="displayHariMengajarText" style="overflow:hidden; text-overflow:ellipsis;">Menunggu pilihan kelas...</span>
+            </div>
         </div>
 
         <div style="display: flex; align-items: flex-end; gap: 8px;">
@@ -3581,8 +3534,8 @@ if (!in_array($tabActive, ['kaldik', 'prota', 'prosem', 'distribusi'], true)) {
                     </p>
                 </div>
                 <button type="button" id="btnSaveAlokasi" class="pdp-btn pdp-btn-primary">
-                    <iconify-icon icon="solar:diskette-bold" width="18"></iconify-icon>
-                    <span>Simpan Alokasi Hari</span>
+                    <iconify-icon icon="solar:refresh-bold" width="18"></iconify-icon>
+                    <span>Sinkron Jadwal Admin</span>
                 </button>
             </div>
 
@@ -3590,20 +3543,13 @@ if (!in_array($tabActive, ['kaldik', 'prota', 'prosem', 'distribusi'], true)) {
 
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; background: #F8FAFC; padding: 20px; border-radius: 14px; margin-bottom: 20px;">
                 <div class="pdp-form-group">
-                    <label class="pdp-form-label">Hari Mengajar KBM di Kelas</label>
-                    <select id="formAlokasiHari" class="pdp-select">
-                        <option value="Senin">Senin</option>
-                        <option value="Selasa">Selasa</option>
-                        <option value="Rabu">Rabu</option>
-                        <option value="Kamis">Kamis</option>
-                        <option value="Jumat">Jumat</option>
-                        <option value="Sabtu">Sabtu</option>
-                    </select>
+                    <label class="pdp-form-label">Hari Mengajar KBM di Kelas (Otomatis Admin)</label>
+                    <input type="text" id="formAlokasiHari" class="pdp-input" value="—" readonly style="background: #F0FDFA; font-weight: 700; color: #0F766E;">
                 </div>
 
                 <div class="pdp-form-group">
-                    <label class="pdp-form-label">Alokasi JP per Minggu</label>
-                    <input type="number" id="formAlokasiJp" class="pdp-input" value="2" min="1" max="10">
+                    <label class="pdp-form-label">Alokasi JP per Minggu (Otomatis Admin)</label>
+                    <input type="text" id="formAlokasiJp" class="pdp-input" value="—" readonly style="background: #F0FDFA; font-weight: 700; color: #0F766E;">
                 </div>
 
                 <div class="pdp-form-group">
@@ -4144,6 +4090,8 @@ document.addEventListener('DOMContentLoaded', function() {
 
             var jAdm = state.jadwal_admin;
             var badgeSync = document.getElementById('badgeSyncJadwalAdmin');
+            var dispHariBox = document.getElementById('displayHariMengajar');
+            var dispHariTxt = document.getElementById('displayHariMengajarText');
             var elFh = document.getElementById('formAlokasiHari');
             var elFjp = document.getElementById('formAlokasiJp');
             var elFbh = document.getElementById('formAlokasiBanyakHari');
@@ -4160,28 +4108,21 @@ document.addEventListener('DOMContentLoaded', function() {
                     .replace(/'/g, '&#39;');
             }
 
-            function resetHariSelectStandard(selEl) {
-                if (!selEl) return;
-                var stdDays = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
-                selEl.innerHTML = stdDays.map(function(dy) {
-                    return '<option value="' + dy + '">' + dy + '</option>';
-                }).join('');
-            }
-
             if (jAdm && jAdm.synced) {
                 state.hari_mengajar = jAdm.primary_hari || 'Senin';
                 state.jp_per_pekan = parseInt(jAdm.jp_per_minggu, 10) || (d.alokasi_mengajar ? parseInt(d.alokasi_mengajar.jp_per_minggu, 10) : 2) || 2;
 
-                var syncLabel = jAdm.display_label || (jAdm.days_text + ' (' + state.jp_per_pekan + ' JP)');
+                var syncLabel = jAdm.display_label || (jAdm.days_text + ' (' + state.jp_per_pekan + ' JP/pekan)');
                 var syncVal = jAdm.days_text || state.hari_mengajar;
 
-                selHari.innerHTML = '<option value="' + esc(syncVal) + '">' + esc(syncLabel) + '</option>';
-                selHari.value = syncVal;
-                selHari.disabled = true;
-                selHari.style.background = '#F0FDFA';
-                selHari.style.color = '#0F766E';
-                selHari.style.fontWeight = '700';
-                selHari.title = 'Tersinkron otomatis dari Jadwal Pelajaran Admin: ' + (jAdm.pola_ringkas || syncLabel);
+                if (selHari) selHari.value = syncVal;
+                if (dispHariTxt) dispHariTxt.textContent = syncLabel;
+                if (dispHariBox) {
+                    dispHariBox.style.background = '#F0FDFA';
+                    dispHariBox.style.borderColor = '#99F6E4';
+                    dispHariBox.style.color = '#0F766E';
+                    dispHariBox.title = 'Tersinkron otomatis dari Jadwal Pelajaran Admin: ' + (jAdm.pola_ringkas || syncLabel);
+                }
 
                 if (badgeSync) {
                     badgeSync.textContent = 'Sinkron Admin';
@@ -4191,17 +4132,14 @@ document.addEventListener('DOMContentLoaded', function() {
                 }
 
                 if (elFh) {
-                    elFh.innerHTML = '<option value="' + esc(syncVal) + '">' + esc(syncLabel) + '</option>';
                     elFh.value = syncVal;
-                    elFh.disabled = true;
                     elFh.style.background = '#F0FDFA';
-                    elFh.style.fontWeight = '700';
+                    elFh.style.color = '#0F766E';
                 }
                 if (elFjp) {
-                    elFjp.value = state.jp_per_pekan;
-                    elFjp.readOnly = true;
+                    elFjp.value = state.jp_per_pekan + ' JP / Minggu';
                     elFjp.style.background = '#F0FDFA';
-                    elFjp.style.fontWeight = '700';
+                    elFjp.style.color = '#0F766E';
                 }
                 if (btnSaveAlok) {
                     btnSaveAlok.innerHTML = '<iconify-icon icon="solar:refresh-bold" width="18"></iconify-icon><span>Sinkron Jadwal Admin</span>';
@@ -4224,32 +4162,36 @@ document.addEventListener('DOMContentLoaded', function() {
                         + '</div><div style="display:flex;flex-wrap:wrap;gap:6px;">' + slotPills + '</div>';
                 }
             } else {
-                resetHariSelectStandard(selHari);
-                resetHariSelectStandard(elFh);
-                selHari.disabled = false;
-                selHari.style.background = '';
-                selHari.style.color = '';
-                selHari.style.fontWeight = '';
-                selHari.title = 'Jadwal kelas ini belum diatur oleh Admin — pilih estimasi sementara';
+                state.hari_mengajar = d.alokasi_mengajar ? (d.alokasi_mengajar.hari || 'Senin') : 'Senin';
+                state.jp_per_pekan = d.alokasi_mengajar ? (parseInt(d.alokasi_mengajar.jp_per_minggu, 10) || 2) : 2;
+
+                if (selHari) selHari.value = '';
+                if (dispHariTxt) dispHariTxt.textContent = 'Belum dijadwalkan Admin';
+                if (dispHariBox) {
+                    dispHariBox.style.background = '#FFFBEB';
+                    dispHariBox.style.borderColor = '#FDE68A';
+                    dispHariBox.style.color = '#B45309';
+                    dispHariBox.title = 'Kelas & mapel ini belum dijadwalkan oleh Administrator pada menu Jadwal Pelajaran.';
+                }
 
                 if (badgeSync) {
-                    badgeSync.textContent = 'Belum di Jadwal Admin';
+                    badgeSync.textContent = 'Belum Dijadwalkan';
                     badgeSync.style.background = '#FFFBEB';
                     badgeSync.style.color = '#B45309';
                     badgeSync.style.border = '1px solid #FDE68A';
                 }
                 if (elFh) {
-                    elFh.disabled = false;
-                    elFh.style.background = '';
-                    elFh.style.fontWeight = '';
+                    elFh.value = 'Belum dijadwalkan Admin';
+                    elFh.style.background = '#FFFBEB';
+                    elFh.style.color = '#B45309';
                 }
                 if (elFjp) {
-                    elFjp.readOnly = false;
-                    elFjp.style.background = '';
-                    elFjp.style.fontWeight = '';
+                    elFjp.value = 'Belum diatur Admin';
+                    elFjp.style.background = '#FFFBEB';
+                    elFjp.style.color = '#B45309';
                 }
                 if (btnSaveAlok) {
-                    btnSaveAlok.innerHTML = '<iconify-icon icon="solar:diskette-bold" width="18"></iconify-icon><span>Simpan Alokasi Hari</span>';
+                    btnSaveAlok.innerHTML = '<iconify-icon icon="solar:refresh-bold" width="18"></iconify-icon><span>Cek Ulang Jadwal Admin</span>';
                 }
                 if (boxJadwalDetail) {
                     boxJadwalDetail.style.display = 'block';
@@ -4258,16 +4200,8 @@ document.addEventListener('DOMContentLoaded', function() {
                     boxJadwalDetail.style.color = '#92400E';
                     boxJadwalDetail.innerHTML = '<div style="display:flex;align-items:center;gap:8px;font-weight:700;">'
                         + '<iconify-icon icon="solar:info-circle-bold" width="18" style="color:#D97706;"></iconify-icon>'
-                        + '<span>Kelas &amp; mapel ini belum dijadwalkan oleh Administrator di menu <strong>Jadwal Pelajaran</strong> untuk semester ' + esc(state.semester) + ' ' + esc(state.tahun) + '. Begitu Admin mengatur jadwalnya, Hari KBM &amp; JP akan otomatis tersinkron di sini.</span>'
+                        + '<span>Kelas &amp; mapel ini belum dijadwalkan oleh Administrator di menu <strong>Jadwal Pelajaran</strong> untuk semester ' + esc(state.semester) + ' ' + esc(state.tahun) + '. Begitu Admin mengatur jadwalnya, Hari KBM &amp; JP akan otomatis tampil di sini tanpa perlu memilih manual.</span>'
                         + '</div>';
-                }
-
-                if (d.alokasi_mengajar) {
-                    state.hari_mengajar = d.alokasi_mengajar.hari || 'Senin';
-                    state.jp_per_pekan = parseInt(d.alokasi_mengajar.jp_per_minggu, 10) || 2;
-                    selHari.value = state.hari_mengajar;
-                    if (elFh) elFh.value = state.hari_mengajar;
-                    if (elFjp) elFjp.value = state.jp_per_pekan;
                 }
             }
 
@@ -5329,10 +5263,6 @@ document.addEventListener('DOMContentLoaded', function() {
 
     selTahun.addEventListener('change', loadState);
     selSem.addEventListener('change', loadState);
-    selHari.addEventListener('change', function() {
-        state.hari_mengajar = this.value;
-        document.getElementById('formAlokasiHari').value = this.value;
-    });
 
 
 
@@ -5400,15 +5330,12 @@ document.addEventListener('DOMContentLoaded', function() {
 
 
 
-    // Simpan Alokasi Hari Mengajar (In-Place Update Tanpa Render Ulang)
+    // Sinkronkan Ulang Alokasi Hari Mengajar dari Jadwal Pelajaran Admin
     document.getElementById('btnSaveAlokasi').addEventListener('click', async function() {
         if (!state.id_kmp) {
             Ilmuna.alert('warning', 'Peringatan', 'Pilih rombel dan mata pelajaran terlebih dahulu.');
             return;
         }
-
-        var hari = document.getElementById('formAlokasiHari').value;
-        var jp = document.getElementById('formAlokasiJp').value;
 
         try {
             var fd = new FormData();
@@ -5416,45 +5343,15 @@ document.addEventListener('DOMContentLoaded', function() {
             fd.append('id_kmp', state.id_kmp);
             fd.append('semester', state.semester);
             fd.append('tahun_pelajaran', state.tahun);
-            fd.append('hari', hari);
-            fd.append('jp_per_minggu', jp);
 
             var res = await fetch('', { method: 'POST', body: fd });
             var j = await res.json();
             if (!j.success) throw new Error(j.message);
 
-            Ilmuna.toast('success', 'Berhasil', j.message);
-
-            if (j.data && j.data.synced_from_admin) {
-                loadState();
-                return;
-            }
-
-            // Mutasi in-place statistik alokasi tanpa re-render (README.md Section 4.4)
-            state.hari_mengajar = hari;
-            state.jp_per_pekan = parseInt(jp, 10) || 2;
-            selHari.value = hari;
-
-            var elFbh = document.getElementById('formAlokasiBanyakHari');
-            var elFtj = document.getElementById('formAlokasiTotalJtm');
-            var bJtm = document.getElementById('badgeJtmCount');
-            var statCalc = document.getElementById('statRpeJtmCalculated');
-
-            if (state.rpe_rows && state.rpe_rows.length > 0) {
-                var dayKey = hari.toLowerCase();
-                var totHari = 0;
-                var totPe = 0;
-                state.rpe_rows.forEach(function(r) { 
-                    totHari += parseInt(r[dayKey] || 0, 10);
-                    totPe += parseInt(r.jumlah_pekan_efektif || 0, 10);
-                });
-                if (elFbh && totHari > 0) elFbh.value = totHari + ' Pertemuan';
-                if (elFtj && totHari > 0) elFtj.value = (totHari * state.jp_per_pekan) + ' JP';
-                if (bJtm && totHari > 0) bJtm.textContent = (totHari * state.jp_per_pekan) + ' JTM';
-                if (statCalc) statCalc.textContent = (totPe * state.jp_per_pekan) + ' JP';
-            }
+            Ilmuna.toast('success', 'Tersinkron', j.message);
+            loadState();
         } catch (err) {
-            Ilmuna.alert('error', 'Gagal', err.message);
+            Ilmuna.alert('warning', 'Info Jadwal Admin', err.message);
         }
     });
 
