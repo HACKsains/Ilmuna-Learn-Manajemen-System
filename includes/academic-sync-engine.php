@@ -644,7 +644,7 @@ if (!function_exists('ilmuna_sync_kmp_from_weekly')) {
         $jmStmt->execute([$idKmp, $tahun, $semester]);
         $weeklySlots = $jmStmt->fetchAll(PDO::FETCH_ASSOC);
 
-        // Jika tidak ada slot mingguan sama sekali, bersihkan hanya sesi otomatis yang belum terlaksana & belum ada absensi/modul
+        // Jika tidak ada slot mingguan sama sekali, bersihkan sesi otomatis yang belum terlaksana & reset pola jadwal di alokasi_hari_mengajar
         if (empty($weeklySlots)) {
             $pdo->prepare("
                 DELETE FROM jadwal_pelajaran
@@ -654,6 +654,13 @@ if (!function_exists('ilmuna_sync_kmp_from_weekly')) {
                   AND id_modul_ajar IS NULL
                   AND id NOT IN (SELECT DISTINCT id_jadwal FROM absensi WHERE id_jadwal IS NOT NULL)
             ")->execute([$idKmp, $tahun, $semester]);
+            try {
+                $pdo->prepare("
+                    UPDATE alokasi_hari_mengajar
+                    SET pola_pekan_mengajar = NULL
+                    WHERE id_kelas_mata_pelajaran = ? AND semester = ?
+                ")->execute([$idKmp, $semester]);
+            } catch (Throwable $ignore) {}
             return ['synced' => 0, 'skipped_holidays' => 0];
         }
 
@@ -1191,13 +1198,16 @@ if (!function_exists('ilmuna_auto_ensure_kmp_synced')) {
         $rows = $pdo->prepare("
             SELECT jm.id_kelas_mata_pelajaran,
                    MAX(jm.updated_at) AS jm_upd,
+                   SUM(jm.durasi_jp) AS jm_total_jp,
                    (SELECT MAX(jp.updated_at) FROM jadwal_pelajaran jp WHERE jp.id_kelas_mata_pelajaran = jm.id_kelas_mata_pelajaran AND jp.tahun_pelajaran = ? AND jp.semester = ?) AS jp_upd,
-                   (SELECT COUNT(*) FROM jadwal_pelajaran jp2 WHERE jp2.id_kelas_mata_pelajaran = jm.id_kelas_mata_pelajaran AND jp2.tahun_pelajaran = ? AND jp2.semester = ? AND jp2.id_jadwal_mingguan IS NOT NULL) AS jp_cnt
+                   (SELECT COUNT(*) FROM jadwal_pelajaran jp2 WHERE jp2.id_kelas_mata_pelajaran = jm.id_kelas_mata_pelajaran AND jp2.tahun_pelajaran = ? AND jp2.semester = ? AND jp2.id_jadwal_mingguan IS NOT NULL) AS jp_cnt,
+                   (SELECT ahm.jp_per_minggu FROM alokasi_hari_mengajar ahm WHERE ahm.id_kelas_mata_pelajaran = jm.id_kelas_mata_pelajaran AND ahm.semester = ? ORDER BY ahm.id ASC LIMIT 1) AS ahm_jp,
+                   (SELECT ahm2.pola_pekan_mengajar FROM alokasi_hari_mengajar ahm2 WHERE ahm2.id_kelas_mata_pelajaran = jm.id_kelas_mata_pelajaran AND ahm2.semester = ? ORDER BY ahm2.id ASC LIMIT 1) AS ahm_pola
             FROM jadwal_mingguan jm
             WHERE jm.id_kelas_mata_pelajaran IN ($in) AND jm.tahun_pelajaran = ? AND jm.semester = ?
             GROUP BY jm.id_kelas_mata_pelajaran
         ");
-        $rows->execute([$tahun, $semester, $tahun, $semester, $tahun, $semester]);
+        $rows->execute([$tahun, $semester, $tahun, $semester, $semester, $semester, $tahun, $semester]);
         $list = $rows->fetchAll(PDO::FETCH_ASSOC);
 
         // Juga cek update terakhir kaldik
@@ -1210,10 +1220,14 @@ if (!function_exists('ilmuna_auto_ensure_kmp_synced')) {
 
         $syncedKmps = 0;
         foreach ($list as $r) {
+            $ahmMissingOrStale = ($r['ahm_jp'] === null)
+                || ((int)$r['ahm_jp'] !== (int)$r['jm_total_jp'])
+                || empty($r['ahm_pola']);
             $needsSync = ((int)$r['jp_cnt'] === 0)
                 || empty($r['jp_upd'])
                 || ($r['jm_upd'] && $r['jp_upd'] < $r['jm_upd'])
-                || ($kaldikUpd && $r['jp_upd'] < $kaldikUpd);
+                || ($kaldikUpd && $r['jp_upd'] < $kaldikUpd)
+                || $ahmMissingOrStale;
             if ($needsSync) {
                 ilmuna_sync_kmp_from_weekly($pdo, (int)$r['id_kelas_mata_pelajaran'], $tahun, $semester);
                 $syncedKmps++;
