@@ -22,7 +22,12 @@ if (!defined('KUESIONER_TEMPLATES_EMBEDDED')) {
     require_once __DIR__ . '/../../includes/kuesioner-schema.php';
 
     if (php_sapi_name() !== 'cli') {
-        requireRole(['admin', 'guru']);
+        $sessActiveRole = $_SESSION['active_role'] ?? '';
+        if (isLoggedIn() && $sessActiveRole !== '' && $sessActiveRole !== 'admin') {
+            header('Location: ' . getRoleDashboardUrl($sessActiveRole) . '?error=forbidden');
+            exit;
+        }
+        requireRole('admin');
     }
 
     $pdo = getDBConnection();

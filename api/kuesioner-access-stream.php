@@ -51,11 +51,13 @@ function kueSseEmit($eventName, array $payload, $id = null) {
     @flush();
 }
 
-// Validasi autentikasi Admin / Guru lalu SEGERA lepas kunci sesi PHP agar AJAX lain tidak pernah terblokir
+// Validasi autentikasi khusus Admin lalu SEGERA lepas kunci sesi PHP agar AJAX lain tidak pernah terblokir
 if (php_sapi_name() !== 'cli') {
-    if (!isLoggedIn() || (!hasRole('admin') && !hasRole('guru'))) {
-        http_response_code(401);
-        kueSseEmit('stream_error', ['code' => 'UNAUTHORIZED', 'message' => 'Sesi login berakhir atau akses ditolak.']);
+    $sessActiveRole = $_SESSION['active_role'] ?? '';
+    $isStrictAdmin  = isLoggedIn() && hasRole('admin') && ($sessActiveRole === '' || $sessActiveRole === 'admin');
+    if (!$isStrictAdmin) {
+        http_response_code(403);
+        kueSseEmit('stream_error', ['code' => 'UNAUTHORIZED', 'message' => 'Akses ditolak. Layanan ini khusus Administrator.']);
         exit;
     }
     if (session_status() === PHP_SESSION_ACTIVE) {

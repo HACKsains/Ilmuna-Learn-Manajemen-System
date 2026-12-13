@@ -644,7 +644,7 @@ $action = $_REQUEST['action'] ?? $_GET['action'] ?? $_POST['action'] ?? '';
 if ($action === 'download_template') {
     $headers = ['nama_mapel', 'kategori', 'kkm', 'tingkat', 'deskripsi'];
     $sampleRows = [
-        ['Pendidikan Agama Islam & Budi Pekerti (Kelas X)', 'PAI & Budi Pekerti', '75', 'X', 'Kurikulum Merdeka Fase E'],
+        ['Pendidikan Agama Islam & Budi Pekerti', 'PAI & Budi Pekerti', '75', 'Semua', 'Kurikulum Merdeka (Semua Tingkat)'],
         ['Al-Qur\'an Hadits & Tajwid', 'Al-Qur\'an & Hadits', '78', 'Semua', 'Kajian tafsir tematik dan ilmu tajwid aplikatif'],
         ['Akidah Akhlak & Pembinaan Karakter', 'Akidah Akhlak', '75', 'Semua', 'Fondasi tauhid dan akhlak karimah peserta didik'],
         ['Fiqih Ibadah & Muamalah Kontemporer', 'Fiqih', '75', 'Semua', 'Praktik ibadah fardhu, sunnah, dan muamalah modern'],

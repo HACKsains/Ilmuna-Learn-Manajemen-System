@@ -272,55 +272,23 @@ if (!function_exists('ilmuna_sync_mapel_to_mata_pelajaran')) {
 if (!function_exists('ilmuna_sync_kmp_guru_assignments')) {
     /**
      * Auto-heal relasi `kelas_mata_pelajaran.id_guru_mata_pelajaran`:
-     * 1. Bersihkan pointer `id_guru_mata_pelajaran` yang sudah yatim (gmp tidak ada lagi) -> NULL.
-     * 2. Jika suatu `id_mata_pelajaran` memiliki TEPAT 1 guru pengampu di `guru_mata_pelajaran`,
-     *    otomatis isi `kelas_mata_pelajaran.id_guru_mata_pelajaran` yang masih NULL agar guru
-     *    langsung muncul di Modul Ajar, Prota/Prosem, Absensi, Jadwal, dan Total Mengajar.
+     * Bersihkan pointer `id_guru_mata_pelajaran` yang sudah yatim (gmp tidak ada lagi) -> NULL.
+     * TIDAK pernah menimpa nilai NULL secara diam-diam agar penugasan rombel eksplisit oleh
+     * Admin (menu Data Guru -> Atur Rombel) tetap dihormati secara ketat per kelas & mapel.
      */
     function ilmuna_sync_kmp_guru_assignments(PDO $pdo, array $mapelIds = []): int {
         $updated = 0;
 
-        // 1. Bersihkan pointer gmp yang tidak valid
+        // Bersihkan pointer gmp yang tidak valid (baris guru_mata_pelajaran sudah terhapus)
         try {
-            $pdo->exec("
+            $stmt = $pdo->prepare("
                 UPDATE `kelas_mata_pelajaran`
                 SET `id_guru_mata_pelajaran` = NULL
                 WHERE `id_guru_mata_pelajaran` IS NOT NULL
                   AND `id_guru_mata_pelajaran` NOT IN (SELECT `id` FROM `guru_mata_pelajaran`)
             ");
-        } catch (Throwable $ignore) {}
-
-        // 2. Cari id_mata_pelajaran yang masih memiliki KMP dengan id_guru_mata_pelajaran IS NULL
-        $targetMapelIds = array_values(array_unique(array_filter(array_map('intval', $mapelIds))));
-        try {
-            if (empty($targetMapelIds)) {
-                $targetMapelIds = array_map('intval', $pdo->query("
-                    SELECT DISTINCT `id_mata_pelajaran`
-                    FROM `kelas_mata_pelajaran`
-                    WHERE `id_guru_mata_pelajaran` IS NULL
-                ")->fetchAll(PDO::FETCH_COLUMN) ?: []);
-            }
-        } catch (Throwable $ignore) {
-            return 0;
-        }
-
-        if (empty($targetMapelIds)) {
-            return 0;
-        }
-
-        try {
-            $stGmp = $pdo->prepare("SELECT `id` FROM `guru_mata_pelajaran` WHERE `id_mata_pelajaran` = ? ORDER BY `id` ASC");
-            $stUpd = $pdo->prepare("UPDATE `kelas_mata_pelajaran` SET `id_guru_mata_pelajaran` = ? WHERE `id_mata_pelajaran` = ? AND `id_guru_mata_pelajaran` IS NULL");
-            foreach ($targetMapelIds as $mid) {
-                if ($mid <= 0) continue;
-                $stGmp->execute([$mid]);
-                $gmpIds = $stGmp->fetchAll(PDO::FETCH_COLUMN) ?: [];
-                // Isi otomatis hanya jika guru pengampu mapel ini tunggal (tidak ambigu)
-                if (count($gmpIds) === 1) {
-                    $stUpd->execute([(int)$gmpIds[0], $mid]);
-                    $updated += $stUpd->rowCount();
-                }
-            }
+            $stmt->execute();
+            $updated = $stmt->rowCount();
         } catch (Throwable $ignore) {}
 
         return $updated;

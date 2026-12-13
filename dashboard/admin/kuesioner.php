@@ -55,15 +55,21 @@ function kueJson($success, $data = [], $message = '', $httpCode = 200) {
 }
 
 if (php_sapi_name() !== 'cli') {
+    $sessActiveRole = $_SESSION['active_role'] ?? '';
+    $isStrictAdmin  = isLoggedIn() && hasRole('admin') && ($sessActiveRole === '' || $sessActiveRole === 'admin');
     if ($isAjaxReq) {
         if (!isLoggedIn()) {
             kueJson(false, ['session_expired' => true], 'Sesi login telah berakhir. Silakan muat ulang halaman dan login kembali.', 401);
         }
-        if (!hasRole('admin') && !hasRole('guru')) {
-            kueJson(false, [], 'Akses ditolak. Halaman ini khusus Admin & Guru.', 403);
+        if (!$isStrictAdmin) {
+            kueJson(false, [], 'Akses ditolak. Menu Kuesioner, Angket & Survei khusus Administrator.', 403);
         }
     } else {
-        requireRole(['admin', 'guru']);
+        if (isLoggedIn() && $sessActiveRole !== '' && $sessActiveRole !== 'admin') {
+            header('Location: ' . getRoleDashboardUrl($sessActiveRole) . '?error=forbidden');
+            exit;
+        }
+        requireRole('admin');
     }
 }
 

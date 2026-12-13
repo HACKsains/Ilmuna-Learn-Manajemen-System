@@ -20,7 +20,31 @@ require_once __DIR__ . '/../../includes/kartu-ujian-sumatif-pdf.php';
 require_once __DIR__ . '/../../includes/daftar-token-asesmen-pdf.php';
 
 if (php_sapi_name() !== 'cli') {
-    requireRole(['admin', 'guru']);
+    $isAjaxAccess = (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['action']))
+        || (!empty($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower((string)$_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest');
+    $sessActiveRole = $_SESSION['active_role'] ?? '';
+    $isStrictAdmin  = isLoggedIn() && hasRole('admin') && ($sessActiveRole === '' || $sessActiveRole === 'admin');
+
+    if ($isAjaxAccess) {
+        if (!isLoggedIn()) {
+            http_response_code(401);
+            header('Content-Type: application/json; charset=utf-8');
+            echo json_encode(['success' => false, 'message' => 'Sesi login telah berakhir. Silakan login kembali.']);
+            exit;
+        }
+        if (!$isStrictAdmin) {
+            http_response_code(403);
+            header('Content-Type: application/json; charset=utf-8');
+            echo json_encode(['success' => false, 'message' => 'Akses ditolak. Menu Kredensial & Akses CBT khusus Administrator.']);
+            exit;
+        }
+    } else {
+        if (isLoggedIn() && $sessActiveRole !== '' && $sessActiveRole !== 'admin') {
+            header('Location: ' . getRoleDashboardUrl($sessActiveRole) . '?error=forbidden');
+            exit;
+        }
+        requireRole('admin');
+    }
 }
 
 $pdo = getDBConnection();

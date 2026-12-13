@@ -19,30 +19,59 @@
 
 date_default_timezone_set('Asia/Jakarta');
 
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && !defined('ILMUNA_SKIP_GD_WAF_INTERSTITIAL')) {
+    define('ILMUNA_SKIP_GD_WAF_INTERSTITIAL', true);
+}
+
 require_once __DIR__ . '/../../config.php';
 require_once __DIR__ . '/../../auth.php';
 require_once __DIR__ . '/../../database.php';
+require_once __DIR__ . '/../../includes/academic-sync-engine.php';
 require_once __DIR__ . '/../../includes/rekap-nilai-calculator.php';
 
 requireRole(['guru', 'admin']);
-$activeRole = hasRole('guru') ? 'guru' : 'admin';
+$sessionRole = $_SESSION['active_role'] ?? '';
+if ($sessionRole === 'admin' && hasRole('admin')) {
+    $activeRole = 'admin';
+} elseif ($sessionRole === 'guru' && hasRole('guru')) {
+    $activeRole = 'guru';
+} else {
+    $activeRole = hasRole('guru') ? 'guru' : 'admin';
+}
 $GLOBALS['activeRole'] = $activeRole;
 
 $pdo = getDBConnection();
-$pdo->exec("SET time_zone = '+07:00'");
+try {
+    $pdo->exec("SET time_zone = '+07:00'");
+} catch (Throwable $e) {}
 $currentUser = getCurrentUser();
 
-// Identifikasi profil guru pengampu
-$currentGuru = null;
-$idGuruLogged = 0;
-try {
-    $gStmt = $pdo->prepare("SELECT * FROM guru WHERE id_user = ? LIMIT 1");
-    $gStmt->execute([$currentUser['id']]);
-    $currentGuru = $gStmt->fetch(PDO::FETCH_ASSOC);
-    if ($currentGuru) {
-        $idGuruLogged = (int)$currentGuru['id'];
+// Identifikasi profil guru pengampu (Smart Resolver anti-orphan id_user)
+$resolvedGuru  = ilmuna_resolve_logged_guru($pdo, $currentUser);
+$currentGuru   = $resolvedGuru['guru'];
+$idGuruLogged  = (int)$resolvedGuru['id_guru'];
+$guruIdsLogged = !empty($resolvedGuru['guru_ids'])
+    ? array_values(array_unique(array_filter(array_map('intval', $resolvedGuru['guru_ids']))))
+    : ($idGuruLogged > 0 ? [$idGuruLogged] : []);
+
+$guruOwnsKmp = static function (PDO $pdo, int $idKelas, int $idKmp) use ($activeRole, $guruIdsLogged): bool {
+    if ($activeRole !== 'guru') {
+        return true;
     }
-} catch (Exception $e) {}
+    if (empty($guruIdsLogged) || $idKelas <= 0 || $idKmp <= 0) {
+        return false;
+    }
+    $inG = implode(',', array_fill(0, count($guruIdsLogged), '?'));
+    $st = $pdo->prepare("
+        SELECT 1
+        FROM kelas_mata_pelajaran kmp
+        JOIN guru_mata_pelajaran gmp ON kmp.id_guru_mata_pelajaran = gmp.id
+        WHERE kmp.id = ? AND kmp.id_kelas = ? AND gmp.id_guru IN ({$inG})
+        LIMIT 1
+    ");
+    $st->execute(array_merge([$idKmp, $idKelas], $guruIdsLogged));
+    return (bool)$st->fetchColumn();
+};
 
 // Pastikan kolom remedial tersedia pada tabel nilai
 try {
@@ -72,21 +101,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
     $action = $_POST['action'];
 
     try {
-        // 1. LIST KELAS GURU
+        // 1. LIST KELAS GURU (KETAT HANYA ROMBEL YANG DIAMPU GURU INI — TANPA FALLBACK)
         if ($action === 'list_kelas_options') {
             $params = [];
             $whereClause = "";
 
-            if ($activeRole === 'guru' && $idGuruLogged > 0) {
+            if ($activeRole === 'guru') {
+                if (empty($guruIdsLogged)) {
+                    echo json_encode(['success' => true, 'data' => ['kelas' => []]]);
+                    exit;
+                }
+                $inG = implode(',', array_fill(0, count($guruIdsLogged), '?'));
                 $whereClause = "WHERE k.id IN (
-                    SELECT kmp.id_kelas 
+                    SELECT DISTINCT kmp.id_kelas
                     FROM kelas_mata_pelajaran kmp
-                    LEFT JOIN guru_mata_pelajaran gmp ON kmp.id_guru_mata_pelajaran = gmp.id
-                    WHERE gmp.id_guru = :id_guru 
-                       OR kmp.id IN (SELECT id_kelas_mata_pelajaran FROM asesmen_sumatif WHERE id_guru = :id_guru2)
+                    JOIN guru_mata_pelajaran gmp ON kmp.id_guru_mata_pelajaran = gmp.id
+                    WHERE gmp.id_guru IN ({$inG})
                 )";
-                $params[':id_guru']  = $idGuruLogged;
-                $params[':id_guru2'] = $idGuruLogged;
+                $params = $guruIdsLogged;
             }
 
             $sql = "SELECT k.id, k.nama_kelas, k.tahun_pelajaran,
@@ -98,45 +130,39 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $stmt->execute($params);
             $kelas = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-            // Fallback jika belum ditautkan spesifik guru, tampilkan seluruh rombel
-            if (empty($kelas) && $activeRole === 'guru') {
-                $kelas = $pdo->query("SELECT id, nama_kelas, tahun_pelajaran, (SELECT COUNT(*) FROM siswa s WHERE s.id_kelas = kelas.id) AS total_siswa FROM kelas ORDER BY nama_kelas ASC")->fetchAll(PDO::FETCH_ASSOC);
-            }
-
             echo json_encode(['success' => true, 'data' => ['kelas' => $kelas ?: []]]);
             exit;
         }
 
-        // 2. FETCH MAPEL GURU BY KELAS
+        // 2. FETCH MAPEL GURU BY KELAS (KETAT HANYA MAPEL YANG DIAMPU GURU INI DI KELAS TERSEBUT)
         if ($action === 'get_mapel_by_kelas') {
             $idKelas = (int)($_POST['id_kelas'] ?? 0);
-            $params = [$idKelas];
-            $whereGuru = "";
-
-            if ($activeRole === 'guru' && $idGuruLogged > 0) {
-                // Prioritaskan mapel guru
-                $whereGuru = " AND (gmp.id_guru = ? OR kmp.id IN (SELECT id_kelas_mata_pelajaran FROM asesmen_sumatif WHERE id_guru = ?))";
-                $params[] = $idGuruLogged;
-                $params[] = $idGuruLogged;
+            if ($idKelas <= 0) {
+                echo json_encode(['success' => true, 'data' => []]);
+                exit;
             }
 
-            $stmt = $pdo->prepare("
-                SELECT kmp.id, kmp.id_mata_pelajaran, mp.nama_mata_pelajaran, mp.kode_mapel,
-                       COALESCE(mp.kktp, 75.00) AS kktp,
-                       COALESCE(g.nama_guru, 'Guru Pengampu') AS nama_guru
-                FROM kelas_mata_pelajaran kmp
-                JOIN mata_pelajaran mp ON kmp.id_mata_pelajaran = mp.id
-                LEFT JOIN guru_mata_pelajaran gmp ON kmp.id_guru_mata_pelajaran = gmp.id
-                LEFT JOIN guru g ON gmp.id_guru = g.id
-                WHERE kmp.id_kelas = ? {$whereGuru}
-                ORDER BY mp.nama_mata_pelajaran ASC
-            ");
-            $stmt->execute($params);
-            $list = $stmt->fetchAll(PDO::FETCH_ASSOC);
-
-            // Jika kosong untuk filter guru tertentu, fallback tampilkan seluruh mapel kelas
-            if (empty($list)) {
-                $stmtFallback = $pdo->prepare("
+            $params = [$idKelas];
+            if ($activeRole === 'guru') {
+                if (empty($guruIdsLogged)) {
+                    echo json_encode(['success' => true, 'data' => []]);
+                    exit;
+                }
+                $inG = implode(',', array_fill(0, count($guruIdsLogged), '?'));
+                $stmt = $pdo->prepare("
+                    SELECT kmp.id, kmp.id_mata_pelajaran, mp.nama_mata_pelajaran, mp.kode_mapel,
+                           COALESCE(mp.kktp, 75.00) AS kktp,
+                           COALESCE(g.nama_guru, 'Guru Pengampu') AS nama_guru
+                    FROM kelas_mata_pelajaran kmp
+                    JOIN mata_pelajaran mp ON kmp.id_mata_pelajaran = mp.id
+                    JOIN guru_mata_pelajaran gmp ON kmp.id_guru_mata_pelajaran = gmp.id
+                    LEFT JOIN guru g ON gmp.id_guru = g.id
+                    WHERE kmp.id_kelas = ? AND gmp.id_guru IN ({$inG})
+                    ORDER BY mp.nama_mata_pelajaran ASC
+                ");
+                $stmt->execute(array_merge($params, $guruIdsLogged));
+            } else {
+                $stmt = $pdo->prepare("
                     SELECT kmp.id, kmp.id_mata_pelajaran, mp.nama_mata_pelajaran, mp.kode_mapel,
                            COALESCE(mp.kktp, 75.00) AS kktp,
                            COALESCE(g.nama_guru, 'Guru Pengampu') AS nama_guru
@@ -147,9 +173,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     WHERE kmp.id_kelas = ?
                     ORDER BY mp.nama_mata_pelajaran ASC
                 ");
-                $stmtFallback->execute([$idKelas]);
-                $list = $stmtFallback->fetchAll(PDO::FETCH_ASSOC);
+                $stmt->execute($params);
             }
+            $list = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
             echo json_encode(['success' => true, 'data' => $list ?: []]);
             exit;
@@ -162,6 +188,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 
             if ($idKelas <= 0 || $idKmp <= 0) {
                 echo json_encode(['success' => false, 'message' => 'Parameter kelas atau mata pelajaran tidak valid.']);
+                exit;
+            }
+            if (!$guruOwnsKmp($pdo, $idKelas, $idKmp)) {
+                echo json_encode(['success' => false, 'message' => 'Akses ditolak. Rombel kelas atau mata pelajaran ini tidak termasuk dalam penugasan mengajar Anda.']);
                 exit;
             }
 
@@ -577,6 +607,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $semester        = trim($_POST['semester'] ?? 'Ganjil');
             $tahunPelajaran  = trim($_POST['tahun_pelajaran'] ?? '2026/2027');
 
+            if (!$guruOwnsKmp($pdo, $idKelas, $idKmp)) {
+                echo json_encode(['success' => false, 'message' => 'Akses ditolak. Kelas atau mata pelajaran ini tidak diampu oleh akun Anda.']);
+                exit;
+            }
+
             $rawTol = $_POST['toleransi_siswa'] ?? null;
             $toleransiInput = null;
             if ($rawTol !== null && $rawTol !== '') {
@@ -600,6 +635,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $idKmp           = (int)($_POST['id_kmp'] ?? 0);
             $semester        = trim($_POST['semester'] ?? 'Ganjil');
             $tahunPelajaran  = trim($_POST['tahun_pelajaran'] ?? '2026/2027');
+
+            if (!$guruOwnsKmp($pdo, $idKelas, $idKmp)) {
+                echo json_encode(['success' => false, 'message' => 'Akses ditolak. Kelas atau mata pelajaran ini tidak diampu oleh akun Anda.']);
+                exit;
+            }
 
             $rawTol = $_POST['toleransi_siswa'] ?? null;
             $toleransiInput = null;
@@ -1437,7 +1477,9 @@ document.addEventListener('DOMContentLoaded', function() {
                 cachedKelas = res.data.kelas || [];
 
                 var filterSelect = document.getElementById('filterKelas');
-                var optHtml = '<option value="0">— Pilih Rombel Kelas —</option>';
+                var optHtml = cachedKelas.length > 0
+                    ? '<option value="0">— Pilih Rombel Kelas —</option>'
+                    : '<option value="0">— Belum ada rombel kelas yang Anda ampu —</option>';
 
                 cachedKelas.forEach(function(k) {
                     var label = k.nama_kelas + ' (' + (k.tahun_pelajaran || '2026/2027') + ') — ' + k.total_siswa + ' Siswa';
@@ -1445,6 +1487,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 });
 
                 filterSelect.innerHTML = optHtml;
+                filterSelect.disabled = cachedKelas.length === 0;
                 renderClassEmptyState();
             })
             .catch(function(err) {
@@ -1457,6 +1500,16 @@ document.addEventListener('DOMContentLoaded', function() {
         document.getElementById('btnExportExcel').setAttribute('disabled', 'disabled');
         document.getElementById('btnPrintPdf').setAttribute('disabled', 'disabled');
         document.getElementById('btnGenerateNilaiAkhir').setAttribute('disabled', 'disabled');
+
+        if (cachedKelas.length === 0) {
+            tableWrap.innerHTML =
+                '<div class="ilmuna-empty-row" id="emptyStateBox">' +
+                    '<div class="ilmuna-empty-row__icon" style="background:rgba(245,158,11,0.12); color:#D97706;"><iconify-icon icon="solar:shield-warning-bold"></iconify-icon></div>' +
+                    '<h4 style="margin:0 0 6px; font-weight:800; color:#1E293B;">Belum Ada Rombel &amp; Mapel yang Anda Ampu</h4>' +
+                    '<p style="margin:0 auto; max-width:520px; color:#64748B; font-size:13px;">Akun guru Anda belum dipetakan ke rombel kelas dan mata pelajaran mana pun. Hubungi Administrator Kurikulum untuk penugasan rombel mengajar.</p>' +
+                '</div>';
+            return;
+        }
 
         var chipsHtml = '';
         cachedKelas.forEach(function(k) {

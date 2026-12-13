@@ -338,17 +338,6 @@ $sidebarMenus = [
                 'style' => 'background: rgba(245, 158, 11, 0.15); color: #B45309; box-shadow: none;',
             ],
         ],
-        [
-            'type'  => 'item',
-            'label' => 'Kuesioner, Angket & Survei',
-            'href'  => BASE_URL . '/dashboard/admin/kuesioner',
-            'icon'  => 'solar:clipboard-check-bold',
-            'route' => 'kuesioner',
-            'badge' => [
-                'text'  => 'SURVEI',
-                'style' => 'background: rgba(13, 122, 135, 0.15); color: #0D7A87; box-shadow: none;',
-            ],
-        ],
 
         // ─── Pembelajaran & KBM ───────────────────────────────────────────────
         ['type' => 'category', 'label' => 'Pembelajaran & KBM'],
@@ -700,7 +689,6 @@ $mobileNavMenus = [
             ['label' => 'Scan QR Presensi', 'icon' => 'solar:qr-code-bold',                 'href' => BASE_URL . '/dashboard/guru/scan-qr'],
             ['label' => 'Rekap Nilai KKTP', 'icon' => 'solar:diploma-verified-bold',        'href' => BASE_URL . '/dashboard/guru/reports'],
             ['label' => 'Nilai Sikap & Praktik', 'icon' => 'solar:medal-star-circle-bold', 'href' => BASE_URL . '/dashboard/guru/penilaian'],
-            ['label' => 'Kuesioner & Survei',    'icon' => 'solar:clipboard-check-bold',   'href' => BASE_URL . '/dashboard/admin/kuesioner'],
             ['label' => 'Jadwal Mengajar',  'icon' => 'solar:calendar-bold',               'href' => BASE_URL . '/dashboard/guru/schedules'],
             ['label' => 'Prota & Prosem',   'icon' => 'solar:calendar-mark-bold',          'href' => BASE_URL . '/dashboard/guru/prota-prosem'],
             ['label' => 'Modul Ajar (CP/TP)','icon' => 'solar:book-bookmark-bold',         'href' => BASE_URL . '/dashboard/guru/modul-ajar'],

@@ -9,91 +9,119 @@ date_default_timezone_set('Asia/Jakarta');
 
 require_once __DIR__ . '/../../config.php';
 require_once __DIR__ . '/../../auth.php';
+require_once __DIR__ . '/../../includes/academic-sync-engine.php';
 
 requireRole(['guru', 'admin']);
-$activeRole = hasRole('guru') ? 'guru' : 'admin';
+$sessionRole = $_SESSION['active_role'] ?? '';
+if ($sessionRole === 'admin' && hasRole('admin')) {
+    $activeRole = 'admin';
+} elseif ($sessionRole === 'guru' && hasRole('guru')) {
+    $activeRole = 'guru';
+} else {
+    $activeRole = hasRole('guru') ? 'guru' : 'admin';
+}
 $GLOBALS['activeRole'] = $activeRole;
 
 $pageTitle = 'Dashboard Guru';
 $pdo = getDBConnection();
 $currentUser = getCurrentUser();
 
-// Lookup data guru
-$currentGuru = null;
-$idGuruLogged = 0;
-try {
-    $gStmt = $pdo->prepare("SELECT * FROM guru WHERE id_user = ? LIMIT 1");
-    $gStmt->execute([$currentUser['id']]);
-    $currentGuru = $gStmt->fetch();
-    if ($currentGuru) {
-        $idGuruLogged = (int)$currentGuru['id'];
-    }
-} catch (Exception $e) { }
+// Lookup data guru (Smart Resolver anti-orphan id_user)
+$resolvedGuru  = ilmuna_resolve_logged_guru($pdo, $currentUser);
+$currentGuru   = $resolvedGuru['guru'];
+$idGuruLogged  = (int)$resolvedGuru['id_guru'];
+$guruIdsLogged = !empty($resolvedGuru['guru_ids'])
+    ? array_values(array_unique(array_filter(array_map('intval', $resolvedGuru['guru_ids']))))
+    : ($idGuruLogged > 0 ? [$idGuruLogged] : []);
 
-// Query statistik guru
-$totalAsesmenGuru = 0;
+// Query statistik guru (ketat hanya milik guru yang login)
+$totalAsesmenGuru  = 0;
 $totalPesertaUjian = 0;
 $totalHadirUjian   = 0;
 $totalMapelDiampu  = 0;
 
 try {
-    if ($idGuruLogged > 0) {
-        $stmtStat = $pdo->prepare("SELECT COUNT(*) FROM asesmen_sumatif WHERE id_guru = ?");
-        $stmtStat->execute([$idGuruLogged]);
-        $totalAsesmenGuru = (int)$stmtStat->fetchColumn();
+    if ($activeRole === 'guru') {
+        if (!empty($guruIdsLogged)) {
+            $inG = implode(',', array_fill(0, count($guruIdsLogged), '?'));
 
-        $stmtMapel = $pdo->prepare("SELECT COUNT(*) FROM guru_mata_pelajaran WHERE id_guru = ?");
-        $stmtMapel->execute([$idGuruLogged]);
-        $totalMapelDiampu = (int)$stmtMapel->fetchColumn();
+            $stmtStat = $pdo->prepare("
+                SELECT COUNT(DISTINCT asum.id)
+                FROM asesmen_sumatif asum
+                JOIN kelas_mata_pelajaran kmp ON asum.id_kelas_mata_pelajaran = kmp.id
+                JOIN guru_mata_pelajaran gmp ON kmp.id_guru_mata_pelajaran = gmp.id
+                WHERE gmp.id_guru IN ({$inG})
+            ");
+            $stmtStat->execute($guruIdsLogged);
+            $totalAsesmenGuru = (int)$stmtStat->fetchColumn();
 
-        $stmtPeserta = $pdo->prepare("
-            SELECT COUNT(DISTINCT aas.id) as total_p, COUNT(DISTINCT abs.id) as total_h
-            FROM asesmen_sumatif asum
-            JOIN akses_asesmen_sumatif aas ON aas.id_asesmen_sumatif = asum.id
-            LEFT JOIN absensi_asesmen_sumatif abs ON abs.id_asesmen_sumatif = asum.id
-            WHERE asum.id_guru = ?
-        ");
-        $stmtPeserta->execute([$idGuruLogged]);
-        $statRow = $stmtPeserta->fetch();
-        if ($statRow) {
-            $totalPesertaUjian = (int)$statRow['total_p'];
-            $totalHadirUjian   = (int)$statRow['total_h'];
+            $stmtMapel = $pdo->prepare("SELECT COUNT(DISTINCT id_mata_pelajaran) FROM guru_mata_pelajaran WHERE id_guru IN ({$inG})");
+            $stmtMapel->execute($guruIdsLogged);
+            $totalMapelDiampu = (int)$stmtMapel->fetchColumn();
+
+            $stmtPeserta = $pdo->prepare("
+                SELECT COUNT(DISTINCT aas.id) AS total_p, COUNT(DISTINCT abs.id) AS total_h
+                FROM asesmen_sumatif asum
+                JOIN kelas_mata_pelajaran kmp ON asum.id_kelas_mata_pelajaran = kmp.id
+                JOIN guru_mata_pelajaran gmp ON kmp.id_guru_mata_pelajaran = gmp.id
+                JOIN akses_asesmen_sumatif aas ON aas.id_asesmen_sumatif = asum.id
+                LEFT JOIN absensi_asesmen_sumatif abs ON abs.id_asesmen_sumatif = asum.id
+                WHERE gmp.id_guru IN ({$inG})
+            ");
+            $stmtPeserta->execute($guruIdsLogged);
+            $statRow = $stmtPeserta->fetch();
+            if ($statRow) {
+                $totalPesertaUjian = (int)$statRow['total_p'];
+                $totalHadirUjian   = (int)$statRow['total_h'];
+            }
         }
     } else {
-        $totalAsesmenGuru = (int)$pdo->query("SELECT COUNT(*) FROM asesmen_sumatif WHERE status = 'Aktif'")->fetchColumn();
-        $totalMapelDiampu = (int)$pdo->query("SELECT COUNT(*) FROM mata_pelajaran")->fetchColumn();
+        $totalAsesmenGuru  = (int)$pdo->query("SELECT COUNT(*) FROM asesmen_sumatif WHERE status = 'Aktif'")->fetchColumn();
+        $totalMapelDiampu  = (int)$pdo->query("SELECT COUNT(*) FROM mata_pelajaran")->fetchColumn();
         $totalPesertaUjian = (int)$pdo->query("SELECT COUNT(*) FROM akses_asesmen_sumatif")->fetchColumn();
         $totalHadirUjian   = (int)$pdo->query("SELECT COUNT(*) FROM absensi_asesmen_sumatif")->fetchColumn();
     }
 } catch (Exception $e) { }
 
-// Asesmen terkini / hari ini
+// Asesmen terkini / hari ini (ketat hanya milik rombel & mapel yang diampu guru)
 $todayAsesmen = [];
 try {
-    $whereGuru = ($idGuruLogged > 0) ? " AND (asum.id_guru = {$idGuruLogged} OR kmp.id_guru_mata_pelajaran IN (SELECT id FROM guru_mata_pelajaran WHERE id_guru = {$idGuruLogged}))" : "";
-    $stmtToday = $pdo->query("
-        SELECT asum.id, asum.judul_asesmen, asum.jenis_sumatif,
-               asum.tanggal_pelaksanaan, asum.jam_mulai, asum.jam_selesai,
-               asum.durasi_menit, asum.status,
-               mp.nama_mata_pelajaran, mp.kode_mapel,
-               k.nama_kelas,
-               COUNT(DISTINCT aas.id) AS total_peserta,
-               COUNT(DISTINCT absensi.id) AS total_hadir
-        FROM asesmen_sumatif asum
-        JOIN kelas_mata_pelajaran kmp ON asum.id_kelas_mata_pelajaran = kmp.id
-        JOIN mata_pelajaran mp ON kmp.id_mata_pelajaran = mp.id
-        JOIN kelas k ON kmp.id_kelas = k.id
-        LEFT JOIN akses_asesmen_sumatif aas ON aas.id_asesmen_sumatif = asum.id
-        LEFT JOIN absensi_asesmen_sumatif absensi ON absensi.id_asesmen_sumatif = asum.id
-        WHERE asum.status IN ('Aktif', 'Draft') {$whereGuru}
-        GROUP BY asum.id, asum.judul_asesmen, asum.jenis_sumatif,
-                 asum.tanggal_pelaksanaan, asum.jam_mulai, asum.jam_selesai,
-                 asum.durasi_menit, asum.status,
-                 mp.nama_mata_pelajaran, mp.kode_mapel, k.nama_kelas
-        ORDER BY asum.tanggal_pelaksanaan DESC, asum.jam_mulai DESC
-        LIMIT 6
-    ");
-    $todayAsesmen = $stmtToday->fetchAll(PDO::FETCH_ASSOC);
+    if ($activeRole !== 'guru' || !empty($guruIdsLogged)) {
+        $paramsToday = [];
+        $joinGuruSql = "";
+        $whereGuruSql = "";
+        if ($activeRole === 'guru') {
+            $inG = implode(',', array_fill(0, count($guruIdsLogged), '?'));
+            $joinGuruSql = "JOIN guru_mata_pelajaran gmp ON kmp.id_guru_mata_pelajaran = gmp.id";
+            $whereGuruSql = " AND gmp.id_guru IN ({$inG})";
+            $paramsToday = $guruIdsLogged;
+        }
+        $stmtToday = $pdo->prepare("
+            SELECT asum.id, asum.judul_asesmen, asum.jenis_sumatif,
+                   asum.tanggal_pelaksanaan, asum.jam_mulai, asum.jam_selesai,
+                   asum.durasi_menit, asum.status,
+                   mp.nama_mata_pelajaran, mp.kode_mapel,
+                   k.nama_kelas,
+                   COUNT(DISTINCT aas.id) AS total_peserta,
+                   COUNT(DISTINCT absensi.id) AS total_hadir
+            FROM asesmen_sumatif asum
+            JOIN kelas_mata_pelajaran kmp ON asum.id_kelas_mata_pelajaran = kmp.id
+            {$joinGuruSql}
+            JOIN mata_pelajaran mp ON kmp.id_mata_pelajaran = mp.id
+            JOIN kelas k ON kmp.id_kelas = k.id
+            LEFT JOIN akses_asesmen_sumatif aas ON aas.id_asesmen_sumatif = asum.id
+            LEFT JOIN absensi_asesmen_sumatif absensi ON absensi.id_asesmen_sumatif = asum.id
+            WHERE asum.status IN ('Aktif', 'Draft') {$whereGuruSql}
+            GROUP BY asum.id, asum.judul_asesmen, asum.jenis_sumatif,
+                     asum.tanggal_pelaksanaan, asum.jam_mulai, asum.jam_selesai,
+                     asum.durasi_menit, asum.status,
+                     mp.nama_mata_pelajaran, mp.kode_mapel, k.nama_kelas
+            ORDER BY asum.tanggal_pelaksanaan DESC, asum.jam_mulai DESC
+            LIMIT 6
+        ");
+        $stmtToday->execute($paramsToday);
+        $todayAsesmen = $stmtToday->fetchAll(PDO::FETCH_ASSOC);
+    }
 } catch (Exception $e) { }
 
 require_once BASE_PATH . '/includes/header.php';
@@ -123,10 +151,6 @@ require_once BASE_PATH . '/includes/header.php';
             <a href="<?= BASE_URL ?>/dashboard/guru/absensi-sumatif" class="ilmuna-nav-btn ilmuna-nav-btn--primary">
                 <iconify-icon icon="solar:qr-code-bold"></iconify-icon>
                 <span>Scan Presensi Sumatif</span>
-            </a>
-            <a href="<?= BASE_URL ?>/dashboard/admin/assessment-access" class="ilmuna-nav-btn ilmuna-nav-btn--teal">
-                <iconify-icon icon="solar:key-bold"></iconify-icon>
-                <span>Kredensial CBT</span>
             </a>
         </div>
     </div>

@@ -199,13 +199,10 @@ if (!function_exists('ilmuna_get_guru_accessible_kmp_ids')) {
     /**
      * Mengembalikan daftar ID `kelas_mata_pelajaran` yang sah diakses oleh guru:
      * 1. Terpetakan langsung via `kmp.id_guru_mata_pelajaran -> gmp.id_guru IN ($guruIds)`
-     * 2. Rombel yang mapel-nya diampu guru di `guru_mata_pelajaran` & `kmp.id_guru_mata_pelajaran IS NULL`
-     *    (terjadi saat Admin menambahkan kelas sebelum memetakan guru; tetap menjaga privasi bila
-     *    rombel sudah ditetapkan ke guru lain!)
-     * 3. Terjadwal langsung pada `jadwal_mingguan.id_guru IN ($guruIds)`
-     * 4. Sudah memiliki `modul_ajar` buatan user guru tersebut (`modul_ajar.id_guru = $idUserLogged`)
-     * Sebelum query, otomatis melakukan sinkronisasi `mapel` & backfill `id_guru_mata_pelajaran`
-     * untuk mapel dengan guru pengampu tunggal.
+     * 2. Terjadwal langsung pada `jadwal_mingguan.id_guru IN ($guruIds)`
+     * 3. Sudah memiliki `modul_ajar` buatan user guru tersebut (`modul_ajar.id_guru = $idUserLogged`)
+     * TIDAK pernah membocorkan rombel dengan `id_guru_mata_pelajaran IS NULL` agar penugasan
+     * rombel oleh Administrator benar-benar ketat per kelas & mata pelajaran.
      */
     function ilmuna_get_guru_accessible_kmp_ids($pdo, array $guruIds, int $idUserLogged = 0): array {
         $cleanGuruIds = array_values(array_unique(array_filter(array_map('intval', $guruIds))));
@@ -231,25 +228,16 @@ if (!function_exists('ilmuna_get_guru_accessible_kmp_ids')) {
         if (!empty($cleanGuruIds)) {
             $in = implode(',', array_fill(0, count($cleanGuruIds), '?'));
 
-            // 1 & 2: Direct KMP assignment OR unassigned KMP on a mapel taught by this guru
+            // 1: Direct KMP assignment only (ketat sesuai penugasan rombel Admin)
             try {
                 $sql = "
                     SELECT DISTINCT kmp.id
                     FROM kelas_mata_pelajaran kmp
-                    LEFT JOIN guru_mata_pelajaran gmp ON kmp.id_guru_mata_pelajaran = gmp.id
+                    JOIN guru_mata_pelajaran gmp ON kmp.id_guru_mata_pelajaran = gmp.id
                     WHERE gmp.id_guru IN ($in)
-                       OR (
-                           kmp.id_guru_mata_pelajaran IS NULL
-                           AND EXISTS (
-                               SELECT 1
-                               FROM guru_mata_pelajaran gmp2
-                               WHERE gmp2.id_mata_pelajaran = kmp.id_mata_pelajaran
-                                 AND gmp2.id_guru IN ($in)
-                           )
-                       )
                 ";
                 $st = $pdo->prepare($sql);
-                $st->execute(array_merge($cleanGuruIds, $cleanGuruIds));
+                $st->execute($cleanGuruIds);
                 foreach ($st->fetchAll(PDO::FETCH_COLUMN) ?: [] as $kid) {
                     $found[(int)$kid] = (int)$kid;
                 }
