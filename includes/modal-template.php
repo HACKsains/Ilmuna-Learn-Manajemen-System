@@ -778,6 +778,7 @@ textarea.tgs-form-control {
 function decorateIlmunaModalDialogs() {
     const dialogSelectors = [
         '.ilm-modal-dialog',
+        '.ilm-modal-card',
         '.ilmuna-modal__box',
         '.dosen-modal__box',
         '.ilmuna-access-modal__box',
@@ -874,7 +875,7 @@ function openIlmunaModal(modalId) {
     modal.style.display = 'flex';
     document.body.style.overflow = 'hidden';
 
-    const dialog = modal.querySelector('.ilm-modal-dialog, .modal-dialog, .modal-content, .ilmuna-access-modal, .modal-box') || modal;
+    const dialog = modal.querySelector('.ilm-modal-dialog, .ilm-modal-card, .modal-dialog, .modal-content, .ilmuna-access-modal, .modal-box') || modal;
     if (dialog && !dialog.classList.contains('ilm-modal-dialog')) {
         dialog.classList.add('ilm-modal-dialog');
     }
