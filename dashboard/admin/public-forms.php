@@ -25,7 +25,9 @@ require_once __DIR__ . '/../../includes/public-form-engine.php';
 requireRole('admin');
 
 $pdo = getDBConnection();
-$pdo->exec("SET time_zone = '+07:00'");
+try {
+    $pdo->exec("SET time_zone = '+07:00'");
+} catch (Throwable $e) {}
 ilmuna_ensure_public_form_links($pdo);
 
 // ==============================================================================
@@ -37,7 +39,7 @@ if (isset($_GET['api'])) {
 
     try {
         if ($act === 'list') {
-            $rows = $pdo->query("SELECT * FROM public_form_links ORDER BY FIELD(form_type, 'siswa_ortu', 'guru')")->fetchAll(PDO::FETCH_ASSOC);
+            $rows = $pdo->query("SELECT * FROM public_form_links ORDER BY CASE form_type WHEN 'siswa_ortu' THEN 1 ELSE 2 END")->fetchAll(PDO::FETCH_ASSOC);
             foreach ($rows as &$r) {
                 $slug = ($r['form_type'] === 'guru') ? 'form-guru' : 'form-siswa';
                 $r['public_url'] = BASE_URL . '/' . $slug . '?h=' . $r['token_hash'];

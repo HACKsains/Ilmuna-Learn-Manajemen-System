@@ -15,38 +15,74 @@ if (!function_exists('ilmuna_ensure_public_form_links')) {
         static $ensured = false;
         if ($ensured) return;
         $ensured = true;
-        $pdo->exec("
-            CREATE TABLE IF NOT EXISTS `public_form_links` (
-                `id` INT(11) UNSIGNED NOT NULL AUTO_INCREMENT,
-                `form_type` ENUM('siswa_ortu','guru') NOT NULL,
-                `token_hash` VARCHAR(64) NOT NULL,
-                `title` VARCHAR(160) NOT NULL,
-                `description` TEXT NULL DEFAULT NULL,
-                `is_active` TINYINT(1) NOT NULL DEFAULT 1,
-                `submission_count` INT(11) NOT NULL DEFAULT 0,
-                `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-                PRIMARY KEY (`id`),
-                UNIQUE KEY `uq_pfl_type` (`form_type`),
-                UNIQUE KEY `uq_pfl_hash` (`token_hash`)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-        ");
+        $driver = '';
+        try {
+            $driver = (string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+        } catch (Throwable $e) {}
 
-        $pdo->exec("
-            CREATE TABLE IF NOT EXISTS `public_form_submissions` (
-                `id` INT(11) UNSIGNED NOT NULL AUTO_INCREMENT,
-                `form_type` ENUM('siswa_ortu','guru') NOT NULL,
-                `nama_norm` VARCHAR(160) NOT NULL,
-                `email_norm` VARCHAR(160) NOT NULL,
-                `identitas_norm` VARCHAR(80) NOT NULL,
-                `ip_address` VARCHAR(64) NULL DEFAULT NULL,
-                `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                PRIMARY KEY (`id`),
-                UNIQUE KEY `uq_pfs_nama` (`form_type`, `nama_norm`),
-                UNIQUE KEY `uq_pfs_email` (`form_type`, `email_norm`),
-                UNIQUE KEY `uq_pfs_identitas` (`form_type`, `identitas_norm`)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-        ");
+        if ($driver === 'sqlite') {
+            $pdo->exec("
+                CREATE TABLE IF NOT EXISTS `public_form_links` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT,
+                    `form_type` TEXT NOT NULL UNIQUE,
+                    `token_hash` TEXT NOT NULL UNIQUE,
+                    `title` TEXT NOT NULL,
+                    `description` TEXT DEFAULT NULL,
+                    `is_active` INTEGER NOT NULL DEFAULT 1,
+                    `submission_count` INTEGER NOT NULL DEFAULT 0,
+                    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+            ");
+
+            $pdo->exec("
+                CREATE TABLE IF NOT EXISTS `public_form_submissions` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT,
+                    `form_type` TEXT NOT NULL,
+                    `nama_norm` TEXT NOT NULL,
+                    `email_norm` TEXT NOT NULL,
+                    `identitas_norm` TEXT NOT NULL,
+                    `ip_address` TEXT DEFAULT NULL,
+                    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE (`form_type`, `nama_norm`),
+                    UNIQUE (`form_type`, `email_norm`),
+                    UNIQUE (`form_type`, `identitas_norm`)
+                )
+            ");
+        } else {
+            $pdo->exec("
+                CREATE TABLE IF NOT EXISTS `public_form_links` (
+                    `id` INT(11) UNSIGNED NOT NULL AUTO_INCREMENT,
+                    `form_type` ENUM('siswa_ortu','guru') NOT NULL,
+                    `token_hash` VARCHAR(64) NOT NULL,
+                    `title` VARCHAR(160) NOT NULL,
+                    `description` TEXT NULL DEFAULT NULL,
+                    `is_active` TINYINT(1) NOT NULL DEFAULT 1,
+                    `submission_count` INT(11) NOT NULL DEFAULT 0,
+                    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                    PRIMARY KEY (`id`),
+                    UNIQUE KEY `uq_pfl_type` (`form_type`),
+                    UNIQUE KEY `uq_pfl_hash` (`token_hash`)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            ");
+
+            $pdo->exec("
+                CREATE TABLE IF NOT EXISTS `public_form_submissions` (
+                    `id` INT(11) UNSIGNED NOT NULL AUTO_INCREMENT,
+                    `form_type` ENUM('siswa_ortu','guru') NOT NULL,
+                    `nama_norm` VARCHAR(160) NOT NULL,
+                    `email_norm` VARCHAR(160) NOT NULL,
+                    `identitas_norm` VARCHAR(80) NOT NULL,
+                    `ip_address` VARCHAR(64) NULL DEFAULT NULL,
+                    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (`id`),
+                    UNIQUE KEY `uq_pfs_nama` (`form_type`, `nama_norm`),
+                    UNIQUE KEY `uq_pfs_email` (`form_type`, `email_norm`),
+                    UNIQUE KEY `uq_pfs_identitas` (`form_type`, `identitas_norm`)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            ");
+        }
 
         $defaults = [
             'siswa_ortu' => [

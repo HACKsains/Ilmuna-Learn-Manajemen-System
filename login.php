@@ -24,7 +24,9 @@ try {
         if ($gRow && (int)$gRow['is_active'] === 1) $pubFormGuruLink  = $gRow['public_url'];
         if ($sRow && (int)$sRow['is_active'] === 1) $pubFormSiswaLink = $sRow['public_url'];
     }
-} catch (Throwable $e) {}
+} catch (Throwable $e) {
+    error_log('[Ilmuna Login PublicForm] ' . $e->getMessage());
+}
 
 /* ==============================================================================
  * 1. SECURITY HEADERS

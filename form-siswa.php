@@ -18,7 +18,9 @@ require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/includes/public-form-engine.php';
 
 $pdo = getDBConnection();
-$pdo->exec("SET time_zone = '+07:00'");
+try {
+    $pdo->exec("SET time_zone = '+07:00'");
+} catch (Throwable $e) {}
 
 $hashParam   = trim((string)($_GET['h'] ?? $_POST['h'] ?? ''));
 $formMeta    = ilmuna_validate_public_form_hash($pdo, 'siswa_ortu', $hashParam);

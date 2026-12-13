@@ -7,7 +7,7 @@
  * - Kunci ketat 1x kirim: 1 Nama + 1 Email + 1 No. Identitas (NIP/NUPTK/NIK) hanya 1x.
  * - Ambil email otomatis seperti Google Form (Google Identity Services / Sesi)
  *   ATAU ketik manual langsung.
- * - Guru mengisi biodata + Multiple Choice Mata Pelajaran saja (kelas diatur Admin).
+ * - Guru mengisi biodata + Multiple Choice Mata Pelajaran (wajib) + Rombel/Kelas (opsional).
  * - Full-screen desktop responsive + Full animasi & transisi + window.Ilmuna.
  * ==============================================================================
  */
@@ -19,7 +19,9 @@ require_once __DIR__ . '/includes/public-form-engine.php';
 require_once __DIR__ . '/includes/mapel-sync-helper.php';
 
 $pdo = getDBConnection();
-$pdo->exec("SET time_zone = '+07:00'");
+try {
+    $pdo->exec("SET time_zone = '+07:00'");
+} catch (Throwable $e) {}
 
 $hashParam   = trim((string)($_GET['h'] ?? $_POST['h'] ?? ''));
 $formMeta    = ilmuna_validate_public_form_hash($pdo, 'guru', $hashParam);
@@ -68,6 +70,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_GET['submit']) && $_GET['su
 
         $mapelIdsRaw  = $_POST['mapel_ids'] ?? [];
         $mapelIds     = is_array($mapelIdsRaw) ? array_values(array_unique(array_filter(array_map('intval', $mapelIdsRaw)))) : [];
+
+        $kelasIdsRaw  = $_POST['kelas_ids'] ?? [];
+        $kelasIds     = is_array($kelasIdsRaw) ? array_values(array_unique(array_filter(array_map('intval', $kelasIdsRaw)))) : [];
 
         $noIdentitas  = ($nip !== '') ? $nip : $nuptk;
 
@@ -141,37 +146,71 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_GET['submit']) && $_GET['su
             $guruId = (int)$pdo->lastInsertId();
         }
 
-        // 2. Relasi guru_mata_pelajaran (kelas diatur di panel Admin)
+        // 2. Relasi guru_mata_pelajaran (+ pemetaan opsional ke kelas_mata_pelajaran)
         $stMapelKode = $pdo->prepare("SELECT kode_mapel FROM mata_pelajaran WHERE id = ? LIMIT 1");
         $stChkGmp    = $pdo->prepare("SELECT id FROM guru_mata_pelajaran WHERE id_guru = ? AND id_mata_pelajaran = ? LIMIT 1");
         $stInsGmp    = $pdo->prepare("INSERT INTO guru_mata_pelajaran (id_guru, id_mata_pelajaran, kode_relasi) VALUES (?, ?, ?)");
 
         $linkedMapel = 0;
+        $gmpByMapel  = [];
         foreach ($mapelIds as $mid) {
             $stMapelKode->execute([$mid]);
             $km = $stMapelKode->fetchColumn();
             if ($km === false) continue;
 
             $stChkGmp->execute([$guruId, $mid]);
-            if (!$stChkGmp->fetchColumn()) {
+            $gmpId = (int)$stChkGmp->fetchColumn();
+            if ($gmpId <= 0) {
                 $prefix = strtoupper(preg_replace('/[^A-Z0-9]/i', '', explode('-', (string)$km)[0] ?: 'GMP'));
                 if ($prefix === '') $prefix = 'GMP';
                 $kodeRel = substr($prefix, 0, 5) . '-' . $guruId . random_int(10, 99);
                 $stInsGmp->execute([$guruId, $mid, $kodeRel]);
+                $gmpId = (int)$pdo->lastInsertId();
+            }
+            if ($gmpId > 0) {
+                $gmpByMapel[$mid] = $gmpId;
             }
             $linkedMapel++;
+        }
+
+        // 3. Relasi opsional kelas_mata_pelajaran jika guru memilih rombel/kelas
+        $linkedKelas = 0;
+        if (!empty($kelasIds) && !empty($gmpByMapel)) {
+            $stChkKelas = $pdo->prepare("SELECT id FROM kelas WHERE id = ? LIMIT 1");
+            $stChkKmp   = $pdo->prepare("SELECT id FROM kelas_mata_pelajaran WHERE id_kelas = ? AND id_mata_pelajaran = ? LIMIT 1");
+            $stUpdKmp   = $pdo->prepare("UPDATE kelas_mata_pelajaran SET id_guru_mata_pelajaran = ? WHERE id = ?");
+            $stInsKmp   = $pdo->prepare("INSERT INTO kelas_mata_pelajaran (id_kelas, id_mata_pelajaran, id_guru_mata_pelajaran) VALUES (?, ?, ?)");
+
+            foreach ($kelasIds as $cid) {
+                $stChkKelas->execute([$cid]);
+                if (!$stChkKelas->fetchColumn()) continue;
+
+                foreach ($gmpByMapel as $mid => $gmpId) {
+                    $stChkKmp->execute([$cid, $mid]);
+                    $kmpId = (int)$stChkKmp->fetchColumn();
+                    if ($kmpId > 0) {
+                        $stUpdKmp->execute([$gmpId, $kmpId]);
+                    } else {
+                        $stInsKmp->execute([$cid, $mid, $gmpId]);
+                    }
+                }
+                $linkedKelas++;
+            }
         }
 
         $pdo->prepare("UPDATE public_form_links SET submission_count = submission_count + 1 WHERE id = ?")
             ->execute([(int)$formMeta['id']]);
 
         $pdo->commit();
-        if (!empty($mapelIds)) {
+        if (!empty($mapelIds) && $linkedKelas === 0) {
             ilmuna_sync_kmp_guru_assignments($pdo, $mapelIds);
         }
+        $msgSuffix = $linkedKelas > 0
+            ? (' dan ' . $linkedKelas . ' rombel/kelas yang diampu.')
+            : ' yang diampu (pembagian rombel dapat diatur Administrator).';
         echo json_encode([
             'success' => true,
-            'message' => 'Terima kasih! Data guru ' . $namaGuru . ' tersimpan bersama ' . $linkedMapel . ' mata pelajaran yang diampu.'
+            'message' => 'Terima kasih! Data guru ' . $namaGuru . ' tersimpan bersama ' . $linkedMapel . ' mata pelajaran' . $msgSuffix
         ]);
     } catch (PDOException $e) {
         if ($pdo->inTransaction()) $pdo->rollBack();
@@ -193,6 +232,17 @@ $mapelList = $formMeta ? ilmuna_get_synced_mapel_catalog($pdo, true) : [];
 usort($mapelList, function ($a, $b) {
     return strcasecmp((string)($a['nama_mata_pelajaran'] ?? ''), (string)($b['nama_mata_pelajaran'] ?? ''));
 });
+
+$kelasList = [];
+if ($formMeta) {
+    try {
+        $kelasList = $pdo->query("SELECT id, nama_kelas, kode_kelas, tahun_pelajaran FROM kelas ORDER BY nama_kelas ASC")->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    } catch (Throwable $e) {
+        try {
+            $kelasList = $pdo->query("SELECT id, nama_kelas, tahun_pelajaran FROM kelas ORDER BY nama_kelas ASC")->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        } catch (Throwable $e2) {}
+    }
+}
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -381,12 +431,12 @@ usort($mapelList, function ($a, $b) {
                     </div>
                 </div>
 
-                <!-- KOLOM KANAN: BAGIAN 2 MATA PELAJARAN (MULTIPLE CHOICE) -->
+                <!-- KOLOM KANAN: BAGIAN 2 MATA PELAJARAN & ROMBEL KELAS (OPSIONAL) -->
                 <div class="gf-card gf-delay-3">
                     <div class="gf-sec-head">
                         <div class="gf-sec-head-left">
                             <iconify-icon icon="solar:book-2-bold" width="20"></iconify-icon>
-                            <span>Mata Pelajaran yang Diampu</span>
+                            <span>Mata Pelajaran &amp; Rombel yang Diampu</span>
                         </div>
                         <span class="gf-step-pill">Bagian 2 dari 2</span>
                     </div>
@@ -403,23 +453,71 @@ usort($mapelList, function ($a, $b) {
                             </div>
                         </div>
 
-                        <div class="gf-choice-grid" id="gridMapel">
-                            <?php foreach ($mapelList as $m): ?>
-                                <label class="gf-choice-item">
-                                    <input type="checkbox" name="mapel_ids[]" value="<?= (int)$m['id'] ?>" onchange="syncChoiceUI()">
-                                    <div class="gf-choice-text">
-                                        <span class="gf-choice-name"><?= htmlspecialchars($m['nama_mata_pelajaran'], ENT_QUOTES, 'UTF-8') ?></span>
-                                        <?php if (!empty($m['kode_mapel']) || !empty($m['semester'])): ?>
-                                            <span class="gf-choice-sub"><?= htmlspecialchars(trim(($m['kode_mapel'] ?? '') . ' · Smt ' . ($m['semester'] ?? 'Ganjil'), ' ·'), ENT_QUOTES, 'UTF-8') ?></span>
-                                        <?php endif; ?>
+                        <div class="gf-choice-grid" id="gridMapel" style="max-height:240px;">
+                            <?php if (empty($mapelList)): ?>
+                                <div style="grid-column:1/-1;text-align:center;padding:16px;color:#64748B;font-size:12.5px;">
+                                    Belum ada data mata pelajaran di database.
+                                </div>
+                            <?php else: ?>
+                                <?php foreach ($mapelList as $m): ?>
+                                    <label class="gf-choice-item">
+                                        <input type="checkbox" name="mapel_ids[]" value="<?= (int)$m['id'] ?>" onchange="syncChoiceUI()">
+                                        <div class="gf-choice-text">
+                                            <span class="gf-choice-name"><?= htmlspecialchars($m['nama_mata_pelajaran'], ENT_QUOTES, 'UTF-8') ?></span>
+                                            <?php if (!empty($m['kode_mapel']) || !empty($m['semester'])): ?>
+                                                <span class="gf-choice-sub"><?= htmlspecialchars(trim(($m['kode_mapel'] ?? '') . ' · Smt ' . ($m['semester'] ?? 'Ganjil'), ' ·'), ENT_QUOTES, 'UTF-8') ?></span>
+                                            <?php endif; ?>
+                                        </div>
+                                    </label>
+                                <?php endforeach; ?>
+                            <?php endif; ?>
+                        </div>
+
+                        <!-- PEMILIHAN ROMBEL / KELAS (OPSIONAL) -->
+                        <div style="margin-top:18px;padding-top:16px;border-top:1px dashed #CBD5E1;">
+                            <div class="gf-mc-head">
+                                <div class="gf-mc-title">
+                                    <iconify-icon icon="solar:buildings-bold" width="17" style="color:var(--lg-teal);"></iconify-icon>
+                                    <span>Pilih Rombel / Kelas (boleh lebih dari satu)</span>
+                                    <span style="font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:999px;background:#F0FDFA;color:#0F766E;border:1px solid #99F6E4;">Opsional</span>
+                                </div>
+                                <div class="gf-mc-tools">
+                                    <span class="gf-mc-count" id="cntKelas">0 dipilih</span>
+                                    <button type="button" class="gf-mc-mini-btn" onclick="toggleAllKelas(true)">Pilih Semua</button>
+                                    <button type="button" class="gf-mc-mini-btn" onclick="toggleAllKelas(false)">Reset</button>
+                                </div>
+                            </div>
+
+                            <div class="gf-choice-grid" id="gridKelas" style="max-height:220px;">
+                                <?php if (empty($kelasList)): ?>
+                                    <div style="grid-column:1/-1;text-align:center;padding:16px;color:#64748B;font-size:12.5px;">
+                                        Belum ada data rombel/kelas di database.
                                     </div>
-                                </label>
-                            <?php endforeach; ?>
+                                <?php else: ?>
+                                    <?php foreach ($kelasList as $k):
+                                        $faseInfo = function_exists('ilmuna_detect_fase_info') ? ilmuna_detect_fase_info((string)$k['nama_kelas']) : ['fase' => 'Umum'];
+                                        $subParts = [];
+                                        if (!empty($faseInfo['fase']) && $faseInfo['fase'] !== 'Umum') $subParts[] = $faseInfo['fase'];
+                                        if (!empty($k['kode_kelas'])) $subParts[] = $k['kode_kelas'];
+                                        if (!empty($k['tahun_pelajaran'])) $subParts[] = 'TP ' . $k['tahun_pelajaran'];
+                                    ?>
+                                        <label class="gf-choice-item">
+                                            <input type="checkbox" name="kelas_ids[]" value="<?= (int)$k['id'] ?>" onchange="syncChoiceUI()">
+                                            <div class="gf-choice-text">
+                                                <span class="gf-choice-name"><?= htmlspecialchars($k['nama_kelas'], ENT_QUOTES, 'UTF-8') ?></span>
+                                                <?php if (!empty($subParts)): ?>
+                                                    <span class="gf-choice-sub"><?= htmlspecialchars(implode(' · ', $subParts), ENT_QUOTES, 'UTF-8') ?></span>
+                                                <?php endif; ?>
+                                            </div>
+                                        </label>
+                                    <?php endforeach; ?>
+                                <?php endif; ?>
+                            </div>
                         </div>
 
                         <div class="gf-hint-box">
                             <iconify-icon icon="solar:info-circle-bold" width="18" style="color:var(--lg-teal);flex-shrink:0;"></iconify-icon>
-                            <span>Guru cukup memilih mata pelajaran yang diampu saja. Pembagian rombel/kelas mengajar akan diatur langsung oleh Administrator sekolah.</span>
+                            <span>Pemilihan rombel/kelas bersifat <strong>opsional</strong> (boleh dikosongkan). Jika dipilih, relasi mengajar langsung tersinkronisasi; jika dikosongkan, pembagian rombel akan diatur oleh Administrator sekolah.</span>
                         </div>
                     </div>
                 </div>
@@ -556,6 +654,7 @@ function syncChoiceUI() {
     var mCount = 0;
     document.querySelectorAll('#gridMapel .gf-choice-item').forEach(function(lbl) {
         var cb = lbl.querySelector('input[type="checkbox"]');
+        if (!cb) return;
         lbl.classList.toggle('is-checked', cb.checked);
         if (cb.checked) mCount++;
     });
@@ -564,11 +663,29 @@ function syncChoiceUI() {
         cM.textContent = mCount + ' dipilih';
         cM.classList.toggle('has-val', mCount > 0);
     }
+
+    var kCount = 0;
+    document.querySelectorAll('#gridKelas .gf-choice-item').forEach(function(lbl) {
+        var cb = lbl.querySelector('input[type="checkbox"]');
+        if (!cb) return;
+        lbl.classList.toggle('is-checked', cb.checked);
+        if (cb.checked) kCount++;
+    });
+    var cK = document.getElementById('cntKelas');
+    if (cK) {
+        cK.textContent = kCount + ' dipilih';
+        cK.classList.toggle('has-val', kCount > 0);
+    }
     updateProgress();
 }
 
 function toggleAllMapel(state) {
     document.querySelectorAll('#gridMapel input[type="checkbox"]').forEach(function(cb) { cb.checked = state; });
+    syncChoiceUI();
+}
+
+function toggleAllKelas(state) {
+    document.querySelectorAll('#gridKelas input[type="checkbox"]').forEach(function(cb) { cb.checked = state; });
     syncChoiceUI();
 }
 
