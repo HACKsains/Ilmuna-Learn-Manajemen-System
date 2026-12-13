@@ -413,6 +413,13 @@
             });
             const tpC = document.getElementById('tpCpFilter');
             if (tpC) tpC.addEventListener('change', function () { self.loadTpTab(); });
+
+            const arS = document.getElementById('arsipSearchInput');
+            if (arS) arS.addEventListener('input', debounce(function () { self.loadArsipTab(); }, 250));
+            const arK = document.getElementById('arsipKmpFilter');
+            if (arK) arK.addEventListener('change', function () { self.loadArsipTab(); });
+            const arT = document.getElementById('arsipTahunFilter');
+            if (arT) arT.addEventListener('change', function () { self.loadArsipTab(); });
         },
 
         async loadBootstrap(initial) {
@@ -450,18 +457,22 @@
             const elM = document.getElementById('cntTabModul');
             const elC = document.getElementById('cntTabCp');
             const elT = document.getElementById('cntTabTp');
+            const elA = document.getElementById('cntTabArsip');
             if (elM) elM.textContent = c.modul || 0;
             if (elC) elC.textContent = c.cp || 0;
             if (elT) elT.textContent = c.tp || 0;
+            if (elA) elA.textContent = c.arsip || 0;
 
             const f1 = document.getElementById('flowStep1');
             const f2 = document.getElementById('flowStep2');
             const f3 = document.getElementById('flowStep3');
-            [f1, f2, f3].forEach(function (el) { if (el) el.classList.remove('is-done', 'is-current'); });
+            const f4 = document.getElementById('flowStep4');
+            [f1, f2, f3, f4].forEach(function (el) { if (el) el.classList.remove('is-done', 'is-current'); });
             if (f1 && c.cp > 0) f1.classList.add('is-done');
             if (f2 && c.tp > 0) f2.classList.add('is-done');
             if (this.state.activeTab === 'cp' && f1) { f1.classList.remove('is-done'); f1.classList.add('is-current'); }
             else if (this.state.activeTab === 'tp' && f2) { f2.classList.remove('is-done'); f2.classList.add('is-current'); }
+            else if (this.state.activeTab === 'arsip' && f4) { f4.classList.add('is-current'); }
             else if (f3) { f3.classList.add('is-current'); }
         },
 
@@ -476,7 +487,7 @@
 
             const tahunOpts = '<option value="">Semua Tahun Pelajaran</option>' +
                 this.state.tahunList.map(function (t) { return '<option value="' + esc(t) + '">' + esc(t) + '</option>'; }).join('');
-            ['subjTahunFilter', 'meetTahunFilter'].forEach(function (id) {
+            ['subjTahunFilter', 'meetTahunFilter', 'arsipTahunFilter'].forEach(function (id) {
                 const el = document.getElementById(id);
                 if (el) { const prev = el.value; el.innerHTML = tahunOpts; el.value = prev; }
             });
@@ -485,7 +496,7 @@
                 this.state.kmpList.map(function (k) {
                     return '<option value="' + k.id_kmp + '">' + esc(k.nama_mata_pelajaran) + ' — ' + esc(k.nama_kelas) + '</option>';
                 }).join('');
-            ['cpKmpFilter', 'tpKmpFilter'].forEach(function (id) {
+            ['cpKmpFilter', 'tpKmpFilter', 'arsipKmpFilter'].forEach(function (id) {
                 const el = document.getElementById(id);
                 if (el) { const prev = el.value; el.innerHTML = kmpOptsAll; el.value = prev; }
             });
@@ -537,7 +548,9 @@
 
         switchTab(tab) {
             if (tab === 'tp' && !CFG.canManageTp) return;
+            if (tab === 'arsip' && !CFG.canUnlockFinal) return;
             this.state.activeTab = tab;
+            if (tab !== 'modul') this.state.detailFromArsip = false;
             document.querySelectorAll('#maMainTabs .curriculum-tab-btn').forEach(function (btn) {
                 const isAct = btn.getAttribute('data-tab') === tab;
                 btn.classList.toggle('is-active', isAct);
@@ -546,9 +559,11 @@
             const pMod = document.getElementById('paneModul');
             const pCp = document.getElementById('paneCp');
             const pTp = document.getElementById('paneTp');
+            const pAr = document.getElementById('paneArsip');
             if (pMod) pMod.classList.toggle('is-active', tab === 'modul');
             if (pCp) pCp.classList.toggle('is-active', tab === 'cp');
             if (pTp) pTp.classList.toggle('is-active', tab === 'tp');
+            if (pAr) pAr.classList.toggle('is-active', tab === 'arsip');
 
             this.updateTabCounters();
 
@@ -556,6 +571,8 @@
                 this.loadCpTab();
             } else if (tab === 'tp') {
                 this.loadTpTab();
+            } else if (tab === 'arsip') {
+                this.loadArsipTab();
             } else if (tab === 'modul') {
                 if (this.state.activeSubView === 'subjects') this.loadBootstrap(false);
                 else if (this.state.activeSubView === 'meetings' && this.state.activeKmpId) this.loadMeetings(this.state.activeKmpId);
@@ -684,6 +701,12 @@
         },
 
         backToMeetings() {
+            if (this.state.detailFromArsip && CFG.canUnlockFinal) {
+                this.state.detailFromArsip = false;
+                this.setSubView('subjects');
+                this.switchTab('arsip');
+                return;
+            }
             if (this.state.activeKmpId > 0) {
                 this.setSubView('meetings');
                 this.loadMeetings(this.state.activeKmpId);
@@ -801,26 +824,38 @@
             let html = '<div class="ma-meeting-grid">';
 
             list.forEach(function (m) {
-                const isFinal = m.meeting_status === 'final';
-                const isPub = m.status === 'Published';
+                const isArchived = m.status === 'Archived';
+                const isFinal = !isArchived && m.meeting_status === 'final';
+                const isPub = !isArchived && m.status === 'Published' && !isFinal;
+                const isDraft = !isArchived && m.status === 'Draft' && !isFinal;
                 let stBadge = '<span class="ma-status-pill ma-status-pill--draft"><iconify-icon icon="solar:pen-bold"></iconify-icon> Draft</span>';
-                if (isFinal) {
+                if (isArchived) {
+                    stBadge = '<span class="ma-status-pill ma-status-pill--archived"><iconify-icon icon="solar:archive-bold"></iconify-icon> Diarsipkan</span>';
+                } else if (isFinal) {
                     stBadge = '<span class="ma-status-pill ma-status-pill--final"><iconify-icon icon="solar:lock-bold"></iconify-icon> Final (Terkunci)</span>';
                 } else if (isPub) {
-                    stBadge = '<span class="ma-status-pill ma-status-pill--published"><iconify-icon icon="solar:check-circle-bold"></iconify-icon> Published</span>';
-                } else if (m.status === 'Archived') {
-                    stBadge = '<span class="ma-status-pill ma-status-pill--archived"><iconify-icon icon="solar:archive-bold"></iconify-icon> Archived</span>';
+                    stBadge = '<span class="ma-status-pill ma-status-pill--published"><iconify-icon icon="solar:check-circle-bold"></iconify-icon> Terbitkan</span>';
                 }
 
                 let rightActions = '';
-                if (CFG.canUnlockFinal && isFinal) {
-                    rightActions += '<button type="button" class="ilmuna-btn ilmuna-btn--gold ilmuna-btn--sm" onclick="MA.unlockFinalModul(' + m.id + ', false)" title="Buka Kunci Final & Kembalikan ke Guru">' +
-                        '<iconify-icon icon="solar:lock-unlocked-bold"></iconify-icon> Buka Kunci Final' +
-                    '</button>';
+                // Admin: saat Published -> HANYA Kembalikan ke Draft; saat Final -> Kembalikan ke Guru (Terbitkan) + Arsipkan
+                if (CFG.canUnlockFinal) {
+                    if (isPub) {
+                        rightActions += '<button type="button" class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" onclick="MA.reopenToDraftModul(' + m.id + ', false)" title="Buka & Kembalikan ke Draft agar Guru bisa menyunting kembali">' +
+                            '<iconify-icon icon="solar:undo-left-bold"></iconify-icon> Kembalikan ke Draft' +
+                        '</button>';
+                    } else if (isFinal) {
+                        rightActions += '<button type="button" class="ilmuna-btn ilmuna-btn--teal ilmuna-btn--sm" onclick="MA.unlockFinalModul(' + m.id + ', false)" title="Kembalikan ke Guru (Status Terbitkan / Published)">' +
+                            '<iconify-icon icon="solar:lock-unlocked-bold"></iconify-icon> Kembalikan ke Guru' +
+                        '</button>';
+                        rightActions += '<button type="button" class="ilmuna-btn ilmuna-btn--navy ilmuna-btn--sm" onclick="MA.archiveModul(' + m.id + ', false)" title="Arsipkan Modul Ajar (Masuk Tab Arsip Admin &amp; Sembunyikan di Guru)">' +
+                            '<iconify-icon icon="solar:archive-bold"></iconify-icon> Arsipkan' +
+                        '</button>';
+                    }
                 }
                 if (CFG.canManageModul) {
                     rightActions += '<button type="button" class="ilmuna-btn-icon" title="Duplikasi Pertemuan" onclick="MA.duplicateModul(' + m.id + ')"><iconify-icon icon="solar:copy-bold"></iconify-icon></button>';
-                    if (!isFinal) {
+                    if (isDraft) {
                         rightActions += '<button type="button" class="ilmuna-btn-icon ilmuna-btn-icon--del" title="Hapus Modul Ajar" onclick="MA.deleteModul(' + m.id + ')"><iconify-icon icon="solar:trash-bin-trash-bold"></iconify-icon></button>';
                     }
                 }
@@ -865,11 +900,34 @@
             container.innerHTML = html;
         },
 
+        async reopenToDraftModul(id, fromDetail) {
+            const ok = await confirmAction({
+                title: 'Kembalikan ke Draft',
+                message: 'Kembalikan modul ajar yang sudah diterbitkan ini ke status Draft agar Guru dapat menyunting kembali isinya?',
+                confirmText: 'Ya, Kembalikan ke Draft'
+            });
+            if (!ok) return;
+            try {
+                const res = await apiPost('reopen_to_draft', { id: id });
+                notify('success', res.message);
+                await this.loadBootstrap(false);
+                if (fromDetail) {
+                    await this.openModulDetail(id, false, true);
+                } else if (this.state.activeTab === 'arsip') {
+                    await this.loadArsipTab();
+                } else {
+                    await this.loadMeetings(this.state.activeKmpId);
+                }
+            } catch (err) {
+                notify('error', err.message);
+            }
+        },
+
         async unlockFinalModul(id, fromDetail) {
             const ok = await confirmAction({
-                title: 'Buka Kunci Final Modul Ajar',
-                message: 'Buka kunci Final (Terkunci) modul ini dan kembalikan ke Guru dengan status Draft agar dapat diperbaiki/diisi kembali?',
-                confirmText: 'Ya, Buka Kunci & Kembalikan'
+                title: 'Kembalikan ke Guru (Status Terbitkan)',
+                message: 'Buka kunci Final modul ini dan kembalikan ke Guru dengan status Terbitkan (Published) agar Guru dapat memperbarui keterlaksanaan lalu memfinalisasi ulang?',
+                confirmText: 'Ya, Kembalikan ke Guru'
             });
             if (!ok) return;
             try {
@@ -883,6 +941,125 @@
                 }
             } catch (err) {
                 notify('error', err.message);
+            }
+        },
+
+        async archiveModul(id, fromDetail) {
+            const ok = await confirmAction({
+                title: 'Arsipkan Modul Ajar',
+                message: 'Modul ajar yang sudah difinalisasi ini akan dipindahkan ke Tab Arsip Modul Ajar (khusus Admin) dan disembunyikan dari tampilan Guru. Lanjutkan?',
+                confirmText: 'Ya, Arsipkan'
+            });
+            if (!ok) return;
+            try {
+                const res = await apiPost('archive_modul', { id: id });
+                notify('success', res.message);
+                await this.loadBootstrap(false);
+                if (fromDetail) {
+                    this.state.detailFromArsip = true;
+                    await this.openModulDetail(id, false, true);
+                } else {
+                    await this.loadMeetings(this.state.activeKmpId);
+                }
+            } catch (err) {
+                notify('error', err.message);
+            }
+        },
+
+        async unarchiveModul(id, target, fromDetail) {
+            const labelMap = {
+                draft: { title: 'Keluarkan dari Arsip ke Draft', msg: 'Keluarkan modul ini dari Arsip dan kembalikan ke Guru dengan status Draft?', btn: 'Ya, Kembalikan ke Draft' },
+                published: { title: 'Keluarkan dari Arsip ke Guru', msg: 'Keluarkan modul ini dari Arsip dan kembalikan ke Guru dengan status Terbitkan (Published)?', btn: 'Ya, Kembalikan ke Guru' },
+                final: { title: 'Pulihkan ke Status Final', msg: 'Keluarkan modul ini dari Arsip dan pulihkan ke daftar aktif dengan status Final?', btn: 'Ya, Pulihkan' }
+            };
+            const cfg = labelMap[target] || labelMap.published;
+            const ok = await confirmAction({
+                title: cfg.title,
+                message: cfg.msg,
+                confirmText: cfg.btn
+            });
+            if (!ok) return;
+            try {
+                const res = await apiPost('unarchive_modul', { id: id, target: target || 'published' });
+                notify('success', res.message);
+                await this.loadBootstrap(false);
+                if (fromDetail) {
+                    this.state.detailFromArsip = false;
+                    await this.openModulDetail(id, false, true);
+                } else {
+                    await this.loadArsipTab();
+                }
+            } catch (err) {
+                notify('error', err.message);
+            }
+        },
+
+        async openArsipDetail(id) {
+            this.state.detailFromArsip = true;
+            this.state.activeTab = 'modul';
+            const pMod = document.getElementById('paneModul');
+            const pAr = document.getElementById('paneArsip');
+            if (pAr) pAr.classList.remove('is-active');
+            if (pMod) pMod.classList.add('is-active');
+            await this.openModulDetail(id, false, false);
+        },
+
+        async loadArsipTab() {
+            const container = document.getElementById('maArsipContainer');
+            if (!container || !CFG.canUnlockFinal) return;
+            container.innerHTML = '<div class="ma-skeleton-grid" style="grid-template-columns:repeat(2,minmax(0,1fr));"><div class="ma-skeleton-card"></div><div class="ma-skeleton-card"></div></div>';
+            try {
+                const q = document.getElementById('arsipSearchInput') ? document.getElementById('arsipSearchInput').value.trim() : '';
+                const idKmp = document.getElementById('arsipKmpFilter') ? document.getElementById('arsipKmpFilter').value : '';
+                const tahun = document.getElementById('arsipTahunFilter') ? document.getElementById('arsipTahunFilter').value : '';
+                const res = await apiGet('list_archived_modul', { q: q, id_kmp: idKmp, tahun: tahun });
+                const list = (res.data && res.data.modul_list) ? res.data.modul_list : [];
+
+                if (!list.length) {
+                    container.innerHTML =
+                        '<div class="ma-empty-state">' +
+                            '<div class="ma-empty-icon"><iconify-icon icon="solar:archive-bold"></iconify-icon></div>' +
+                            '<h3>Belum Ada Modul Ajar di Arsip</h3>' +
+                            '<p>Modul ajar yang sudah difinalisasi oleh Guru dan Anda arsipkan akan tampil di sini serta disembunyikan dari tampilan Guru.</p>' +
+                        '</div>';
+                    return;
+                }
+
+                let html = '<div class="ma-meeting-grid">';
+                list.forEach(function (m) {
+                    html += '<div class="ma-meeting-card">' +
+                        '<div class="ma-meeting-card__top">' +
+                            '<span class="ma-pertemuan-badge"><iconify-icon icon="solar:calendar-mark-bold"></iconify-icon> Pertemuan ke-' + m.pertemuan_ke + '</span>' +
+                            '<span class="ma-status-pill ma-status-pill--archived"><iconify-icon icon="solar:archive-bold"></iconify-icon> Diarsipkan</span>' +
+                        '</div>' +
+                        '<h3 class="ma-meeting-title" onclick="MA.openArsipDetail(' + m.id + ')">' + esc(m.judul_modul) + '</h3>' +
+                        '<div class="ma-meeting-meta-row">' +
+                            '<span class="ma-meeting-meta-item"><iconify-icon icon="solar:book-2-bold"></iconify-icon> ' + esc(m.nama_mata_pelajaran || '-') + '</span>' +
+                            '<span class="ma-meeting-meta-item"><iconify-icon icon="solar:buildings-2-bold"></iconify-icon> ' + esc(m.nama_kelas || '-') + ' (' + esc(m.fase || '') + ')</span>' +
+                            '<span class="ma-meeting-meta-item"><iconify-icon icon="solar:user-speak-bold"></iconify-icon> ' + esc(m.nama_guru || 'Dewan Guru') + '</span>' +
+                        '</div>' +
+                        '<div class="ma-meeting-meta-row">' +
+                            '<span class="ma-meeting-meta-item"><iconify-icon icon="solar:calendar-bold"></iconify-icon> ' + formatDateIndo(m.tanggal) + '</span>' +
+                            '<span class="ma-meeting-meta-item"><iconify-icon icon="solar:clock-circle-bold"></iconify-icon> ' + m.jumlah_jp + ' JP (' + m.total_menit + ' mnt)</span>' +
+                            '<span class="ma-meeting-meta-item"><iconify-icon icon="solar:bookmark-bold"></iconify-icon> ' + esc(m.tahun_pelajaran) + ' &bull; ' + esc(m.semester) + '</span>' +
+                        '</div>' +
+                        '<div class="ma-meeting-card__foot">' +
+                            '<div class="ma-card-actions">' +
+                                '<button type="button" class="ilmuna-btn ilmuna-btn--teal ilmuna-btn--sm" onclick="MA.openArsipDetail(' + m.id + ')"><iconify-icon icon="solar:eye-bold"></iconify-icon> Detail</button>' +
+                                '<button type="button" class="ilmuna-btn ilmuna-btn--sky ilmuna-btn--sm" onclick="MA.downloadPdfBlob(\'modul\',' + m.id + ',this)"><iconify-icon icon="solar:download-minimalistic-bold"></iconify-icon> PDF Modul</button>' +
+                                '<button type="button" class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" onclick="MA.downloadPdfBlob(\'laporan\',' + m.id + ',this)"><iconify-icon icon="solar:document-text-bold"></iconify-icon> Laporan PDF</button>' +
+                            '</div>' +
+                            '<div class="ma-card-actions">' +
+                                '<button type="button" class="ilmuna-btn ilmuna-btn--teal ilmuna-btn--sm" onclick="MA.unarchiveModul(' + m.id + ',\'published\',false)" title="Keluarkan dari Arsip &amp; Kembalikan ke Guru (Status Terbitkan)"><iconify-icon icon="solar:restart-bold"></iconify-icon> Kembalikan ke Guru</button>' +
+                                '<button type="button" class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" onclick="MA.unarchiveModul(' + m.id + ',\'draft\',false)" title="Keluarkan dari Arsip &amp; Kembalikan ke Draft"><iconify-icon icon="solar:undo-left-bold"></iconify-icon> Ke Draft</button>' +
+                            '</div>' +
+                        '</div>' +
+                    '</div>';
+                });
+                html += '</div>';
+                container.innerHTML = html;
+            } catch (err) {
+                notify('error', err.message, 'Gagal Memuat Arsip');
             }
         },
 
@@ -991,15 +1168,17 @@
             const d = this.state.activeDetail;
             if (!d || !d.modul) return;
             const m = d.modul;
-            const isFinal = m.meeting_status === 'final';
-            const isDraft = m.status === 'Draft' && !isFinal;
-            const isPub = m.status === 'Published' && !isFinal;
+            const isArchived = m.status === 'Archived';
+            const isFinal = !isArchived && m.meeting_status === 'final';
+            const isDraft = !isArchived && m.status === 'Draft' && !isFinal;
+            const isPub = !isArchived && m.status === 'Published' && !isFinal;
             const ed = CFG.canManageModul && this.state.detailEditMode && isDraft;
             const dis = ed ? '' : ' disabled';
 
             let stBadge = '<span class="ma-status-pill ma-status-pill--draft"><iconify-icon icon="solar:pen-bold"></iconify-icon> Draft</span>';
-            if (isFinal) stBadge = '<span class="ma-status-pill ma-status-pill--final"><iconify-icon icon="solar:lock-bold"></iconify-icon> Final (Terkunci)</span>';
-            else if (isPub) stBadge = '<span class="ma-status-pill ma-status-pill--published"><iconify-icon icon="solar:check-circle-bold"></iconify-icon> Published</span>';
+            if (isArchived) stBadge = '<span class="ma-status-pill ma-status-pill--archived"><iconify-icon icon="solar:archive-bold"></iconify-icon> Diarsipkan</span>';
+            else if (isFinal) stBadge = '<span class="ma-status-pill ma-status-pill--final"><iconify-icon icon="solar:lock-bold"></iconify-icon> Final (Terkunci)</span>';
+            else if (isPub) stBadge = '<span class="ma-status-pill ma-status-pill--published"><iconify-icon icon="solar:check-circle-bold"></iconify-icon> Terbitkan</span>';
 
             document.getElementById('detTitle').innerHTML = esc(m.judul_modul) + ' ' + stBadge;
             document.getElementById('detSubMeta').innerHTML =
@@ -1020,35 +1199,48 @@
                         actHtml += '<button type="button" class="ilmuna-btn ilmuna-btn--teal ilmuna-btn--sm" onclick="MA.togglePublishModul(' + m.id + ')"><iconify-icon icon="solar:rocket-2-bold"></iconify-icon> Terbitkan (Publish)</button>';
                     }
                 } else if (isPub) {
-                    actHtml += '<button type="button" class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" onclick="MA.togglePublishModul(' + m.id + ')"><iconify-icon icon="solar:undo-left-bold"></iconify-icon> Kembalikan ke Draft</button>';
+                    // Guru tidak dapat mengembalikan ke Draft setelah diterbitkan; hanya dapat melakukan Finalisasi
                     actHtml += '<button type="button" class="ilmuna-btn ilmuna-btn--gold ilmuna-btn--sm" onclick="MA.finalizeModul(' + m.id + ')"><iconify-icon icon="solar:lock-keyhole-bold"></iconify-icon> Finalisasi</button>';
                 }
             }
 
-            // Admin: tombol Buka Kunci Final
-            if (CFG.canUnlockFinal && isFinal) {
-                actHtml += '<button type="button" class="ilmuna-btn ilmuna-btn--gold ilmuna-btn--sm" onclick="MA.unlockFinalModul(' + m.id + ', true)"><iconify-icon icon="solar:lock-unlocked-bold"></iconify-icon> Buka Kunci Final (Kembalikan ke Guru)</button>';
+            // Admin: Published -> HANYA Kembalikan ke Draft | Final -> Kembalikan ke Guru (Terbitkan) + Arsipkan | Archived -> Keluarkan dari Arsip
+            if (CFG.canUnlockFinal) {
+                if (isPub) {
+                    actHtml += '<button type="button" class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" onclick="MA.reopenToDraftModul(' + m.id + ', true)"><iconify-icon icon="solar:undo-left-bold"></iconify-icon> Kembalikan ke Draft</button>';
+                } else if (isFinal) {
+                    actHtml += '<button type="button" class="ilmuna-btn ilmuna-btn--teal ilmuna-btn--sm" onclick="MA.unlockFinalModul(' + m.id + ', true)"><iconify-icon icon="solar:lock-unlocked-bold"></iconify-icon> Kembalikan ke Guru</button>';
+                    actHtml += '<button type="button" class="ilmuna-btn ilmuna-btn--navy ilmuna-btn--sm" onclick="MA.archiveModul(' + m.id + ', true)"><iconify-icon icon="solar:archive-bold"></iconify-icon> Arsipkan</button>';
+                } else if (isArchived) {
+                    actHtml += '<button type="button" class="ilmuna-btn ilmuna-btn--teal ilmuna-btn--sm" onclick="MA.unarchiveModul(' + m.id + ', \'published\', true)"><iconify-icon icon="solar:restart-bold"></iconify-icon> Kembalikan ke Guru</button>';
+                    actHtml += '<button type="button" class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" onclick="MA.unarchiveModul(' + m.id + ', \'draft\', true)"><iconify-icon icon="solar:undo-left-bold"></iconify-icon> Kembalikan ke Draft</button>';
+                }
             }
 
             actHtml += '<button type="button" class="ilmuna-btn ilmuna-btn--sky ilmuna-btn--sm" onclick="MA.downloadPdfBlob(\'modul\',' + m.id + ',this)"><iconify-icon icon="solar:download-minimalistic-bold"></iconify-icon> Unduh PDF Modul</button>';
-            if (isPub || isFinal) {
+            if (isPub || isFinal || isArchived) {
                 actHtml += '<button type="button" class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" onclick="MA.downloadPdfBlob(\'laporan\',' + m.id + ',this)"><iconify-icon icon="solar:document-text-bold"></iconify-icon> Unduh Laporan PDF</button>';
             }
-            if (CFG.canManageModul && !isFinal) {
+            if (CFG.canManageModul && isDraft) {
                 actHtml += '<button type="button" class="ilmuna-btn ilmuna-btn--danger ilmuna-btn--sm" onclick="MA.deleteModul(' + m.id + ', true)"><iconify-icon icon="solar:trash-bin-trash-bold"></iconify-icon> Hapus</button>';
             }
             document.getElementById('detTopActions').innerHTML = actHtml;
 
             let bannerHtml = '';
-            if (isFinal) {
+            if (isArchived) {
+                bannerHtml = '<div class="ma-alert-banner ma-alert-banner--amber"><div class="ma-alert-banner__body"><iconify-icon icon="solar:archive-bold"></iconify-icon><div><p class="ma-alert-banner__title">Modul Ajar Berada di Arsip Admin</p><p class="ma-alert-banner__desc">Modul ini disembunyikan dari tampilan Guru. Anda dapat mengunduh PDF atau mengeluarkannya dari Arsip melalui tombol di atas.</p></div></div></div>';
+            } else if (isFinal) {
                 const unlockHint = CFG.canUnlockFinal
-                    ? 'Sebagai Administrator, Anda dapat menekan tombol <strong>"Buka Kunci Final"</strong> di atas untuk membuka modul ini kembali bagi Guru.'
-                    : 'Modul ajar terkunci setelah finalisasi. Hubungi Admin Kurikulum jika perlu membuka kunci Final untuk revisi.';
+                    ? 'Sebagai Administrator, Anda dapat menekan <strong>"Kembalikan ke Guru"</strong> (kembali ke status Terbitkan) atau <strong>"Arsipkan"</strong> untuk memindahkannya ke Tab Arsip Modul Ajar.'
+                    : 'Modul ajar terkunci setelah finalisasi dan tidak dapat dikembalikan ke status Terbitkan secara mandiri. Hubungi Admin Kurikulum jika perlu dikembalikan.';
                 bannerHtml = '<div class="ma-alert-banner ma-alert-banner--teal"><div class="ma-alert-banner__body"><iconify-icon icon="solar:lock-bold"></iconify-icon><div><p class="ma-alert-banner__title">Pertemuan Sudah Difinalisasi (Terkunci)</p><p class="ma-alert-banner__desc">' + unlockHint + '</p></div></div></div>';
             } else if (!CFG.canManageModul) {
-                bannerHtml = '<div class="ma-alert-banner ma-alert-banner--teal"><div class="ma-alert-banner__body"><iconify-icon icon="solar:eye-bold"></iconify-icon><div><p class="ma-alert-banner__title">Mode Pemantauan Administrator</p><p class="ma-alert-banner__desc">Anda dapat meninjau kelengkapan modul ajar dan mengunduh dokumen PDF resmi beserta QR Code lampiran.</p></div></div></div>';
+                const pubHint = isPub
+                    ? 'Modul ini berstatus <strong>Terbitkan</strong>. Anda dapat meninjau dokumen, mengunduh PDF, atau menekan <strong>"Kembalikan ke Draft"</strong> jika Guru perlu merevisi isi modul.'
+                    : 'Anda dapat meninjau kelengkapan modul ajar dan mengunduh dokumen PDF resmi beserta QR Code lampiran.';
+                bannerHtml = '<div class="ma-alert-banner ma-alert-banner--teal"><div class="ma-alert-banner__body"><iconify-icon icon="solar:eye-bold"></iconify-icon><div><p class="ma-alert-banner__title">Mode Pemantauan Administrator</p><p class="ma-alert-banner__desc">' + pubHint + '</p></div></div></div>';
             } else if (isPub) {
-                bannerHtml = '<div class="ma-alert-banner ma-alert-banner--teal"><div class="ma-alert-banner__body"><iconify-icon icon="solar:check-circle-bold"></iconify-icon><div><p class="ma-alert-banner__title">Modul Diterbitkan — Catat Status Keterlaksanaan di Bawah</p><p class="ma-alert-banner__desc">Untuk menyunting rencana modul, klik "Kembalikan ke Draft". Jika KBM telah terlaksana, simpan keterlaksanaan lalu klik "Finalisasi".</p></div></div></div>';
+                bannerHtml = '<div class="ma-alert-banner ma-alert-banner--teal"><div class="ma-alert-banner__body"><iconify-icon icon="solar:check-circle-bold"></iconify-icon><div><p class="ma-alert-banner__title">Modul Diterbitkan — Catat Status Keterlaksanaan di Bawah</p><p class="ma-alert-banner__desc">Modul yang sudah diterbitkan tidak dapat dikembalikan ke Draft secara mandiri (hanya Admin yang dapat membukanya kembali ke Draft). Simpan keterlaksanaan KBM lalu klik <strong>"Finalisasi"</strong> bila selesai.</p></div></div></div>';
             }
 
             // Single Dropdown CP & Single Dropdown TP pada Detail!
@@ -1068,21 +1260,70 @@
                 return '<option value="' + t.id + '"' + (Number(t.id) === primaryTpId ? ' selected' : '') + '>' + esc(lbl) + '</option>';
             }).join('');
 
-            const modelHtml = this.state.models.map(function (mod) {
-                const chk = m.model_ids.indexOf(Number(mod.id)) !== -1;
-                return '<label class="ma-check-card' + (chk ? ' is-checked' : '') + '">' +
-                    '<input type="checkbox" class="det-model-chk" value="' + mod.id + '"' + (chk ? ' checked' : '') + dis + ' onchange="this.closest(\'.ma-check-card\').classList.toggle(\'is-checked\', this.checked)">' +
-                    '<div class="ma-check-card__body"><span class="ma-check-card__title">' + esc(mod.nama_model) + '</span><span class="ma-check-card__desc">' + esc((mod.deskripsi || '').slice(0, 85)) + '</span></div>' +
-                '</label>';
-            }).join('');
+            const showSelectedOnly = (!CFG.canManageModul || !isDraft || !ed);
+            const selectedModels = this.state.models.filter(function (mod) {
+                return m.model_ids.indexOf(Number(mod.id)) !== -1;
+            });
+            const selectedMetodes = this.state.metodes.filter(function (mt) {
+                return m.metode_ids.indexOf(Number(mt.id)) !== -1;
+            });
 
-            const metodeHtml = this.state.metodes.map(function (mt) {
-                const chk = m.metode_ids.indexOf(Number(mt.id)) !== -1;
-                return '<label class="ma-check-card' + (chk ? ' is-checked' : '') + '">' +
-                    '<input type="checkbox" class="det-metode-chk" value="' + mt.id + '"' + (chk ? ' checked' : '') + dis + ' onchange="this.closest(\'.ma-check-card\').classList.toggle(\'is-checked\', this.checked)">' +
-                    '<div class="ma-check-card__body"><span class="ma-check-card__title">' + esc(mt.nama_metode) + '</span></div>' +
-                '</label>';
-            }).join('');
+            let modelMetodeSectionHtml = '';
+            if (showSelectedOnly) {
+                const selModelCards = selectedModels.length
+                    ? '<div class="ma-selected-list">' + selectedModels.map(function (mod) {
+                        return '<div class="ma-selected-card ma-selected-card--model">' +
+                            '<div class="ma-selected-card__icon"><iconify-icon icon="solar:layers-minimalistic-bold"></iconify-icon></div>' +
+                            '<div class="ma-selected-card__body">' +
+                                '<div class="ma-selected-card__title">' + esc(mod.nama_model) + '</div>' +
+                                (mod.deskripsi ? '<div class="ma-selected-card__desc">' + esc(mod.deskripsi) + '</div>' : '') +
+                            '</div>' +
+                        '</div>';
+                    }).join('') + '</div>'
+                    : '<div class="ma-selected-empty">Belum ada model pembelajaran dipilih.</div>';
+
+                const selMetodeCards = selectedMetodes.length
+                    ? '<div class="ma-selected-list">' + selectedMetodes.map(function (mt) {
+                        return '<div class="ma-selected-card ma-selected-card--metode">' +
+                            '<div class="ma-selected-card__icon"><iconify-icon icon="solar:check-circle-bold"></iconify-icon></div>' +
+                            '<div class="ma-selected-card__body">' +
+                                '<div class="ma-selected-card__title">' + esc(mt.nama_metode) + '</div>' +
+                                (mt.deskripsi ? '<div class="ma-selected-card__desc">' + esc(mt.deskripsi) + '</div>' : '') +
+                            '</div>' +
+                        '</div>';
+                    }).join('') + '</div>'
+                    : '<div class="ma-selected-empty">Belum ada metode pembelajaran dipilih.</div>';
+
+                modelMetodeSectionHtml =
+                    '<div class="ma-field">' +
+                        '<div class="ma-label-row"><label class="ma-label">Model Pembelajaran Dipilih</label><span class="ma-tag ma-tag--navy">' + selectedModels.length + ' Dipilih</span></div>' +
+                        selModelCards +
+                    '</div>' +
+                    '<div class="ma-field">' +
+                        '<div class="ma-label-row"><label class="ma-label">Metode Pembelajaran Dipilih</label><span class="ma-tag ma-tag--teal">' + selectedMetodes.length + ' Dipilih</span></div>' +
+                        selMetodeCards +
+                    '</div>';
+            } else {
+                const modelHtml = this.state.models.map(function (mod) {
+                    const chk = m.model_ids.indexOf(Number(mod.id)) !== -1;
+                    return '<label class="ma-check-card' + (chk ? ' is-checked' : '') + '">' +
+                        '<input type="checkbox" class="det-model-chk" value="' + mod.id + '"' + (chk ? ' checked' : '') + dis + ' onchange="this.closest(\'.ma-check-card\').classList.toggle(\'is-checked\', this.checked)">' +
+                        '<div class="ma-check-card__body"><span class="ma-check-card__title">' + esc(mod.nama_model) + '</span><span class="ma-check-card__desc">' + esc((mod.deskripsi || '').slice(0, 85)) + '</span></div>' +
+                    '</label>';
+                }).join('');
+
+                const metodeHtml = this.state.metodes.map(function (mt) {
+                    const chk = m.metode_ids.indexOf(Number(mt.id)) !== -1;
+                    return '<label class="ma-check-card' + (chk ? ' is-checked' : '') + '">' +
+                        '<input type="checkbox" class="det-metode-chk" value="' + mt.id + '"' + (chk ? ' checked' : '') + dis + ' onchange="this.closest(\'.ma-check-card\').classList.toggle(\'is-checked\', this.checked)">' +
+                        '<div class="ma-check-card__body"><span class="ma-check-card__title">' + esc(mt.nama_metode) + '</span></div>' +
+                    '</label>';
+                }).join('');
+
+                modelMetodeSectionHtml =
+                    '<div class="ma-field ma-field--full"><label class="ma-label">Model Pembelajaran</label><div class="ma-check-grid">' + modelHtml + '</div></div>' +
+                    '<div class="ma-field ma-field--full"><label class="ma-label">Metode Pembelajaran</label><div class="ma-check-grid">' + metodeHtml + '</div></div>';
+            }
 
             const materiOpts = '<option value="">-- Tidak ditautkan --</option>' + this.state.materiList.map(function (mt) {
                 return '<option value="' + mt.id + '"' + (Number(m.id_materi) === Number(mt.id) ? ' selected' : '') + '>' + esc(mt.judul_materi) + '</option>';
@@ -1175,8 +1416,7 @@
                     '</div>' +
                     '<div class="ma-section-card__body">' +
                         '<div class="ma-form-grid">' +
-                            '<div class="ma-field ma-field--full"><label class="ma-label">Model Pembelajaran</label><div class="ma-check-grid">' + modelHtml + '</div></div>' +
-                            '<div class="ma-field ma-field--full"><label class="ma-label">Metode Pembelajaran</label><div class="ma-check-grid">' + metodeHtml + '</div></div>' +
+                            modelMetodeSectionHtml +
                             '<div class="ma-field"><label class="ma-label">Media &amp; Sarana Prasarana</label><textarea class="ma-textarea" id="detMedia"' + dis + '>' + esc(m.media_pembelajaran || '') + '</textarea></div>' +
                             '<div class="ma-field"><label class="ma-label">Sumber Belajar / Daftar Pustaka</label><textarea class="ma-textarea" id="detSumber"' + dis + '>' + esc(m.sumber_belajar || '') + '</textarea></div>' +
                         '</div>' +
@@ -1461,13 +1701,14 @@
 
         async togglePublishModul(id) {
             const m = this.state.activeDetail && this.state.activeDetail.modul;
-            const willPub = m && m.status !== 'Published';
+            if (m && m.status === 'Published') {
+                notify('warning', 'Modul yang sudah diterbitkan tidak dapat dikembalikan ke Draft oleh Guru. Hubungi Admin Kurikulum jika perlu membukanya kembali ke Draft.');
+                return;
+            }
             const ok = await confirmAction({
-                title: willPub ? 'Terbitkan Modul Ajar' : 'Kembalikan ke Draft',
-                message: willPub
-                    ? 'Setelah diterbitkan (Published), Anda dapat mengisi status keterlaksanaan kegiatan KBM.'
-                    : 'Kembalikan modul ajar ke Draft agar dapat disunting kembali?',
-                confirmText: willPub ? 'Ya, Terbitkan' : 'Ya, Kembalikan ke Draft'
+                title: 'Terbitkan Modul Ajar',
+                message: 'Setelah diterbitkan (Published), modul tidak dapat dikembalikan ke Draft secara mandiri (kecuali dibukakan oleh Admin). Anda dapat langsung mengisi status keterlaksanaan kegiatan KBM. Lanjutkan?',
+                confirmText: 'Ya, Terbitkan'
             });
             if (!ok) return;
             try {

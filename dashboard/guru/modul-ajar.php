@@ -545,6 +545,9 @@ if (isset($_GET['action']) && in_array($_GET['action'], ['print_modul', 'downloa
     if ($activeRole === 'guru' && !in_array((int)$rawModul['id_kelas_mata_pelajaran'], $allowedIds, true)) {
         die("Anda tidak memiliki akses untuk mengunduh modul ajar mata pelajaran ini.");
     }
+    if ($activeRole === 'guru' && ($rawModul['status'] ?? '') === 'Archived') {
+        die("Modul ajar ini telah diarsipkan oleh Administrator.");
+    }
 
     $modul = normalizeModulRow($pdo, $rawModul);
 
@@ -798,6 +801,7 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
                            SUM(CASE WHEN COALESCE(meeting_status,'berjalan') = 'final' THEN 1 ELSE 0 END) AS final_cnt
                     FROM modul_ajar
                     WHERE id_kelas_mata_pelajaran IN ($inKmpSql)
+                      AND COALESCE(status, 'Draft') != 'Archived'
                     GROUP BY id_kelas_mata_pelajaran
                 ";
                 foreach ($pdo->query($maStatsSql)->fetchAll(PDO::FETCH_ASSOC) as $r) {
@@ -952,6 +956,13 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
                 }
             }
 
+            $totalArchived = 0;
+            if ($canUnlockFinal) {
+                try {
+                    $totalArchived = (int)$pdo->query("SELECT COUNT(*) FROM modul_ajar WHERE status = 'Archived'")->fetchColumn();
+                } catch (Exception $eArc) {}
+            }
+
             $sendJson('success', 'Data modul ajar berhasil dimuat.', [
                 'kmp_list'      => $kmpRows,
                 'subjects'      => array_values($groupedMap),
@@ -967,6 +978,7 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
                     'cp'    => $totalCp,
                     'tp'    => $totalTp,
                     'modul' => $totalModul,
+                    'arsip' => $totalArchived,
                 ],
                 'active_role'   => $activeRole,
                 'is_admin'      => $isAdmin,
@@ -1030,6 +1042,7 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
                 SELECT id, id_cp, id_tp, cp_ids_json, tp_ids_json, pertemuan_ke, tanggal, id_jadwal_pelajaran, judul_modul, status, meeting_status
                 FROM modul_ajar
                 WHERE id_kelas_mata_pelajaran = ?
+                  AND COALESCE(status, 'Draft') != 'Archived'
                 ORDER BY pertemuan_ke ASC
             ");
             $exModStmt->execute([$idKmp]);
@@ -1907,15 +1920,15 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
             $cpCount = count($curReady['cp_list']);
             $tpCount = count($curReady['tp_list']);
 
-            $maxPStmt = $pdo->prepare("SELECT COALESCE(MAX(pertemuan_ke), 0) FROM modul_ajar WHERE id_kelas_mata_pelajaran = ?");
+            $maxPStmt = $pdo->prepare("SELECT COALESCE(MAX(pertemuan_ke), 0) FROM modul_ajar WHERE id_kelas_mata_pelajaran = ? AND COALESCE(status, 'Draft') != 'Archived'");
             $maxPStmt->execute([$idKmp]);
             $nextPertemuan = (int)$maxPStmt->fetchColumn() + 1;
 
-            $where = ["ma.id_kelas_mata_pelajaran = ?"];
+            $where = ["ma.id_kelas_mata_pelajaran = ?", "COALESCE(ma.status, 'Draft') != 'Archived'"];
             $params = [$idKmp];
             if ($statusFilter === 'Final') {
                 $where[] = "COALESCE(ma.meeting_status, 'berjalan') = 'final'";
-            } elseif (in_array($statusFilter, ['Draft', 'Published', 'Archived'], true)) {
+            } elseif (in_array($statusFilter, ['Draft', 'Published'], true)) {
                 $where[] = "ma.status = ?";
                 $params[] = $statusFilter;
                 if ($statusFilter === 'Published') {
@@ -1987,6 +2000,61 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
             ]);
         }
 
+        if ($action === 'list_archived_modul') {
+            $assertAdminCp();
+            $idKmpFilter = (int)($in['id_kmp'] ?? 0);
+            $tahunFilter = trim((string)($in['tahun'] ?? ''));
+            $q = trim((string)($in['q'] ?? ''));
+
+            $where = ["ma.status = 'Archived'"];
+            $params = [];
+            if ($idKmpFilter > 0) {
+                $where[] = "ma.id_kelas_mata_pelajaran = ?";
+                $params[] = $idKmpFilter;
+            }
+            if ($tahunFilter !== '') {
+                $where[] = "COALESCE(ma.tahun_pelajaran, '2026/2027') = ?";
+                $params[] = $tahunFilter;
+            }
+            if ($q !== '') {
+                $where[] = "(ma.judul_modul LIKE ? OR CAST(ma.pertemuan_ke AS CHAR) LIKE ? OR mp.nama_mata_pelajaran LIKE ? OR k.nama_kelas LIKE ? OR COALESCE(g.nama_guru, '') LIKE ?)";
+                $like = '%' . $q . '%';
+                array_push($params, $like, $like, $like, $like, $like);
+            }
+
+            $stmt = $pdo->prepare("
+                SELECT ma.*,
+                       k.nama_kelas,
+                       mp.nama_mata_pelajaran,
+                       mp.kode_mapel,
+                       COALESCE(g.nama_guru, 'Dewan Guru') AS nama_guru,
+                       mp_mod.nama_model AS primary_model_name,
+                       mt_mod.nama_metode AS primary_metode_name,
+                       tp_rel.kode_tp AS primary_kode_tp
+                FROM modul_ajar ma
+                JOIN kelas_mata_pelajaran kmp ON ma.id_kelas_mata_pelajaran = kmp.id
+                JOIN kelas k ON kmp.id_kelas = k.id
+                JOIN mata_pelajaran mp ON kmp.id_mata_pelajaran = mp.id
+                LEFT JOIN guru_mata_pelajaran gmp ON kmp.id_guru_mata_pelajaran = gmp.id
+                LEFT JOIN guru g ON gmp.id_guru = g.id
+                LEFT JOIN model_pembelajaran mp_mod ON ma.id_model_pembelajaran = mp_mod.id
+                LEFT JOIN metode_pembelajaran mt_mod ON ma.id_metode_pembelajaran = mt_mod.id
+                LEFT JOIN tp tp_rel ON ma.id_tp = tp_rel.id
+                WHERE " . implode(' AND ', $where) . "
+                ORDER BY ma.updated_at DESC, ma.id DESC
+            ");
+            $stmt->execute($params);
+            $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+            $modulList = [];
+            foreach ($rows as $r) $modulList[] = normalizeModulRow($pdo, $r);
+
+            $sendJson('success', 'Daftar arsip modul ajar dimuat.', [
+                'modul_list' => $modulList,
+                'total'      => count($modulList),
+            ]);
+        }
+
         if ($action === 'get_modul_detail') {
             $id = (int)($in['id'] ?? 0);
             $stmt = $pdo->prepare("
@@ -2004,6 +2072,9 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
             $stmt->execute([$id]);
             $raw = $stmt->fetch(PDO::FETCH_ASSOC);
             if (!$raw) $sendJson('error', 'Modul ajar tidak ditemukan.', null, 404);
+            if ($activeRole === 'guru' && ($raw['status'] ?? '') === 'Archived') {
+                $sendJson('error', 'Modul ajar ini telah diarsipkan oleh Administrator.', null, 404);
+            }
 
             $idKmp = $assertKmpAccess($raw['id_kelas_mata_pelajaran']);
             $modul = normalizeModulRow($pdo, $raw);
@@ -2228,11 +2299,14 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
             if (!$existing) $sendJson('error', 'Modul ajar tidak ditemukan.', null, 404);
             $assertKmpAccess($existing['id_kelas_mata_pelajaran']);
 
+            if (($existing['status'] ?? '') === 'Archived') {
+                $sendJson('error', 'Modul ajar ini telah diarsipkan oleh Administrator.', null, 403);
+            }
             if (($existing['meeting_status'] ?? 'berjalan') === 'final') {
-                $sendJson('error', 'Modul ajar sudah difinalisasi dan terkunci. Minta Admin untuk membuka kunci Final bila perlu direvisi.', null, 400);
+                $sendJson('error', 'Modul ajar sudah difinalisasi dan terkunci. Hubungi Admin Kurikulum jika perlu dikembalikan.', null, 400);
             }
             if ($existing['status'] !== 'Draft') {
-                $sendJson('error', 'Hanya modul berstatus Draft yang dapat diedit. Kembalikan ke Draft terlebih dahulu.', null, 400);
+                $sendJson('error', 'Modul ajar yang sudah diterbitkan tidak dapat diedit langsung oleh Guru. Hubungi Admin Kurikulum untuk mengembalikan ke Draft.', null, 400);
             }
 
             $pertKe = max(1, (int)($in['pertemuan_ke'] ?? $existing['pertemuan_ke']));
@@ -2324,15 +2398,17 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
             if (!$row) $sendJson('error', 'Modul ajar tidak ditemukan.', null, 404);
             $assertKmpAccess($row['id_kelas_mata_pelajaran']);
 
-            if (($row['meeting_status'] ?? 'berjalan') === 'final') {
-                $sendJson('error', 'Modul yang sudah difinalisasi terkunci. Hubungi Admin untuk membuka kunci Final.', null, 400);
+            if (($row['status'] ?? '') === 'Archived') {
+                $sendJson('error', 'Modul ajar ini telah diarsipkan oleh Administrator.', null, 403);
             }
-            $target = ($row['status'] === 'Published') ? 'Draft' : 'Published';
-            $pdo->prepare("UPDATE modul_ajar SET status = ? WHERE id = ?")->execute([$target, $id]);
-            $msg = ($target === 'Published')
-                ? 'Modul ajar berhasil diterbitkan! Anda kini dapat mengisi status keterlaksanaan kegiatan.'
-                : 'Modul ajar dikembalikan ke Draft dan dapat diedit kembali.';
-            $sendJson('success', $msg, ['status' => $target]);
+            if (($row['meeting_status'] ?? 'berjalan') === 'final') {
+                $sendJson('error', 'Modul yang sudah difinalisasi terkunci. Hanya Admin Kurikulum yang dapat mengembalikannya.', null, 400);
+            }
+            if (($row['status'] ?? '') === 'Published') {
+                $sendJson('error', 'Modul ajar yang sudah diterbitkan tidak dapat dikembalikan ke Draft oleh Guru. Hubungi Admin Kurikulum untuk membukanya kembali ke Draft.', null, 403);
+            }
+            $pdo->prepare("UPDATE modul_ajar SET status = 'Published', meeting_status = 'berjalan' WHERE id = ?")->execute([$id]);
+            $sendJson('success', 'Modul ajar berhasil diterbitkan! Anda kini dapat mengisi status keterlaksanaan kegiatan lalu melakukan Finalisasi.', ['status' => 'Published']);
         }
 
         if ($action === 'save_keterlaksanaan') {
@@ -2344,6 +2420,9 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
             if (!$row) $sendJson('error', 'Modul ajar tidak ditemukan.', null, 404);
             $assertKmpAccess($row['id_kelas_mata_pelajaran']);
 
+            if (($row['status'] ?? '') === 'Archived') {
+                $sendJson('error', 'Modul ajar ini telah diarsipkan oleh Administrator.', null, 403);
+            }
             if (($row['meeting_status'] ?? 'berjalan') === 'final') {
                 $sendJson('error', 'Modul sudah difinalisasi dan terkunci.', null, 400);
             }
@@ -2380,6 +2459,9 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
             if (!$row) $sendJson('error', 'Modul ajar tidak ditemukan.', null, 404);
             $assertKmpAccess($row['id_kelas_mata_pelajaran']);
 
+            if (($row['status'] ?? '') === 'Archived') {
+                $sendJson('error', 'Modul ajar ini telah diarsipkan oleh Administrator.', null, 403);
+            }
             if ($row['status'] !== 'Published') {
                 $sendJson('error', 'Modul ajar harus berstatus Published terlebih dahulu sebelum difinalisasi.', null, 400);
             }
@@ -2388,24 +2470,94 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
         }
 
         /* ----------------------------------------------------------------------
-         * 8. BUKA KUNCI FINAL (KHUSUS ADMIN — OTOMATIS TERBUKA KEMBALI DI GURU!)
+         * 8. AKSI SIKLUS STATUS KHUSUS ADMIN:
+         *    - reopen_to_draft : Published -> Draft (agar Guru dapat menyunting ulang)
+         *    - unlock_final    : Final -> Published / Terbitkan (Kembalikan ke Guru)
+         *    - archive_modul   : Final -> Archived (Masuk Tab Arsip Admin & Hide di Guru)
+         *    - unarchive_modul : Archived -> Published / Draft (Keluarkan dari Arsip)
          * ---------------------------------------------------------------------- */
-        if ($action === 'unlock_final') {
+        if ($action === 'reopen_to_draft') {
             $assertAdminCp();
             $id = (int)($in['id'] ?? 0);
-            $cur = $pdo->prepare("SELECT id, meeting_status FROM modul_ajar WHERE id = ?");
+            $cur = $pdo->prepare("SELECT id, status, meeting_status FROM modul_ajar WHERE id = ?");
             $cur->execute([$id]);
             $row = $cur->fetch(PDO::FETCH_ASSOC);
             if (!$row) $sendJson('error', 'Modul ajar tidak ditemukan.', null, 404);
-            if (($row['meeting_status'] ?? 'berjalan') !== 'final') {
-                $sendJson('error', 'Modul ajar ini tidak sedang dalam status Final (Terkunci).', null, 400);
+            if (($row['status'] ?? '') === 'Draft') {
+                $sendJson('error', 'Modul ajar ini sudah berada dalam status Draft.', null, 400);
             }
-            // Buka kunci final & kembalikan ke Draft agar Guru bisa langsung menyunting / mengisi ulang
-            $pdo->prepare("UPDATE modul_ajar SET meeting_status = 'berjalan', status = 'Draft' WHERE id = ?")->execute([$id]);
-            $sendJson('success', 'Kunci Final berhasil dibuka dan modul ajar dikembalikan ke Guru (status Draft).', [
+            if (($row['status'] ?? '') === 'Published' && ($row['meeting_status'] ?? 'berjalan') === 'final') {
+                $sendJson('error', 'Modul ajar berstatus Final. Gunakan tombol "Kembalikan ke Guru" terlebih dahulu untuk membuka kunci Final.', null, 400);
+            }
+            $pdo->prepare("UPDATE modul_ajar SET status = 'Draft', meeting_status = 'berjalan' WHERE id = ?")->execute([$id]);
+            $sendJson('success', 'Modul ajar berhasil dikembalikan ke status Draft sehingga Guru dapat menyuntingnya kembali.', [
                 'status'         => 'Draft',
                 'meeting_status' => 'berjalan',
             ]);
+        }
+
+        if ($action === 'unlock_final') {
+            $assertAdminCp();
+            $id = (int)($in['id'] ?? 0);
+            $cur = $pdo->prepare("SELECT id, status, meeting_status FROM modul_ajar WHERE id = ?");
+            $cur->execute([$id]);
+            $row = $cur->fetch(PDO::FETCH_ASSOC);
+            if (!$row) $sendJson('error', 'Modul ajar tidak ditemukan.', null, 404);
+            if (($row['status'] ?? '') === 'Archived') {
+                $sendJson('error', 'Modul ajar berada di Arsip. Keluarkan dari Arsip melalui Tab Arsip Modul Ajar.', null, 400);
+            }
+            if (($row['meeting_status'] ?? 'berjalan') !== 'final') {
+                $sendJson('error', 'Modul ajar ini tidak sedang dalam status Final (Terkunci).', null, 400);
+            }
+            // Buka kunci Final & kembalikan ke Guru dengan status Terbitkan (Published)
+            $pdo->prepare("UPDATE modul_ajar SET meeting_status = 'berjalan', status = 'Published' WHERE id = ?")->execute([$id]);
+            $sendJson('success', 'Kunci Final berhasil dibuka. Modul ajar dikembalikan ke Guru dengan status Terbitkan (Published).', [
+                'status'         => 'Published',
+                'meeting_status' => 'berjalan',
+            ]);
+        }
+
+        if ($action === 'archive_modul') {
+            $assertAdminCp();
+            $id = (int)($in['id'] ?? 0);
+            $cur = $pdo->prepare("SELECT id, status, meeting_status FROM modul_ajar WHERE id = ?");
+            $cur->execute([$id]);
+            $row = $cur->fetch(PDO::FETCH_ASSOC);
+            if (!$row) $sendJson('error', 'Modul ajar tidak ditemukan.', null, 404);
+            if (($row['status'] ?? '') === 'Archived') {
+                $sendJson('error', 'Modul ajar ini sudah berada di Arsip.', null, 400);
+            }
+            if (($row['meeting_status'] ?? 'berjalan') !== 'final') {
+                $sendJson('error', 'Hanya modul ajar yang sudah difinalisasi oleh Guru yang dapat diarsipkan.', null, 400);
+            }
+            $pdo->prepare("UPDATE modul_ajar SET status = 'Archived' WHERE id = ?")->execute([$id]);
+            $sendJson('success', 'Modul ajar berhasil diarsipkan! Modul kini pindah ke Tab Arsip Modul Ajar dan disembunyikan dari tampilan Guru.', [
+                'status'         => 'Archived',
+                'meeting_status' => 'final',
+            ]);
+        }
+
+        if ($action === 'unarchive_modul') {
+            $assertAdminCp();
+            $id = (int)($in['id'] ?? 0);
+            $target = trim((string)($in['target'] ?? 'published'));
+            $cur = $pdo->prepare("SELECT id, status, meeting_status FROM modul_ajar WHERE id = ?");
+            $cur->execute([$id]);
+            $row = $cur->fetch(PDO::FETCH_ASSOC);
+            if (!$row) $sendJson('error', 'Modul ajar tidak ditemukan.', null, 404);
+            if (($row['status'] ?? '') !== 'Archived') {
+                $sendJson('error', 'Modul ajar ini tidak sedang berada di Arsip.', null, 400);
+            }
+            if ($target === 'draft') {
+                $pdo->prepare("UPDATE modul_ajar SET status = 'Draft', meeting_status = 'berjalan' WHERE id = ?")->execute([$id]);
+                $sendJson('success', 'Modul ajar dikeluarkan dari Arsip dan dikembalikan ke Draft.', ['status' => 'Draft', 'meeting_status' => 'berjalan']);
+            } elseif ($target === 'final') {
+                $pdo->prepare("UPDATE modul_ajar SET status = 'Published', meeting_status = 'final' WHERE id = ?")->execute([$id]);
+                $sendJson('success', 'Modul ajar dipulihkan dari Arsip ke status Final.', ['status' => 'Published', 'meeting_status' => 'final']);
+            } else {
+                $pdo->prepare("UPDATE modul_ajar SET status = 'Published', meeting_status = 'berjalan' WHERE id = ?")->execute([$id]);
+                $sendJson('success', 'Modul ajar dikeluarkan dari Arsip dan dikembalikan ke Guru (status Terbitkan).', ['status' => 'Published', 'meeting_status' => 'berjalan']);
+            }
         }
 
         if ($action === 'duplicate_modul') {
@@ -2415,6 +2567,9 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
             $cur->execute([$id]);
             $src = $cur->fetch(PDO::FETCH_ASSOC);
             if (!$src) $sendJson('error', 'Modul ajar sumber tidak ditemukan.', null, 404);
+            if (($src['status'] ?? '') === 'Archived') {
+                $sendJson('error', 'Modul ajar ini telah diarsipkan oleh Administrator.', null, 403);
+            }
             $idKmp = $assertKmpAccess($src['id_kelas_mata_pelajaran']);
 
             $mx = $pdo->prepare("SELECT COALESCE(MAX(pertemuan_ke), 0) FROM modul_ajar WHERE id_kelas_mata_pelajaran = ?");
@@ -2447,14 +2602,20 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
         if ($action === 'delete_modul') {
             $assertCanManageModul();
             $id = (int)($in['id'] ?? 0);
-            $cur = $pdo->prepare("SELECT id, id_kelas_mata_pelajaran, meeting_status, file_lampiran, lampiran_json FROM modul_ajar WHERE id = ?");
+            $cur = $pdo->prepare("SELECT id, id_kelas_mata_pelajaran, status, meeting_status, file_lampiran, lampiran_json FROM modul_ajar WHERE id = ?");
             $cur->execute([$id]);
             $row = $cur->fetch(PDO::FETCH_ASSOC);
             if (!$row) $sendJson('error', 'Modul ajar tidak ditemukan.', null, 404);
             $assertKmpAccess($row['id_kelas_mata_pelajaran']);
 
+            if (($row['status'] ?? '') === 'Archived') {
+                $sendJson('error', 'Modul ajar yang sudah diarsipkan tidak dapat dihapus.', null, 403);
+            }
             if (($row['meeting_status'] ?? 'berjalan') === 'final') {
                 $sendJson('error', 'Modul ajar yang sudah difinalisasi tidak dapat dihapus.', null, 400);
+            }
+            if (($row['status'] ?? '') !== 'Draft') {
+                $sendJson('error', 'Modul ajar yang sudah diterbitkan tidak dapat dihapus oleh Guru. Hubungi Admin Kurikulum untuk mengembalikannya ke Draft terlebih dahulu.', null, 403);
             }
 
             $files = parseLampiranList($row);
@@ -2477,11 +2638,14 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
         if ($action === 'upload_lampiran') {
             $assertCanManageModul();
             $id = (int)($in['id'] ?? 0);
-            $cur = $pdo->prepare("SELECT id, id_kelas_mata_pelajaran, meeting_status, file_lampiran, lampiran_json FROM modul_ajar WHERE id = ?");
+            $cur = $pdo->prepare("SELECT id, id_kelas_mata_pelajaran, status, meeting_status, file_lampiran, lampiran_json FROM modul_ajar WHERE id = ?");
             $cur->execute([$id]);
             $row = $cur->fetch(PDO::FETCH_ASSOC);
             if (!$row) $sendJson('error', 'Modul ajar tidak ditemukan.', null, 404);
             $assertKmpAccess($row['id_kelas_mata_pelajaran']);
+            if (($row['status'] ?? '') === 'Archived') {
+                $sendJson('error', 'Modul ajar ini telah diarsipkan oleh Administrator.', null, 403);
+            }
             if (($row['meeting_status'] ?? 'berjalan') === 'final') {
                 $sendJson('error', 'Modul yang sudah final tidak dapat menambah lampiran.', null, 400);
             }
@@ -2508,11 +2672,14 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
             }
             if ($linkName === '') $linkName = $linkUrl;
 
-            $cur = $pdo->prepare("SELECT id, id_kelas_mata_pelajaran, meeting_status, file_lampiran, lampiran_json FROM modul_ajar WHERE id = ?");
+            $cur = $pdo->prepare("SELECT id, id_kelas_mata_pelajaran, status, meeting_status, file_lampiran, lampiran_json FROM modul_ajar WHERE id = ?");
             $cur->execute([$id]);
             $row = $cur->fetch(PDO::FETCH_ASSOC);
             if (!$row) $sendJson('error', 'Modul ajar tidak ditemukan.', null, 404);
             $assertKmpAccess($row['id_kelas_mata_pelajaran']);
+            if (($row['status'] ?? '') === 'Archived') {
+                $sendJson('error', 'Modul ajar ini telah diarsipkan oleh Administrator.', null, 403);
+            }
             if (($row['meeting_status'] ?? 'berjalan') === 'final') {
                 $sendJson('error', 'Modul yang sudah final tidak dapat menambah lampiran.', null, 400);
             }
@@ -2536,11 +2703,14 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
             $assertCanManageModul();
             $id = (int)($in['id'] ?? 0);
             $attId = trim((string)($in['attachment_id'] ?? ''));
-            $cur = $pdo->prepare("SELECT id, id_kelas_mata_pelajaran, meeting_status, file_lampiran, lampiran_json FROM modul_ajar WHERE id = ?");
+            $cur = $pdo->prepare("SELECT id, id_kelas_mata_pelajaran, status, meeting_status, file_lampiran, lampiran_json FROM modul_ajar WHERE id = ?");
             $cur->execute([$id]);
             $row = $cur->fetch(PDO::FETCH_ASSOC);
             if (!$row) $sendJson('error', 'Modul ajar tidak ditemukan.', null, 404);
             $assertKmpAccess($row['id_kelas_mata_pelajaran']);
+            if (($row['status'] ?? '') === 'Archived') {
+                $sendJson('error', 'Modul ajar ini telah diarsipkan oleh Administrator.', null, 403);
+            }
             if (($row['meeting_status'] ?? 'berjalan') === 'final') {
                 $sendJson('error', 'Lampiran pada modul final tidak dapat dihapus.', null, 400);
             }
@@ -2606,6 +2776,12 @@ include BASE_PATH . '/includes/sidebar.php';
                 <span class="curriculum-tab-label">Monitoring Modul Ajar</span>
                 <span class="curriculum-tab-counter" id="cntTabModul">0</span>
             </button>
+            <button type="button" class="curriculum-tab-btn" data-tab="arsip" role="tab" aria-selected="false">
+                <span class="curriculum-tab-step">3</span>
+                <iconify-icon icon="solar:archive-bold"></iconify-icon>
+                <span class="curriculum-tab-label">Arsip Modul Ajar</span>
+                <span class="curriculum-tab-counter" id="cntTabArsip">0</span>
+            </button>
             <?php else: ?>
             <button type="button" class="curriculum-tab-btn is-active" data-tab="modul" role="tab" aria-selected="true">
                 <span class="curriculum-tab-step">3</span>
@@ -2639,7 +2815,12 @@ include BASE_PATH . '/includes/sidebar.php';
                 <iconify-icon icon="solar:arrow-right-linear" class="ma-flow-arrow"></iconify-icon>
                 <button type="button" class="ma-flow-pill" id="flowStep3" onclick="MA.switchTab('modul')">
                     <iconify-icon icon="solar:eye-bold"></iconify-icon>
-                    <span>2. Monitoring, Unduh PDF &amp; Buka Kunci Final</span>
+                    <span>2. Monitoring, Unduh PDF &amp; Kontrol Status</span>
+                </button>
+                <iconify-icon icon="solar:arrow-right-linear" class="ma-flow-arrow"></iconify-icon>
+                <button type="button" class="ma-flow-pill" id="flowStep4" onclick="MA.switchTab('arsip')">
+                    <iconify-icon icon="solar:archive-bold"></iconify-icon>
+                    <span>3. Arsip Modul Ajar</span>
                 </button>
             </div>
             <button type="button" class="ilmuna-btn ilmuna-btn--gold ilmuna-btn--sm" onclick="MA.openCpModal()">
@@ -2750,9 +2931,8 @@ include BASE_PATH . '/includes/sidebar.php';
                             <select class="ilmuna-select" id="meetStatusFilter">
                                 <option value="">Semua Status</option>
                                 <option value="Draft">Draft</option>
-                                <option value="Published">Published (Aktif)</option>
+                                <option value="Published">Terbitkan (Published)</option>
                                 <option value="Final">Final (Terkunci)</option>
-                                <option value="Archived">Archived</option>
                             </select>
                             <select class="ilmuna-select" id="meetTahunFilter">
                                 <option value="">Semua Tahun</option>
@@ -2830,6 +3010,36 @@ include BASE_PATH . '/includes/sidebar.php';
 
             <div id="maCpContainer"></div>
         </section>
+
+        <!-- ==================================================================
+             TAB ARSIP MODUL AJAR (KHUSUS ADMIN — DI-HIDE DARI GURU)
+             ================================================================== -->
+        <?php if ($canManageCp): ?>
+        <section class="ma-tab-pane" id="paneArsip">
+            <div class="ilmuna-filter-box">
+                <div class="ilmuna-filter-row">
+                    <div class="ilmuna-search-wrap">
+                        <iconify-icon icon="solar:magnifer-bold"></iconify-icon>
+                        <input type="text" class="ilmuna-search-input" id="arsipSearchInput" placeholder="Cari judul modul ajar, mata pelajaran, kelas, atau nama guru...">
+                    </div>
+                    <div class="ilmuna-filter-selects">
+                        <select class="ilmuna-select" id="arsipKmpFilter">
+                            <option value="">Semua Kelas &amp; Mata Pelajaran</option>
+                        </select>
+                        <select class="ilmuna-select" id="arsipTahunFilter">
+                            <option value="">Semua Tahun Pelajaran</option>
+                        </select>
+                        <span class="ma-tag ma-tag--navy" style="padding:7px 12px;font-size:12px;">
+                            <iconify-icon icon="solar:archive-bold"></iconify-icon>
+                            <span>Khusus Admin (Tersembunyi di Guru)</span>
+                        </span>
+                    </div>
+                </div>
+            </div>
+
+            <div id="maArsipContainer"></div>
+        </section>
+        <?php endif; ?>
 
         <!-- ==================================================================
              TAB TUJUAN PEMBELAJARAN (TP), ATP & ITP (KHUSUS GURU)

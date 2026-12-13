@@ -512,6 +512,17 @@
 .ma-status-pill--published { background: #ECFDF5; color: #047857; border: 1px solid #A7F3D0; }
 .ma-status-pill--final { background: #EEF2FF; color: #4338CA; border: 1px solid #C7D2FE; }
 .ma-status-pill--archived { background: #F1F5F9; color: #475569; border: 1px solid #CBD5E1; }
+.ilmuna-btn--navy {
+    background: linear-gradient(135deg, #1D3B5E 0%, #152E4A 100%) !important;
+    color: #FFFFFF !important;
+    border: 1px solid #1D3B5E !important;
+    box-shadow: 0 4px 12px rgba(29, 59, 94, 0.22);
+}
+.ilmuna-btn--navy:hover {
+    background: linear-gradient(135deg, #16304E 0%, #0F233A 100%) !important;
+    transform: translateY(-1px);
+    box-shadow: 0 6px 16px rgba(29, 59, 94, 0.32);
+}
 
 .ma-meeting-title {
     font-family: 'Outfit', sans-serif;
@@ -557,6 +568,71 @@
 .ma-tag--teal { background: #ECFEFF; color: #0E7490; }
 .ma-tag--navy { background: #EFF6FF; color: #1E3A8A; }
 .ma-tag--gold { background: #FFFBEB; color: #B45309; }
+
+.ma-selected-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.ma-selected-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    border: 1px solid #E2E8F0;
+    background: #F8FAFC;
+}
+.ma-selected-card--model {
+    background: #F8FAFC;
+    border-color: rgba(29, 59, 94, 0.2);
+}
+.ma-selected-card--metode {
+    background: #F0FDFA;
+    border-color: rgba(13, 122, 135, 0.24);
+}
+.ma-selected-card__icon {
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    font-size: 16px;
+}
+.ma-selected-card--model .ma-selected-card__icon {
+    background: rgba(29, 59, 94, 0.1);
+    color: #1D3B5E;
+}
+.ma-selected-card--metode .ma-selected-card__icon {
+    background: rgba(13, 122, 135, 0.14);
+    color: #0D7A87;
+}
+.ma-selected-card__body {
+    min-width: 0;
+    flex: 1;
+}
+.ma-selected-card__title {
+    font-size: 13px;
+    font-weight: 800;
+    color: #0F1D2F;
+    line-height: 1.35;
+}
+.ma-selected-card__desc {
+    font-size: 11.8px;
+    color: #64748B;
+    margin-top: 2px;
+    line-height: 1.45;
+}
+.ma-selected-empty {
+    padding: 12px 14px;
+    border-radius: 12px;
+    border: 1px dashed #CBD5E1;
+    background: #F8FAFC;
+    font-size: 12.5px;
+    color: #64748B;
+}
 
 .ma-exec-mini {
     display: flex;
