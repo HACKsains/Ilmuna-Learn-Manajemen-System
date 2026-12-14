@@ -34,8 +34,70 @@ ilmuna_ensure_public_form_links($pdo);
 // AJAX API (?api=1)
 // ==============================================================================
 if (isset($_GET['api'])) {
-    header('Content-Type: application/json; charset=utf-8');
     $act = $_REQUEST['action'] ?? '';
+
+    // Endpoint QR Code SVG Offline (Pure Vector via includes/qrcode_engine.php)
+    if ($act === 'qr_svg') {
+        $type = trim((string)($_GET['form_type'] ?? ''));
+        if (!in_array($type, ['siswa_ortu', 'guru'], true)) {
+            http_response_code(400);
+            exit;
+        }
+        $st = $pdo->prepare("SELECT token_hash FROM public_form_links WHERE form_type = ? LIMIT 1");
+        $st->execute([$type]);
+        $hash = (string)$st->fetchColumn();
+        if ($hash === '') {
+            http_response_code(404);
+            exit;
+        }
+        $slug = ($type === 'guru') ? 'form-guru' : 'form-siswa';
+        $targetUrl = BASE_URL . '/' . $slug . '?h=' . $hash;
+        $sizePx = max(120, min(1024, (int)($_GET['size'] ?? 260)));
+
+        $svgOut = '';
+        if (file_exists(BASE_PATH . '/includes/qrcode_engine.php')) {
+            require_once BASE_PATH . '/includes/qrcode_engine.php';
+            if (class_exists('QRCode')) {
+                try {
+                    $qr = new QRCode($targetUrl, ['s' => 'qrm']);
+                    $ref = new ReflectionClass($qr);
+                    $method = $ref->getMethod('dispatch_encode');
+                    $method->setAccessible(true);
+                    $code = $method->invoke($qr, $targetUrl, ['s' => 'qrm']);
+                    if (!empty($code['b']) && is_array($code['b'])) {
+                        $matrix = $code['b'];
+                        $mSize = count($matrix);
+                        $margin = 2;
+                        $tot = $mSize + ($margin * 2);
+                        $path = '';
+                        for ($r = 0; $r < $mSize; $r++) {
+                            for ($c = 0; $c < $mSize; $c++) {
+                                if (!empty($matrix[$r][$c])) {
+                                    $x = $c + $margin;
+                                    $y = $r + $margin;
+                                    $path .= "M{$x} {$y}h1v1h-1z";
+                                }
+                            }
+                        }
+                        $svgOut = '<svg xmlns="http://www.w3.org/2000/svg" width="' . $sizePx . '" height="' . $sizePx . '" viewBox="0 0 ' . $tot . ' ' . $tot . '" shape-rendering="crispEdges">'
+                            . '<rect width="' . $tot . '" height="' . $tot . '" fill="#FFFFFF"/>'
+                            . '<path d="' . $path . '" fill="#1D3B5E"/>'
+                            . '</svg>';
+                    }
+                } catch (Throwable $eQr) {}
+            }
+        }
+
+        header('Content-Type: image/svg+xml; charset=utf-8');
+        header('Cache-Control: private, max-age=3600');
+        if (!empty($_GET['download'])) {
+            header('Content-Disposition: attachment; filename="qrcode-' . $slug . '.svg"');
+        }
+        echo $svgOut ?: '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160"></svg>';
+        exit;
+    }
+
+    header('Content-Type: application/json; charset=utf-8');
 
     try {
         if ($act === 'list') {
@@ -236,6 +298,51 @@ require_once __DIR__ . '/../../includes/sidebar.php';
     @keyframes pfSpin { to { transform: rotate(360deg); } }
     .pf-spin { animation: pfSpin 0.8s linear infinite; }
 
+    /* QR Code Inline Preview & Modal Showcase */
+    .pf-qr-strip {
+        display: flex; align-items: center; gap: 0.9rem;
+        padding: 0.7rem 0.85rem; border-radius: 12px;
+        background: linear-gradient(135deg, #F8FAFC 0%, #F0F9FF 100%);
+        border: 1px solid #E2E8F0;
+    }
+    .pf-qr-thumb {
+        width: 78px; height: 78px; border-radius: 10px; padding: 5px;
+        background: #FFFFFF; border: 1px solid #CBD5E1; flex-shrink: 0;
+        display: flex; align-items: center; justify-content: center;
+        cursor: pointer; transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+        box-shadow: 0 2px 8px rgba(29, 59, 94, 0.06);
+    }
+    .pf-qr-thumb:hover {
+        transform: scale(1.04);
+        border-color: #0D7A87;
+        box-shadow: 0 6px 16px rgba(13, 122, 135, 0.16);
+    }
+    .pf-qr-thumb img { width: 100%; height: 100%; display: block; object-fit: contain; }
+    .pf-qr-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.35rem; }
+    .pf-qr-label { font-size: 0.78rem; font-weight: 800; color: #1D3B5E; display: flex; align-items: center; gap: 0.35rem; }
+    .pf-qr-hint { font-size: 0.72rem; color: #64748B; line-height: 1.4; }
+    .pf-qr-btns { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.1rem; }
+    .pf-qr-stage {
+        display: flex; flex-direction: column; align-items: center; text-align: center;
+        padding: 1.25rem 1rem; border-radius: 18px;
+        background: linear-gradient(145deg, #F8FAFC 0%, #EFF6FF 100%);
+        border: 1px solid #E2E8F0;
+    }
+    .pf-qr-stage-frame {
+        width: 248px; height: 248px; padding: 14px; border-radius: 18px;
+        background: #FFFFFF; border: 2px solid rgba(13, 122, 135, 0.22);
+        box-shadow: 0 12px 30px -8px rgba(29, 59, 94, 0.16);
+        display: flex; align-items: center; justify-content: center;
+        margin-bottom: 0.9rem;
+    }
+    .pf-qr-stage-frame img { width: 100%; height: 100%; display: block; object-fit: contain; }
+    .pf-qr-stage-url {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 0.72rem; color: #334155; background: #FFFFFF;
+        border: 1px solid #CBD5E1; border-radius: 10px;
+        padding: 0.45rem 0.75rem; word-break: break-all; max-width: 100%;
+    }
+
     @media (max-width: 960px) {
         .pf-grid { grid-template-columns: 1fr; }
     }
@@ -337,9 +444,61 @@ require_once __DIR__ . '/../../includes/sidebar.php';
     </div>
 </div>
 
+<!-- Modal Pratinjau & Unduh QR Code Formulir Publik -->
+<div class="ilm-modal-backdrop" id="pfQrModal" role="dialog" aria-modal="true" aria-labelledby="pfQrModalTitle" aria-hidden="true" inert style="display: none;">
+    <div class="ilm-modal-dialog" style="max-width: 460px;">
+        <div class="ilm-modal-header">
+            <div class="ilm-modal-header__brand">
+                <div class="ilm-modal-header__icon">
+                    <iconify-icon icon="solar:qr-code-bold"></iconify-icon>
+                </div>
+                <div>
+                    <h3 class="ilm-modal-header__title" id="pfQrModalTitle">QR Code Formulir</h3>
+                    <p class="ilm-modal-header__subtitle" id="pfQrModalSub">Pindai dengan kamera HP untuk langsung membuka formulir</p>
+                </div>
+            </div>
+            <button type="button" class="ilm-modal-header__close" onclick="closeQrModal()" title="Tutup" aria-label="Tutup">
+                <iconify-icon icon="solar:close-circle-bold"></iconify-icon>
+            </button>
+        </div>
+
+        <div class="ilm-modal-body">
+            <div class="pf-qr-stage">
+                <div class="pf-qr-stage-frame">
+                    <img id="pfQrModalImg" src="" alt="QR Code Formulir Publik">
+                </div>
+                <div class="pf-qr-stage-url" id="pfQrModalUrl"></div>
+            </div>
+        </div>
+
+        <div class="ilm-modal-footer">
+            <button type="button" class="ilm-modal-btn ilm-modal-btn--ghost" onclick="closeQrModal()">
+                <iconify-icon icon="solar:close-circle-bold" width="17"></iconify-icon>
+                <span>Tutup</span>
+            </button>
+            <button type="button" class="ilm-modal-btn ilm-modal-btn--ghost" id="btnQrDownloadSvg" onclick="downloadQrSvg(activeQrFormType)">
+                <iconify-icon icon="solar:code-file-bold" width="17"></iconify-icon>
+                <span>SVG</span>
+            </button>
+            <button type="button" class="ilm-modal-btn ilm-modal-btn--primary" id="btnQrDownloadPng" onclick="downloadQrPng(activeQrFormType)">
+                <iconify-icon icon="solar:download-minimalistic-bold" width="17"></iconify-icon>
+                <span>Unduh PNG</span>
+            </button>
+        </div>
+    </div>
+</div>
+
 <script>
 const PF_API = <?= json_encode(BASE_URL . '/dashboard/admin/public-forms?api=1') ?>;
 let pfRows = [];
+let activeQrFormType = '';
+
+function getQrSvgUrl(formType, tokenHash, size = 260, download = false) {
+    return PF_API + '&action=qr_svg&form_type=' + encodeURIComponent(formType)
+        + '&size=' + encodeURIComponent(size)
+        + '&v=' + encodeURIComponent(tokenHash || '')
+        + (download ? '&download=1' : '');
+}
 
 function escHtml(s) {
     return String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
@@ -424,6 +583,33 @@ function renderPublicForms() {
                         <iconify-icon icon="solar:copy-bold" width="14"></iconify-icon>
                         Salin
                     </button>
+                </div>
+
+                <div class="pf-qr-strip">
+                    <div class="pf-qr-thumb" title="Klik untuk memperbesar QR Code" onclick="openQrModal('${r.form_type}')">
+                        <img src="${escHtml(getQrSvgUrl(r.form_type, r.token_hash, 180, false))}" alt="QR Code ${escHtml(r.title)}" loading="lazy">
+                    </div>
+                    <div class="pf-qr-info">
+                        <div class="pf-qr-label">
+                            <iconify-icon icon="solar:qr-code-bold" width="15" style="color:#0D7A87;"></iconify-icon>
+                            <span>QR Code Akses Cepat</span>
+                        </div>
+                        <div class="pf-qr-hint">Scan kamera HP untuk langsung membuka tautan formulir. Otomatis diperbarui jika token hash diacak ulang.</div>
+                        <div class="pf-qr-btns">
+                            <button type="button" class="pf-btn" style="padding:0.3rem 0.6rem;font-size:0.72rem;" onclick="openQrModal('${r.form_type}')">
+                                <iconify-icon icon="solar:maximize-square-bold" width="14"></iconify-icon>
+                                Perbesar QR
+                            </button>
+                            <button type="button" class="pf-btn" style="padding:0.3rem 0.6rem;font-size:0.72rem;" onclick="downloadQrPng('${r.form_type}')">
+                                <iconify-icon icon="solar:download-minimalistic-bold" width="14"></iconify-icon>
+                                Unduh PNG
+                            </button>
+                            <button type="button" class="pf-btn" style="padding:0.3rem 0.6rem;font-size:0.72rem;" onclick="downloadQrSvg('${r.form_type}')">
+                                <iconify-icon icon="solar:code-file-bold" width="14"></iconify-icon>
+                                SVG
+                            </button>
+                        </div>
+                    </div>
                 </div>
 
                 <div class="pf-actions">
@@ -603,6 +789,139 @@ async function saveFormMeta(e) {
     } finally {
         btn.disabled = false;
         btn.innerHTML = origHtml;
+    }
+}
+
+function openQrModal(formType) {
+    const row = pfRows.find(x => x.form_type === formType);
+    if (!row) return;
+    activeQrFormType = row.form_type;
+    const isGuru = row.form_type === 'guru';
+    const titleEl = document.getElementById('pfQrModalTitle');
+    const subEl = document.getElementById('pfQrModalSub');
+    const imgEl = document.getElementById('pfQrModalImg');
+    const urlEl = document.getElementById('pfQrModalUrl');
+
+    if (titleEl) titleEl.textContent = row.title || (isGuru ? 'QR Formulir Guru' : 'QR Formulir Siswa & Orang Tua');
+    if (subEl) subEl.textContent = 'Pindai dengan kamera HP untuk langsung membuka formulir';
+    if (imgEl) imgEl.src = getQrSvgUrl(row.form_type, row.token_hash, 360, false);
+    if (urlEl) urlEl.textContent = row.public_url || '';
+
+    if (typeof openIlmunaModal === 'function') openIlmunaModal('pfQrModal');
+}
+
+function closeQrModal() {
+    if (typeof closeIlmunaModal === 'function') closeIlmunaModal('pfQrModal');
+}
+
+function downloadQrSvg(formType) {
+    const row = pfRows.find(x => x.form_type === formType);
+    if (!row) return;
+    const url = getQrSvgUrl(row.form_type, row.token_hash, 600, true);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'qrcode-' + (row.form_type === 'guru' ? 'form-guru' : 'form-siswa') + '.svg';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    pfToast('success', 'QR Code SVG Diunduh', 'File vektor QR Code berhasil diunduh.');
+}
+
+async function downloadQrPng(formType) {
+    const row = pfRows.find(x => x.form_type === formType);
+    if (!row) return;
+    try {
+        const svgUrl = getQrSvgUrl(row.form_type, row.token_hash, 720, false);
+        const res = await fetch(svgUrl, { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+        const svgText = await res.text();
+        const svgBlob = new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' });
+        const blobUrl = URL.createObjectURL(svgBlob);
+
+        await new Promise((resolve, reject) => {
+            const img = new Image();
+            img.onload = function () {
+                try {
+                    const W = 900;
+                    const H = 1080;
+                    const canvas = document.createElement('canvas');
+                    canvas.width = W;
+                    canvas.height = H;
+                    const ctx = canvas.getContext('2d');
+
+                    // Background putih bersih
+                    ctx.fillStyle = '#FFFFFF';
+                    ctx.fillRect(0, 0, W, H);
+
+                    // Header bar gradasi Navy -> Teal
+                    const grad = ctx.createLinearGradient(0, 0, W, 0);
+                    grad.addColorStop(0, '#1D3B5E');
+                    grad.addColorStop(0.55, '#0D7A87');
+                    grad.addColorStop(1, '#52B2DC');
+                    ctx.fillStyle = grad;
+                    ctx.fillRect(0, 0, W, 150);
+
+                    // Judul di header
+                    ctx.fillStyle = '#FFFFFF';
+                    ctx.textAlign = 'center';
+                    ctx.font = '700 22px "Plus Jakarta Sans", Arial, sans-serif';
+                    ctx.fillText('ILMUNA LEARN · FORMULIR PUBLIK', W / 2, 56);
+
+                    ctx.font = '800 30px "Outfit", Arial, sans-serif';
+                    const titleText = String(row.title || 'Formulir Publik');
+                    const clippedTitle = titleText.length > 44 ? titleText.slice(0, 43) + '…' : titleText;
+                    ctx.fillText(clippedTitle, W / 2, 108);
+
+                    // Bingkai QR Code
+                    const qrSize = 640;
+                    const qrX = (W - qrSize) / 2;
+                    const qrY = 195;
+                    ctx.strokeStyle = '#CBD5E1';
+                    ctx.lineWidth = 3;
+                    ctx.strokeRect(qrX - 18, qrY - 18, qrSize + 36, qrSize + 36);
+                    ctx.drawImage(img, qrX, qrY, qrSize, qrSize);
+
+                    // Keterangan scan & URL
+                    ctx.fillStyle = '#1D3B5E';
+                    ctx.font = '700 24px "Plus Jakarta Sans", Arial, sans-serif';
+                    ctx.fillText('Pindai QR Code dengan kamera HP untuk mengisi formulir', W / 2, 915);
+
+                    ctx.fillStyle = '#64748B';
+                    ctx.font = '600 17px Consolas, monospace';
+                    const shortUrl = String(row.public_url || '');
+                    ctx.fillText(shortUrl.length > 68 ? shortUrl.slice(0, 67) + '…' : shortUrl, W / 2, 965);
+
+                    // Garis aksen bawah
+                    ctx.fillStyle = grad;
+                    ctx.fillRect(0, H - 14, W, 14);
+
+                    canvas.toBlob(function (pngBlob) {
+                        if (!pngBlob) { reject(new Error('Gagal membuat PNG')); return; }
+                        const dlUrl = URL.createObjectURL(pngBlob);
+                        const a = document.createElement('a');
+                        a.href = dlUrl;
+                        a.download = 'qrcode-' + (row.form_type === 'guru' ? 'form-guru' : 'form-siswa') + '.png';
+                        document.body.appendChild(a);
+                        a.click();
+                        a.remove();
+                        setTimeout(() => URL.revokeObjectURL(dlUrl), 1500);
+                        resolve();
+                    }, 'image/png');
+                } catch (errCanvas) {
+                    reject(errCanvas);
+                } finally {
+                    URL.revokeObjectURL(blobUrl);
+                }
+            };
+            img.onerror = function () {
+                URL.revokeObjectURL(blobUrl);
+                reject(new Error('Gagal memuat gambar QR Code.'));
+            };
+            img.src = blobUrl;
+        });
+
+        pfToast('success', 'QR Code PNG Diunduh', 'Poster QR Code siap dibagikan ke WhatsApp atau dicetak.');
+    } catch (err) {
+        pfToast('error', 'Gagal Mengunduh PNG', err.message || 'Terjadi kesalahan saat merender PNG.');
     }
 }
 
