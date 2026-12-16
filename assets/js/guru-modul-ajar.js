@@ -101,8 +101,23 @@
     async function parseJsonSafe(res) {
         const txt = await res.text();
         const trimmed = (txt || '').trim();
+        if (res.status === 401) {
+            try {
+                const j401 = JSON.parse(trimmed);
+                throw new Error(j401.message || 'Sesi login berakhir. Silakan muat ulang halaman.');
+            } catch (e401) {
+                throw new Error('Sesi login berakhir. Silakan muat ulang halaman dan login kembali.');
+            }
+        }
         if (!trimmed || trimmed.charAt(0) === '<') {
-            throw new Error('Sesi login berakhir atau respons server bukan JSON. Silakan muat ulang halaman.');
+            if (res.status === 502 || res.status === 503 || res.status === 504) {
+                const e503 = new Error('Server sedang sibuk (HTTP ' + res.status + '). Mencoba ulang...');
+                e503.retryable = true;
+                throw e503;
+            }
+            const errHtml = new Error('Respons server bukan JSON (HTTP ' + res.status + '). Silakan muat ulang halaman.');
+            if (res.status >= 500) errHtml.retryable = true;
+            throw errHtml;
         }
         try {
             return JSON.parse(trimmed);
@@ -125,10 +140,10 @@
             }
             return json;
         } catch (err) {
-            // Auto-retry 1x khusus gangguan jaringan / timeout sementara (bukan error validasi bisnis)
-            const isNetErr = err && (err.name === 'TypeError' || /network|failed to fetch|timed? ?out|load failed/i.test(String(err.message || '')));
+            // Auto-retry 1x khusus gangguan jaringan / timeout / 502-504 sementara
+            const isNetErr = err && (err.retryable || err.name === 'TypeError' || /network|failed to fetch|timed? ?out|load failed|HTTP 50[234]/i.test(String(err.message || '')));
             if (isNetErr && retry < 1) {
-                await new Promise(function (resolve) { setTimeout(resolve, 550); });
+                await new Promise(function (resolve) { setTimeout(resolve, 650); });
                 return apiGet(action, params, retry + 1);
             }
             throw err;

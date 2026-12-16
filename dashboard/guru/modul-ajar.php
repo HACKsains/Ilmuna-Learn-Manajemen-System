@@ -16,9 +16,17 @@
 
 date_default_timezone_set('Asia/Jakarta');
 
+$isApiReq = (isset($_GET['api']) && $_GET['api'] == '1');
+if ($isApiReq) {
+    @ini_set('display_errors', '0');
+    if (ob_get_level() === 0) {
+        ob_start();
+    }
+}
+
 if (
-    ((isset($_GET['api']) && $_GET['api'] == '1')
-        || (isset($_GET['action']) && in_array($_GET['action'], ['print_modul', 'download_modul_pdf', 'print_laporan', 'download_laporan_pdf'], true)))
+    ($isApiReq
+        || (isset($_GET['action']) && in_array($_GET['action'], ['print_modul', 'download_modul_pdf', 'print_laporan', 'download_laporan_pdf', 'print_bab', 'download_bab_pdf', 'print_atp', 'download_atp_pdf'], true)))
     && !defined('ILMUNA_SKIP_GD_WAF_INTERSTITIAL')
 ) {
     define('ILMUNA_SKIP_GD_WAF_INTERSTITIAL', true);
@@ -35,6 +43,21 @@ require_once __DIR__ . '/../../includes/mapel-sync-helper.php';
 require_once __DIR__ . '/../../includes/pedagogical-catalog-seeder.php';
 require_once __DIR__ . '/../../includes/pedagogy-merger.php';
 require_once __DIR__ . '/../../includes/academic-sync-engine.php';
+
+if ($isApiReq && (!isLoggedIn() || (!hasRole('guru') && !hasRole('admin')))) {
+    while (ob_get_level() > 0) {
+        @ob_end_clean();
+    }
+    header('Content-Type: application/json; charset=utf-8');
+    http_response_code(401);
+    echo json_encode([
+        'status'  => 'error',
+        'code'    => 'session_expired',
+        'message' => 'Sesi login Anda telah berakhir atau belum terautentikasi. Silakan muat ulang halaman dan login kembali.',
+        'data'    => null,
+    ], JSON_UNESCAPED_UNICODE);
+    exit;
+}
 
 requireRole(['guru', 'admin']);
 
@@ -91,6 +114,12 @@ function ensureModulAjarSchema($pdo) {
     static $done = false;
     if ($done) return;
     $done = true;
+
+    // Hindari DDL (SHOW COLUMNS / CREATE TABLE / UPDATE) berulang di setiap request AJAX
+    $flagFile = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'ilmuna_ma_schema_v6_' . md5(__FILE__ . (defined('DB_NAME') ? DB_NAME : '')) . '.flag';
+    if (is_file($flagFile) && (time() - (int)@filemtime($flagFile)) < 86400) {
+        return;
+    }
 
     try {
         $cols = $pdo->query("SHOW COLUMNS FROM modul_ajar")->fetchAll(PDO::FETCH_COLUMN);
@@ -238,6 +267,7 @@ function ensureModulAjarSchema($pdo) {
                   AND (t.id_bab IS NOT NULL OR (t.materi_pokok IS NOT NULL AND TRIM(t.materi_pokok) != ''))
             ");
         } catch (Exception $eSyncMa) {}
+        @file_put_contents($flagFile, date('c'));
     } catch (Exception $e) {}
 }
 
@@ -1162,6 +1192,12 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
     if (!$action && !empty($in['action'])) $action = $in['action'];
 
     $sendJson = function ($status, $message, $data = null, $httpCode = 200) {
+        while (ob_get_level() > 0) {
+            @ob_end_clean();
+        }
+        if (!headers_sent()) {
+            header('Content-Type: application/json; charset=utf-8');
+        }
         http_response_code($httpCode);
         echo json_encode([
             'status'  => $status,
