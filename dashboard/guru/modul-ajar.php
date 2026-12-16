@@ -2521,7 +2521,7 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
 
             // Ambil semua Bab yang digunakan pada TP di KMP/mapel ini
             $babStmt = $pdo->prepare("
-                SELECT b.id, b.nomor_bab, b.nama_bab, b.atp_semester, b.atp_pekan, b.atp_kata_kunci,
+                SELECT b.id, b.id_kelas_mata_pelajaran, b.nomor_bab, b.nama_bab, b.atp_semester, b.atp_pekan, b.atp_kata_kunci,
                        b.atp_alur_cp, b.atp_profil_pancasila, b.atp_glosarium,
                        e.nama_elemen, c.cp AS cp_default,
                        COUNT(t.id) AS tp_count,
