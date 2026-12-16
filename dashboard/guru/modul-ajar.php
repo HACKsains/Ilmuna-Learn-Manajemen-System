@@ -33,6 +33,7 @@ require_once __DIR__ . '/../../auth.php';
 require_once __DIR__ . '/../../database.php';
 require_once __DIR__ . '/../../includes/mapel-sync-helper.php';
 require_once __DIR__ . '/../../includes/pedagogical-catalog-seeder.php';
+require_once __DIR__ . '/../../includes/pedagogy-merger.php';
 require_once __DIR__ . '/../../includes/academic-sync-engine.php';
 
 requireRole(['guru', 'admin']);
@@ -675,11 +676,14 @@ function enrichModulRowsWithBabAndPedagogy($pdo, array &$modulList) {
         } catch (Exception $eBabQ) {}
     }
     $modelMap = [];
+    $modelRowMap = [];
     $sintaksByModel = [];
     if (!empty($allModelIds)) {
         $in = implode(',', array_keys($allModelIds));
-        foreach ($pdo->query("SELECT id, nama_model FROM model_pembelajaran WHERE id IN ($in)")->fetchAll(PDO::FETCH_ASSOC) as $r) {
-            $modelMap[(int)$r['id']] = $r['nama_model'];
+        foreach ($pdo->query("SELECT id, nama_model, sintaks FROM model_pembelajaran WHERE id IN ($in)")->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $mid = (int)$r['id'];
+            $modelMap[$mid] = $r['nama_model'];
+            $modelRowMap[$mid] = $r;
         }
         $seenSt = [];
         foreach ($pdo->query("SELECT id_model_pembelajaran, tahap_ke, nama_fase, aktivitas_guru, aktivitas_siswa FROM sintaks_model_pembelajaran WHERE id_model_pembelajaran IN ($in) ORDER BY id_model_pembelajaran ASC, tahap_ke ASC, id ASC")->fetchAll(PDO::FETCH_ASSOC) as $sr) {
@@ -691,28 +695,46 @@ function enrichModulRowsWithBabAndPedagogy($pdo, array &$modulList) {
         }
     }
     $metodeMap = [];
+    $metodeRowMap = [];
     if (!empty($allMetodeIds)) {
         $in = implode(',', array_keys($allMetodeIds));
-        foreach ($pdo->query("SELECT id, nama_metode FROM metode_pembelajaran WHERE id IN ($in)")->fetchAll(PDO::FETCH_ASSOC) as $r) {
-            $metodeMap[(int)$r['id']] = $r['nama_metode'];
+        foreach ($pdo->query("SELECT id, nama_metode, deskripsi, langkah_langkah, rekomendasi_penerapan FROM metode_pembelajaran WHERE id IN ($in)")->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $mtid = (int)$r['id'];
+            $metodeMap[$mtid] = $r['nama_metode'];
+            $metodeRowMap[$mtid] = $r;
         }
     }
 
     foreach ($modulList as &$m) {
         $mNames = [];
-        $sSteps = [];
+        $modelsPayload = [];
         foreach (($m['model_ids'] ?? []) as $mid) {
             $mid = (int)$mid;
-            if (isset($modelMap[$mid])) $mNames[] = $modelMap[$mid];
-            if (!empty($sintaksByModel[$mid])) {
-                foreach ($sintaksByModel[$mid] as $st) $sSteps[] = $st;
+            if (isset($modelMap[$mid])) {
+                $mNames[] = $modelMap[$mid];
+                $modelsPayload[] = [
+                    'id'            => $mid,
+                    'nama_model'    => $modelMap[$mid],
+                    'sintaks'       => $modelRowMap[$mid]['sintaks'] ?? '',
+                    'sintaks_steps' => $sintaksByModel[$mid] ?? [],
+                ];
             }
         }
         $mtNames = [];
+        $metodesPayload = [];
         foreach (($m['metode_ids'] ?? []) as $mtid) {
             $mtid = (int)$mtid;
-            if (isset($metodeMap[$mtid])) $mtNames[] = $metodeMap[$mtid];
+            if (isset($metodeMap[$mtid])) {
+                $mtNames[] = $metodeMap[$mtid];
+                $metodesPayload[] = $metodeRowMap[$mtid];
+            }
         }
+        // Otomatis melebur (merge) seluruh Model & Metode terpilih menjadi 1 sintaks terpadu via includes/pedagogy-merger.php
+        $mergedPed = function_exists('ilmuna_merge_pedagogy_sintaks')
+            ? ilmuna_merge_pedagogy_sintaks($modelsPayload, $metodesPayload)
+            : ['sintaks_steps' => [], 'merged_title' => ''];
+        $sSteps = $mergedPed['sintaks_steps'] ?? [];
+        $m['merged_pedagogy_title'] = $mergedPed['merged_title'] ?? '';
 
         $pCpId = !empty($m['cp_ids']) ? (int)$m['cp_ids'][0] : 0;
         $pTpId = !empty($m['tp_ids']) ? (int)$m['tp_ids'][0] : 0;
@@ -1078,46 +1100,15 @@ if (isset($_GET['action']) && in_array($_GET['action'], ['print_modul', 'downloa
     }
 
     $modul = normalizeModulRow($pdo, $rawModul);
+    $singleArr = [$modul];
+    enrichModulRowsWithBabAndPedagogy($pdo, $singleArr);
+    $modul = $singleArr[0];
 
-    $cpRows = [];
-    if (!empty($modul['cp_ids'])) {
-        $in = implode(',', array_fill(0, count($modul['cp_ids']), '?'));
-        $s = $pdo->prepare("SELECT c.id, c.cp, e.nama_elemen, e.fase FROM cp c LEFT JOIN elemen e ON c.id_elemen = e.id WHERE c.id IN ($in)");
-        $s->execute($modul['cp_ids']);
-        $cpRows = $s->fetchAll(PDO::FETCH_ASSOC);
-    }
-    $tpRows = [];
-    if (!empty($modul['tp_ids'])) {
-        $in = implode(',', array_fill(0, count($modul['tp_ids']), '?'));
-        $s = $pdo->prepare("SELECT id, kode_tp, tp, materi_pokok, alokasi_jam FROM tp WHERE id IN ($in)");
-        $s->execute($modul['tp_ids']);
-        $tpRows = $s->fetchAll(PDO::FETCH_ASSOC);
-    }
-    $modelNames = [];
-    $sintaksList = [];
-    if (!empty($modul['model_ids'])) {
-        $in = implode(',', array_fill(0, count($modul['model_ids']), '?'));
-        $s = $pdo->prepare("SELECT nama_model FROM model_pembelajaran WHERE id IN ($in)");
-        $s->execute($modul['model_ids']);
-        $modelNames = $s->fetchAll(PDO::FETCH_COLUMN);
-
-        $sSt = $pdo->prepare("SELECT id_model_pembelajaran, tahap_ke, nama_fase, aktivitas_guru, aktivitas_siswa FROM sintaks_model_pembelajaran WHERE id_model_pembelajaran IN ($in) ORDER BY id_model_pembelajaran ASC, tahap_ke ASC, id ASC");
-        $sSt->execute($modul['model_ids']);
-        $seenSt = [];
-        foreach ($sSt->fetchAll(PDO::FETCH_ASSOC) as $sr) {
-            $dk = (int)$sr['id_model_pembelajaran'] . ':' . (int)$sr['tahap_ke'];
-            if (isset($seenSt[$dk])) continue;
-            $seenSt[$dk] = true;
-            $sintaksList[] = $sr;
-        }
-    }
-    $metodeNames = [];
-    if (!empty($modul['metode_ids'])) {
-        $in = implode(',', array_fill(0, count($modul['metode_ids']), '?'));
-        $s = $pdo->prepare("SELECT nama_metode FROM metode_pembelajaran WHERE id IN ($in)");
-        $s->execute($modul['metode_ids']);
-        $metodeNames = $s->fetchAll(PDO::FETCH_COLUMN);
-    }
+    $cpRows = $modul['cp_rows_resolved'] ?? [];
+    $tpRows = $modul['tp_rows_resolved'] ?? [];
+    $modelNames = $modul['model_names'] ?? [];
+    $sintaksList = $modul['sintaks_list'] ?? [];
+    $metodeNames = $modul['metode_names'] ?? [];
 
     $guruNama = ($rawModul['nama_guru_pengampu'] && $rawModul['nama_guru_pengampu'] !== 'Dewan Guru')
         ? $rawModul['nama_guru_pengampu'] : $namaGuruLogged;
@@ -2596,6 +2587,57 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
                 throw $eTx;
             }
             $sendJson('success', 'Pengaturan khusus ATP berhasil disimpan (terpisah dari Modul Ajar).');
+        }
+
+        /* ----------------------------------------------------------------------
+         * 5C. AUTO-MERGE MODEL + METODE PEMBELAJARAN VIA includes/pedagogy-merger.php
+         * ---------------------------------------------------------------------- */
+        if ($action === 'merge_pedagogy') {
+            $modelIds = parseJsonIdArray($in['model_ids'] ?? []);
+            $metodeIds = parseJsonIdArray($in['metode_ids'] ?? []);
+
+            $modelsPayload = [];
+            if (!empty($modelIds)) {
+                $inM = implode(',', array_map('intval', $modelIds));
+                $mRows = [];
+                foreach ($pdo->query("SELECT id, nama_model, sintaks FROM model_pembelajaran WHERE id IN ($inM)")->fetchAll(PDO::FETCH_ASSOC) as $mr) {
+                    $mRows[(int)$mr['id']] = $mr;
+                }
+                $stByM = [];
+                $seenSt = [];
+                foreach ($pdo->query("SELECT id_model_pembelajaran, tahap_ke, nama_fase, aktivitas_guru, aktivitas_siswa FROM sintaks_model_pembelajaran WHERE id_model_pembelajaran IN ($inM) ORDER BY id_model_pembelajaran ASC, tahap_ke ASC, id ASC")->fetchAll(PDO::FETCH_ASSOC) as $sr) {
+                    $mk = (int)$sr['id_model_pembelajaran'];
+                    $dk = $mk . ':' . (int)$sr['tahap_ke'];
+                    if (isset($seenSt[$dk])) continue;
+                    $seenSt[$dk] = true;
+                    $stByM[$mk][] = $sr;
+                }
+                foreach ($modelIds as $mid) {
+                    if (isset($mRows[$mid])) {
+                        $modelsPayload[] = [
+                            'id'            => $mid,
+                            'nama_model'    => $mRows[$mid]['nama_model'],
+                            'sintaks'       => $mRows[$mid]['sintaks'] ?? '',
+                            'sintaks_steps' => $stByM[$mid] ?? [],
+                        ];
+                    }
+                }
+            }
+
+            $metodesPayload = [];
+            if (!empty($metodeIds)) {
+                $inMt = implode(',', array_map('intval', $metodeIds));
+                $mtRows = [];
+                foreach ($pdo->query("SELECT id, nama_metode, deskripsi, langkah_langkah, rekomendasi_penerapan FROM metode_pembelajaran WHERE id IN ($inMt)")->fetchAll(PDO::FETCH_ASSOC) as $mtr) {
+                    $mtRows[(int)$mtr['id']] = $mtr;
+                }
+                foreach ($metodeIds as $mtid) {
+                    if (isset($mtRows[$mtid])) $metodesPayload[] = $mtRows[$mtid];
+                }
+            }
+
+            $merged = ilmuna_merge_pedagogy_sintaks($modelsPayload, $metodesPayload);
+            $sendJson('success', 'Sintaks model & metode berhasil dilebur menjadi 1 alur terpadu.', $merged);
         }
 
         /* ----------------------------------------------------------------------
