@@ -115,7 +115,15 @@
                 e503.retryable = true;
                 throw e503;
             }
-            const errHtml = new Error('Respons server bukan JSON (HTTP ' + res.status + '). Silakan muat ulang halaman.');
+            const titleMatch = trimmed.match(/<title[^>]*>([^<]+)<\/title>/i);
+            const htmlHint = titleMatch ? titleMatch[1].trim() : '';
+            console.warn('[ModulAjar API] Non-JSON response:', res.status, res.url, htmlHint || trimmed.slice(0, 180));
+            if (/guardian\s*dome|verifikasi|checking|challenge/i.test(trimmed)) {
+                const eWaf = new Error('Permintaan terhadang verifikasi keamanan sementara. Silakan muat ulang halaman.');
+                eWaf.retryable = true;
+                throw eWaf;
+            }
+            const errHtml = new Error('Respons server bukan JSON (HTTP ' + res.status + (htmlHint ? ' — ' + htmlHint : '') + '). Silakan muat ulang halaman.');
             if (res.status >= 500) errHtml.retryable = true;
             throw errHtml;
         }

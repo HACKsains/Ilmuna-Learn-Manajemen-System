@@ -39,8 +39,9 @@
    php_flag zlib.output_compression Off
 </IfModule>
 
-# Lewati scan pre-flight Guardian Dome pada handshake SSO callback, SLO webhook, logout & API sinkronisasi SIAKAD
-<FilesMatch "^(sso-callback|sso-logout-webhook|logout|siakad-sync)\.php$">
+# Lewati scan pre-flight Guardian Dome pada handshake SSO callback, SLO webhook, logout, API sinkronisasi SIAKAD & SPA Modul Ajar/Prota-Prosem
+# (Halaman non-API tetap terlindungi oleh Guardian Dome melalui config.php, sedangkan ?api=1 & PDF melewati interstitial HTML)
+<FilesMatch "^(sso-callback|sso-logout-webhook|logout|siakad-sync|modul-ajar|prota-prosem)\.php$">
    <IfModule lsapi_module>
       php_value auto_prepend_file none
    </IfModule>
