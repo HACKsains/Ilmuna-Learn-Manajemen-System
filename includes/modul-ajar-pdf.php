@@ -415,6 +415,32 @@ function ilmuna_ma_pdf_base_css() {
         .stempel-img { position: absolute; left: 22%; top: -6px; width: 72px; opacity: 0.82; pointer-events: none; }
         .ttd-img { position: absolute; left: 36%; top: 2px; height: 50px; pointer-events: none; }
         .doc-footer-note { margin-top: 14px; padding-top: 6px; border-top: 1px solid #E2E8F0; display: flex; justify-content: space-between; font-size: 7.5pt; color: #64748B; }
+
+        /* Tambahan khusus Modul Ajar Per Bab (Desain Lumina tetap sama) */
+        .bab-meet-head {
+            margin: 13px 0 6px; padding: 7px 11px; border-radius: 6px;
+            background: linear-gradient(90deg, #1D3B5E 0%, #0D7A87 100%);
+            color: #FFFFFF; page-break-after: avoid;
+        }
+        .bab-meet-head-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+        .bab-meet-head-title { font-size: 9.8pt; font-weight: 800; letter-spacing: 0.2px; }
+        .bab-meet-head-alok { font-size: 8pt; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: rgba(255,255,255,0.18); border: 1px solid rgba(255,255,255,0.3); white-space: nowrap; }
+        .bab-meet-head-sub { font-size: 8pt; color: #E0F2FE; margin-top: 2px; }
+        .bab-pedag-box {
+            margin: 0 0 7px; padding: 7px 10px; border-radius: 6px;
+            background: #F8FAFC; border: 1px solid #CBD5E1; border-left: 3.5px solid #0D7A87;
+            font-size: 8.5pt; line-height: 1.48;
+        }
+        .bab-pedag-row { margin-bottom: 3px; }
+        .bab-pedag-row:last-child { margin-bottom: 0; }
+        .bab-pedag-k { font-weight: 700; color: #1D3B5E; }
+        .bab-sintaks-list { margin: 4px 0 0 0; padding-left: 16px; }
+        .bab-sintaks-list li { margin-bottom: 2px; }
+        .bab-tp-group { margin-bottom: 7px; padding-bottom: 6px; border-bottom: 1px dashed #E2E8F0; }
+        .bab-tp-group:last-child { margin-bottom: 0; padding-bottom: 0; border-bottom: none; }
+        .bab-tp-head { font-weight: 800; color: #1D3B5E; font-size: 8.8pt; margin-bottom: 3px; }
+        .bab-bullet-list { margin: 2px 0 0 0; padding-left: 16px; }
+        .bab-bullet-list li { margin-bottom: 2px; }
     ';
 }
 
@@ -427,6 +453,7 @@ function ilmuna_render_modul_ajar_pdf_html(array $data) {
     $tpRows      = $data['tp_rows'] ?? [];
     $modelNames  = $data['model_names'] ?? [];
     $metodeNames = $data['metode_names'] ?? [];
+    $sintaksList = $data['sintaks_list'] ?? [];
     $meta        = ilmuna_ma_extract_school_meta($data);
 
     $jamMulaiClean   = trim((string)($modul['jam_mulai'] ?? ''));
@@ -564,6 +591,17 @@ function ilmuna_render_modul_ajar_pdf_html(array $data) {
     <?php endif; ?>
 
     <div class="sec-head"><span class="sec-num">III</span><span>Skenario Kegiatan Pembelajaran</span></div>
+    <?php if (!empty($sintaksList)): ?>
+    <div class="bab-pedag-box">
+        <div class="bab-pedag-row"><span class="bab-pedag-k">Model &amp; Metode:</span> <?= htmlspecialchars(!empty($modelNames) ? implode(', ', $modelNames) : '-', ENT_QUOTES, 'UTF-8') ?> &bull; <?= htmlspecialchars(!empty($metodeNames) ? implode(', ', $metodeNames) : '-', ENT_QUOTES, 'UTF-8') ?></div>
+        <div class="bab-pedag-row"><span class="bab-pedag-k">Sintaks Model Pembelajaran:</span></div>
+        <ol class="bab-sintaks-list">
+            <?php foreach ($sintaksList as $st): ?>
+                <li><strong><?= htmlspecialchars((string)($st['nama_fase'] ?? 'Tahap'), ENT_QUOTES, 'UTF-8') ?></strong><?php if (!empty($st['aktivitas_guru'])): ?>: <?= htmlspecialchars((string)$st['aktivitas_guru'], ENT_QUOTES, 'UTF-8') ?><?php endif; ?></li>
+            <?php endforeach; ?>
+        </ol>
+    </div>
+    <?php endif; ?>
     <table class="grid">
         <colgroup>
             <col style="width:20%;">
@@ -822,6 +860,693 @@ function ilmuna_render_laporan_modul_pdf_html(array $data) {
 }
 
 /**
+ * 11B. RENDER HTML DOKUMEN MODUL AJAR DEEP LEARNING PER BAB (GABUNGAN SEMUA PERTEMUAN DALAM 1 BAB)
+ *      Format mengikuti struktur Modul Ajar Deep Learning per Bab (A-D Identitas/Kesiapan/Karakteristik/Dimensi,
+ *      Desain Pembelajaran CP/TP per Pertemuan/Topik/Kerangka, Langkah Pembelajaran per Pertemuan beserta Model,
+ *      Metode & Sintaks masing-masing, Asesmen Diagnostik/Formatif/Sumatif, LKPD & Lampiran QR)
+ *      dengan tetap mempertahankan desain visual Lumina resmi.
+ */
+function ilmuna_render_modul_ajar_bab_pdf_html(array $data) {
+    $babTitle   = trim((string)($data['bab_title'] ?? 'Bab 1'));
+    $kmpInfo    = $data['kmp_info'] ?? [];
+    $meetings   = $data['meetings'] ?? [];
+    $allCpRows  = $data['all_cp_rows'] ?? [];
+    $meta       = ilmuna_ma_extract_school_meta($data);
+
+    $totalPertemuan = count($meetings);
+    $totalJp = 0;
+    $totalMenit = 0;
+    $alokasiPerJp = 45;
+    $tahunPelajaran = $kmpInfo['tahun_pelajaran'] ?? '2026/2027';
+    $semester = $kmpInfo['semester'] ?? 'Ganjil';
+    $fase = $kmpInfo['fase'] ?? 'Fase E';
+
+    $uniqueModels = [];
+    $uniqueMetodes = [];
+    $uniqueP5 = [];
+    $uniqueTarget = [];
+    $uniquePersiapan = [];
+    $uniquePemahaman = [];
+    $uniquePemantik = [];
+    $uniqueMedia = [];
+    $uniqueSumber = [];
+    $allLampiran = [];
+    $seenLampiran = [];
+
+    foreach ($meetings as $idx => $mt) {
+        $m = $mt['modul'] ?? [];
+        $jp = (int)($m['jumlah_jp'] ?? 2);
+        $perJp = (int)($m['alokasi_per_jp'] ?? 45);
+        $mnt = (int)($m['total_menit'] ?? ($jp * $perJp));
+        $totalJp += $jp;
+        $totalMenit += $mnt;
+        if ($idx === 0) {
+            $alokasiPerJp = $perJp;
+            if (!empty($m['tahun_pelajaran'])) $tahunPelajaran = (string)$m['tahun_pelajaran'];
+            if (!empty($m['semester'])) $semester = (string)$m['semester'];
+            if (!empty($m['fase'])) $fase = (string)$m['fase'];
+        }
+        foreach (($mt['model_names'] ?? []) as $mn) {
+            $mn = trim((string)$mn);
+            if ($mn !== '') $uniqueModels[$mn] = true;
+        }
+        foreach (($mt['metode_names'] ?? []) as $mtn) {
+            $mtn = trim((string)$mtn);
+            if ($mtn !== '') $uniqueMetodes[$mtn] = true;
+        }
+        $p5 = trim((string)($m['profil_pelajar_pancasila'] ?? ''));
+        if ($p5 !== '') $uniqueP5[$p5] = true;
+        $tgt = trim((string)($m['target_peserta_didik'] ?? ''));
+        if ($tgt !== '') $uniqueTarget[$tgt] = true;
+        $prs = trim((string)($m['persiapan_pembelajaran'] ?? ''));
+        if ($prs !== '') $uniquePersiapan[] = ['pert' => (int)($m['pertemuan_ke'] ?? ($idx + 1)), 'text' => $prs];
+        $pmh = trim((string)($m['pemahaman_bermakna'] ?? ''));
+        if ($pmh !== '') $uniquePemahaman[$pmh] = true;
+        $pmk = trim((string)($m['pertanyaan_pemantik'] ?? ''));
+        if ($pmk !== '') $uniquePemantik[] = ['pert' => (int)($m['pertemuan_ke'] ?? ($idx + 1)), 'text' => $pmk];
+        $med = trim((string)($m['media_pembelajaran'] ?? ''));
+        if ($med !== '') $uniqueMedia[$med] = true;
+        $sbr = trim((string)($m['sumber_belajar'] ?? ''));
+        if ($sbr !== '') $uniqueSumber[$sbr] = true;
+
+        foreach (($m['lampiran'] ?? []) as $lf) {
+            $key = (string)($lf['url'] ?? ($lf['file_path'] ?? ($lf['file_name'] ?? '')));
+            if ($key !== '' && !isset($seenLampiran[$key])) {
+                $seenLampiran[$key] = true;
+                $allLampiran[] = $lf;
+            }
+        }
+    }
+
+    $lampiranHtml = ilmuna_ma_render_qr_attachments_html($allLampiran);
+    $mapelName = (string)($kmpInfo['nama_mata_pelajaran'] ?? '-');
+    $kelasName = (string)($kmpInfo['nama_kelas'] ?? '-');
+
+    ob_start();
+?>
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <title>Modul Ajar Deep Learning - <?= htmlspecialchars($babTitle, ENT_QUOTES, 'UTF-8') ?></title>
+    <style><?= ilmuna_ma_pdf_base_css() ?></style>
+</head>
+<body>
+<div class="sheet">
+    <div class="top-ribbon"></div>
+    <div class="header-kop">
+        <?php if ($meta['logo_b64'] !== ''): ?>
+            <img src="<?= $meta['logo_b64'] ?>" class="kop-logo" alt="Logo">
+        <?php else: ?>
+            <div class="kop-spacer"></div>
+        <?php endif; ?>
+        <div class="kop-text">
+            <h2><?= $meta['nama_sekolah'] ?></h2>
+            <?php if ($meta['alamat_sekolah'] !== ''): ?><p><?= $meta['alamat_sekolah'] ?></p><?php endif; ?>
+            <?php if ($meta['kontak_sekolah'] !== ''): ?><p><?= $meta['kontak_sekolah'] ?></p><?php endif; ?>
+        </div>
+        <div class="kop-spacer"></div>
+    </div>
+    <div class="header-kop-subrule"></div>
+
+    <div class="doc-title-box">
+        <div class="doc-kicker">Kurikulum Merdeka &bull; Perangkat Ajar Per Bab</div>
+        <div class="doc-title">MODUL AJAR DEEP LEARNING</div>
+        <div style="font-size:10.5pt;font-weight:800;color:#0D7A87;margin-top:3px;"><?= htmlspecialchars($babTitle, ENT_QUOTES, 'UTF-8') ?></div>
+        <div class="doc-meta-pills">
+            <span class="doc-pill"><?= htmlspecialchars($mapelName, ENT_QUOTES, 'UTF-8') ?></span>
+            <span class="doc-pill">Kelas <?= htmlspecialchars($kelasName, ENT_QUOTES, 'UTF-8') ?> (<?= htmlspecialchars($fase, ENT_QUOTES, 'UTF-8') ?>)</span>
+            <span class="doc-pill doc-pill--gold"><?= $totalPertemuan ?> Pertemuan (<?= $totalJp ?> JP &times; <?= $alokasiPerJp ?> Menit)</span>
+            <span class="doc-pill"><?= htmlspecialchars($tahunPelajaran, ENT_QUOTES, 'UTF-8') ?> &bull; <?= htmlspecialchars($semester, ENT_QUOTES, 'UTF-8') ?></span>
+        </div>
+    </div>
+
+    <!-- BAGIAN I: IDENTITAS & INFORMASI UMUM -->
+    <div class="sec-head"><span class="sec-num">I</span><span>Identitas &amp; Informasi Umum Modul</span></div>
+
+    <div class="sub-sec sub-sec--navy">
+        <div class="sub-title"><span class="sub-let">A</span><span>Identitas Modul</span></div>
+        <div class="info-card" style="margin:6px 0 0;border:none;padding:0;background:transparent;">
+            <table class="info-list">
+                <colgroup><col style="width:27%;"><col style="width:3%;"><col style="width:70%;"></colgroup>
+                <tr><td class="k">Nama Sekolah</td><td class="c">:</td><td class="v"><strong><?= $meta['nama_sekolah'] ?></strong></td></tr>
+                <tr><td class="k">Nama Penyusun</td><td class="c">:</td><td class="v"><?= $meta['nama_guru'] ?></td></tr>
+                <tr><td class="k">Mata Pelajaran</td><td class="c">:</td><td class="v"><?= htmlspecialchars($mapelName, ENT_QUOTES, 'UTF-8') ?></td></tr>
+                <tr><td class="k">Bab / Topik Utama</td><td class="c">:</td><td class="v"><strong style="color:#1D3B5E;"><?= htmlspecialchars($babTitle, ENT_QUOTES, 'UTF-8') ?></strong></td></tr>
+                <tr><td class="k">Fase / Kelas / Semester</td><td class="c">:</td><td class="v"><span class="pill pill--teal"><?= htmlspecialchars($fase, ENT_QUOTES, 'UTF-8') ?></span> <span class="pill pill--navy">Kelas <?= htmlspecialchars($kelasName, ENT_QUOTES, 'UTF-8') ?></span> &bull; Semester <?= htmlspecialchars($semester, ENT_QUOTES, 'UTF-8') ?></td></tr>
+                <tr><td class="k">Alokasi Waktu</td><td class="c">:</td><td class="v"><span class="pill pill--gold"><?= $totalJp ?> JP &times; <?= $alokasiPerJp ?> Menit = <?= $totalMenit ?> Menit (<?= $totalPertemuan ?> Pertemuan)</span></td></tr>
+                <tr><td class="k">Tahun Pelajaran</td><td class="c">:</td><td class="v"><?= htmlspecialchars($tahunPelajaran, ENT_QUOTES, 'UTF-8') ?></td></tr>
+            </table>
+        </div>
+    </div>
+
+    <div class="sub-sec sub-sec--teal">
+        <div class="sub-title"><span class="sub-let">B</span><span>Identifikasi Kesiapan Peserta Didik</span></div>
+        <div class="sub-body">
+            <div><strong>Target Peserta Didik:</strong> <?= htmlspecialchars(!empty($uniqueTarget) ? implode('; ', array_keys($uniqueTarget)) : 'Peserta Didik Reguler / Tipikal', ENT_QUOTES, 'UTF-8') ?></div>
+            <?php if (!empty($uniquePersiapan)): ?>
+                <div style="margin-top:4px;"><strong>Kesiapan &amp; Persiapan Pembelajaran:</strong></div>
+                <ul class="bab-bullet-list">
+                    <?php foreach ($uniquePersiapan as $up): ?>
+                        <li><strong>Pertemuan <?= (int)$up['pert'] ?>:</strong> <?= nl2br(htmlspecialchars($up['text'], ENT_QUOTES, 'UTF-8')) ?></li>
+                    <?php endforeach; ?>
+                </ul>
+            <?php endif; ?>
+        </div>
+    </div>
+
+    <div class="sub-sec sub-sec--teal">
+        <div class="sub-title"><span class="sub-let">C</span><span>Karakteristik Materi Pelajaran</span></div>
+        <div class="sub-body">
+            <?php if (!empty($uniquePemahaman)): ?>
+                <?php foreach (array_keys($uniquePemahaman) as $pm): ?>
+                    <div style="margin-bottom:4px;"><?= nl2br(htmlspecialchars($pm, ENT_QUOTES, 'UTF-8')) ?></div>
+                <?php endforeach; ?>
+            <?php else: ?>
+                Materi pembelajaran disusun secara bertahap dan kontekstual dalam <?= $totalPertemuan ?> pertemuan pada <?= htmlspecialchars($babTitle, ENT_QUOTES, 'UTF-8') ?>.
+            <?php endif; ?>
+        </div>
+    </div>
+
+    <div class="sub-sec sub-sec--gold">
+        <div class="sub-title"><span class="sub-let">D</span><span>Dimensi Profil Lulusan / Profil Pelajar Pancasila</span></div>
+        <div class="sub-body"><?= !empty($uniqueP5) ? nl2br(htmlspecialchars(implode("\n", array_keys($uniqueP5)), ENT_QUOTES, 'UTF-8')) : '-' ?></div>
+    </div>
+
+    <!-- BAGIAN II: DESAIN PEMBELAJARAN -->
+    <div class="sec-head"><span class="sec-num">II</span><span>Desain Pembelajaran</span></div>
+
+    <div class="sub-sec sub-sec--navy">
+        <div class="sub-title"><span class="sub-let">A</span><span>Capaian Pembelajaran (CP)</span></div>
+        <?php if (!empty($allCpRows)): ?>
+        <table class="grid" style="margin-top:6px;">
+            <colgroup><col style="width:26%;"><col style="width:74%;"></colgroup>
+            <thead>
+                <tr><th>Elemen</th><th>Capaian Pembelajaran</th></tr>
+            </thead>
+            <tbody>
+                <?php foreach ($allCpRows as $cp): ?>
+                <tr>
+                    <td><strong><?= htmlspecialchars((string)($cp['nama_elemen'] ?: 'Umum'), ENT_QUOTES, 'UTF-8') ?></strong></td>
+                    <td class="text-justify"><?= nl2br(htmlspecialchars((string)($cp['cp'] ?? ''), ENT_QUOTES, 'UTF-8')) ?></td>
+                </tr>
+                <?php endforeach; ?>
+            </tbody>
+        </table>
+        <?php else: ?>
+        <div class="sub-body">-</div>
+        <?php endif; ?>
+    </div>
+
+    <div class="sub-sec sub-sec--teal">
+        <div class="sub-title"><span class="sub-let">B</span><span>Tujuan Pembelajaran (TP), ATP &amp; ITP Per Pertemuan</span></div>
+        <div class="sub-body">
+            <?php foreach ($meetings as $idx => $mt):
+                $m = $mt['modul'] ?? [];
+                $pNo = (int)($m['pertemuan_ke'] ?? ($idx + 1));
+                $jpM = (int)($m['jumlah_jp'] ?? 2);
+                $perJpM = (int)($m['alokasi_per_jp'] ?? 45);
+                $tpListM = $mt['tp_rows'] ?? [];
+            ?>
+            <div class="bab-tp-group">
+                <div class="bab-tp-head">Pertemuan <?= $pNo ?> (<?= $jpM ?> &times; <?= $perJpM ?> menit): <?= htmlspecialchars((string)($m['judul_modul'] ?? ''), ENT_QUOTES, 'UTF-8') ?></div>
+                <?php if (!empty($tpListM)): ?>
+                    <ul class="bab-bullet-list">
+                        <?php foreach ($tpListM as $t): ?>
+                            <li>
+                                <?php if (!empty($t['kode_tp'])): ?><span class="tag-inline tag-inline--teal">TP <?= htmlspecialchars((string)$t['kode_tp'], ENT_QUOTES, 'UTF-8') ?></span><?php endif; ?>
+                                <?= nl2br(htmlspecialchars((string)($t['tp'] ?? ''), ENT_QUOTES, 'UTF-8')) ?>
+                            </li>
+                        <?php endforeach; ?>
+                    </ul>
+                <?php elseif (!empty($m['tp_custom'])): ?>
+                    <div><?= nl2br(htmlspecialchars((string)$m['tp_custom'], ENT_QUOTES, 'UTF-8')) ?></div>
+                <?php endif; ?>
+                <?php if (!empty($m['atp_custom'])): ?>
+                    <div style="margin-top:3px;"><strong>ATP:</strong> <?= nl2br(htmlspecialchars((string)$m['atp_custom'], ENT_QUOTES, 'UTF-8')) ?></div>
+                <?php endif; ?>
+                <?php if (!empty($m['itp_custom'])): ?>
+                    <div style="margin-top:3px;"><strong>ITP:</strong> <?= nl2br(htmlspecialchars((string)$m['itp_custom'], ENT_QUOTES, 'UTF-8')) ?></div>
+                <?php endif; ?>
+            </div>
+            <?php endforeach; ?>
+        </div>
+    </div>
+
+    <?php if (!empty($uniquePemantik)): ?>
+    <div class="sub-sec sub-sec--gold">
+        <div class="sub-title"><span class="sub-let">C</span><span>Topik Pembelajaran Kontekstual &amp; Pertanyaan Pemantik</span></div>
+        <div class="sub-body">
+            <ul class="bab-bullet-list">
+                <?php foreach ($uniquePemantik as $upk): ?>
+                    <li><strong>Pertemuan <?= (int)$upk['pert'] ?>:</strong> <?= nl2br(htmlspecialchars($upk['text'], ENT_QUOTES, 'UTF-8')) ?></li>
+                <?php endforeach; ?>
+            </ul>
+        </div>
+    </div>
+    <?php endif; ?>
+
+    <div class="sub-sec sub-sec--sky">
+        <div class="sub-title"><span class="sub-let"><?= !empty($uniquePemantik) ? 'D' : 'C' ?></span><span>Kerangka Pembelajaran (Pemetaan Model, Metode, Media &amp; Sumber Belajar)</span></div>
+        <div class="sub-body">
+            <div style="margin-bottom:5px;"><strong>Ringkasan Praktik Pedagogik Bab:</strong></div>
+            <div>&bull; <strong>Model Pembelajaran:</strong> <?= htmlspecialchars(!empty($uniqueModels) ? implode(', ', array_keys($uniqueModels)) : '-', ENT_QUOTES, 'UTF-8') ?></div>
+            <div>&bull; <strong>Metode Pembelajaran:</strong> <?= htmlspecialchars(!empty($uniqueMetodes) ? implode(', ', array_keys($uniqueMetodes)) : '-', ENT_QUOTES, 'UTF-8') ?></div>
+            <div>&bull; <strong>Media &amp; Lingkungan Belajar:</strong> <?= htmlspecialchars(!empty($uniqueMedia) ? implode('; ', array_keys($uniqueMedia)) : '-', ENT_QUOTES, 'UTF-8') ?></div>
+            <div>&bull; <strong>Pemanfaatan Digital &amp; Sumber Belajar:</strong> <?= htmlspecialchars(!empty($uniqueSumber) ? implode('; ', array_keys($uniqueSumber)) : '-', ENT_QUOTES, 'UTF-8') ?></div>
+
+            <table class="grid" style="margin-top:7px;">
+                <colgroup><col style="width:16%;"><col style="width:28%;"><col style="width:24%;"><col style="width:32%;"></colgroup>
+                <thead>
+                    <tr>
+                        <th>Pertemuan</th>
+                        <th>Model Pembelajaran</th>
+                        <th>Metode Pembelajaran</th>
+                        <th>Sintaks Utama</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php foreach ($meetings as $idx => $mt):
+                        $m = $mt['modul'] ?? [];
+                        $pNo = (int)($m['pertemuan_ke'] ?? ($idx + 1));
+                        $mNames = $mt['model_names'] ?? [];
+                        $mtNames = $mt['metode_names'] ?? [];
+                        $sSteps = $mt['sintaks_list'] ?? [];
+                        $sSummary = [];
+                        foreach ($sSteps as $st) {
+                            $sSummary[] = (int)($st['tahap_ke'] ?? (count($sSummary) + 1)) . '. ' . (string)($st['nama_fase'] ?? '');
+                        }
+                    ?>
+                    <tr>
+                        <td><strong>Pertemuan <?= $pNo ?></strong><br><span style="font-size:7.5pt;color:#64748B;"><?= (int)($m['jumlah_jp'] ?? 2) ?> JP (<?= (int)($m['total_menit'] ?? 90) ?> mnt)</span></td>
+                        <td><strong style="color:#1D3B5E;"><?= htmlspecialchars(!empty($mNames) ? implode(', ', $mNames) : '-', ENT_QUOTES, 'UTF-8') ?></strong></td>
+                        <td><?= htmlspecialchars(!empty($mtNames) ? implode(', ', $mtNames) : '-', ENT_QUOTES, 'UTF-8') ?></td>
+                        <td style="font-size:8pt;"><?= !empty($sSummary) ? htmlspecialchars(implode(' → ', $sSummary), ENT_QUOTES, 'UTF-8') : '-' ?></td>
+                    </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- BAGIAN III: LANGKAH-LANGKAH PEMBELAJARAN BERDIFERENSIASI (OTOMATIS PER PERTEMUAN) -->
+    <div class="sec-head"><span class="sec-num">III</span><span>Langkah-Langkah Pembelajaran Berdiferensiasi (Per Pertemuan)</span></div>
+
+    <?php foreach ($meetings as $idx => $mt):
+        $m = $mt['modul'] ?? [];
+        $pNo = (int)($m['pertemuan_ke'] ?? ($idx + 1));
+        $jpM = (int)($m['jumlah_jp'] ?? 2);
+        $perJpM = (int)($m['alokasi_per_jp'] ?? 45);
+        $totMnt = (int)($m['total_menit'] ?? ($jpM * $perJpM));
+        $mNames = $mt['model_names'] ?? [];
+        $mtNames = $mt['metode_names'] ?? [];
+        $sSteps = $mt['sintaks_list'] ?? [];
+        $tglM = ilmuna_ma_indo_date($m['tanggal'] ?? null, true);
+        $jamM = (!empty($m['jam_mulai']) ? (' (' . $m['jam_mulai'] . (!empty($m['jam_selesai']) ? ' - ' . $m['jam_selesai'] : '') . ' WIB)') : '');
+    ?>
+    <div class="bab-meet-head">
+        <div class="bab-meet-head-top">
+            <div class="bab-meet-head-title">Pertemuan <?= $pNo ?>: <?= htmlspecialchars((string)($m['judul_modul'] ?? ('Pertemuan ke-' . $pNo)), ENT_QUOTES, 'UTF-8') ?></div>
+            <div class="bab-meet-head-alok"><?= $jpM ?> &times; <?= $perJpM ?> menit (<?= $totMnt ?> mnt)</div>
+        </div>
+        <?php if ($tglM !== '-'): ?>
+        <div class="bab-meet-head-sub">Jadwal: <?= htmlspecialchars($tglM . $jamM, ENT_QUOTES, 'UTF-8') ?></div>
+        <?php endif; ?>
+    </div>
+
+    <div class="bab-pedag-box">
+        <div class="bab-pedag-row"><span class="bab-pedag-k">Model Pembelajaran:</span> <?= htmlspecialchars(!empty($mNames) ? implode(', ', $mNames) : '-', ENT_QUOTES, 'UTF-8') ?> &nbsp;|&nbsp; <span class="bab-pedag-k">Metode Pembelajaran:</span> <?= htmlspecialchars(!empty($mtNames) ? implode(', ', $mtNames) : '-', ENT_QUOTES, 'UTF-8') ?></div>
+        <?php if (!empty($sSteps)): ?>
+        <div class="bab-pedag-row"><span class="bab-pedag-k">Sintaks Model Pembelajaran (Pertemuan <?= $pNo ?>):</span></div>
+        <ol class="bab-sintaks-list">
+            <?php foreach ($sSteps as $st): ?>
+                <li><strong><?= htmlspecialchars((string)($st['nama_fase'] ?? 'Tahap'), ENT_QUOTES, 'UTF-8') ?></strong><?php if (!empty($st['aktivitas_guru'])): ?>: <?= htmlspecialchars((string)$st['aktivitas_guru'], ENT_QUOTES, 'UTF-8') ?><?php endif; ?><?php if (!empty($st['aktivitas_siswa'])): ?> <em>(Siswa: <?= htmlspecialchars((string)$st['aktivitas_siswa'], ENT_QUOTES, 'UTF-8') ?>)</em><?php endif; ?></li>
+            <?php endforeach; ?>
+        </ol>
+        <?php endif; ?>
+    </div>
+
+    <table class="grid">
+        <colgroup><col style="width:22%;"><col style="width:64%;"><col style="width:14%;"></colgroup>
+        <thead>
+            <tr>
+                <th>Tahap Kegiatan</th>
+                <th>Uraian Aktivitas Pembelajaran (Deep Learning &amp; Sintaks)</th>
+                <th style="text-align:center;">Alokasi</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><span class="stage-chip stage-chip--buka">1. Pendahuluan</span><div style="font-size:7.3pt;color:#64748B;margin-top:3px;">Berkesadaran, Bermakna, Menggembirakan</div></td>
+                <td class="text-justify"><?= htmlspecialchars(ilmuna_ma_val($m, 'kegiatan_pendahuluan'), ENT_QUOTES, 'UTF-8') ?></td>
+                <td style="text-align:center;"><span class="pill pill--sky"><?= (int)($m['durasi_pembukaan'] ?? 15) ?> Menit</span></td>
+            </tr>
+            <tr>
+                <td><span class="stage-chip stage-chip--inti">2. Kegiatan Inti</span><div style="font-size:7.3pt;color:#64748B;margin-top:3px;">Memahami, Mengaplikasi, Merefleksi</div></td>
+                <td class="text-justify"><?= htmlspecialchars(ilmuna_ma_val($m, 'kegiatan_inti'), ENT_QUOTES, 'UTF-8') ?></td>
+                <td style="text-align:center;"><span class="pill pill--teal"><?= (int)($m['durasi_inti'] ?? 60) ?> Menit</span></td>
+            </tr>
+            <tr>
+                <td><span class="stage-chip stage-chip--tutup">3. Penutup</span><div style="font-size:7.3pt;color:#64748B;margin-top:3px;">Umpan Balik, Simpulan, Tindak Lanjut</div></td>
+                <td class="text-justify"><?= htmlspecialchars(ilmuna_ma_val($m, 'kegiatan_penutup'), ENT_QUOTES, 'UTF-8') ?></td>
+                <td style="text-align:center;"><span class="pill pill--gold"><?= (int)($m['durasi_penutup'] ?? 15) ?> Menit</span></td>
+            </tr>
+        </tbody>
+        <tfoot>
+            <tr>
+                <td colspan="2" style="text-align:right;">Total Alokasi Waktu Pertemuan <?= $pNo ?> (<?= $jpM ?> JP &times; <?= $perJpM ?> Menit)</td>
+                <td style="text-align:center;"><?= $totMnt ?> Menit</td>
+            </tr>
+        </tfoot>
+    </table>
+    <?php endforeach; ?>
+
+    <!-- BAGIAN IV: ASESMEN PEMBELAJARAN & REFLEKSI -->
+    <div class="sec-head"><span class="sec-num">IV</span><span>Asesmen Pembelajaran &amp; Refleksi</span></div>
+    <?php
+    $renderAggSec = function ($letter, $title, $colorCls, $fieldKey) use ($meetings) {
+        $items = [];
+        foreach ($meetings as $idx => $mt) {
+            $m = $mt['modul'] ?? [];
+            $val = trim((string)($m[$fieldKey] ?? ''));
+            if ($val !== '') {
+                $items[] = ['pert' => (int)($m['pertemuan_ke'] ?? ($idx + 1)), 'text' => $val];
+            }
+        }
+        if (empty($items)) return;
+        echo '<div class="sub-sec ' . $colorCls . '"><div class="sub-title"><span class="sub-let">' . $letter . '</span><span>' . $title . '</span></div><div class="sub-body">';
+        if (count($items) === 1) {
+            echo nl2br(htmlspecialchars($items[0]['text'], ENT_QUOTES, 'UTF-8'));
+        } else {
+            echo '<ul class="bab-bullet-list">';
+            foreach ($items as $it) {
+                echo '<li><strong>Pertemuan ' . (int)$it['pert'] . ':</strong> ' . nl2br(htmlspecialchars($it['text'], ENT_QUOTES, 'UTF-8')) . '</li>';
+            }
+            echo '</ul>';
+        }
+        echo '</div></div>';
+    };
+    $renderAggSec('A', 'Asesmen Awal Pembelajaran (Diagnostik)', 'sub-sec--navy', 'asesmen_diagnostik');
+    $renderAggSec('B', 'Asesmen Proses Pembelajaran (Formatif)', 'sub-sec--teal', 'asesmen_formatif');
+    $renderAggSec('C', 'Asesmen Akhir Pembelajaran (Sumatif)', 'sub-sec--navy', 'asesmen_sumatif');
+    $renderAggSec('D', 'Pengayaan &amp; Remedial', 'sub-sec--gold', 'pengayaan_remedial');
+    $renderAggSec('E', 'Refleksi Guru', 'sub-sec--sky', 'refleksi_guru');
+    $renderAggSec('F', 'Refleksi Peserta Didik', 'sub-sec--sky', 'refleksi_siswa');
+    ?>
+
+    <!-- BAGIAN V: LKPD, BAHAN BACAAN, GLOSARIUM & LAMPIRAN DIGITAL -->
+    <div class="sec-head"><span class="sec-num">V</span><span>LKPD, Bahan Bacaan, Glosarium &amp; Lampiran Digital</span></div>
+    <?php
+    $renderAggSec('A', 'Panduan LKPD', 'sub-sec--teal', 'lkpd');
+    $renderAggSec('B', 'Bahan Bacaan', 'sub-sec--navy', 'bahan_bacaan');
+    $renderAggSec('C', 'Glosarium', 'sub-sec--gold', 'glosarium');
+    ?>
+    <div class="sub-sec sub-sec--sky">
+        <div class="sub-title"><span class="sub-let">D</span><span>Lampiran Digital Seluruh Pertemuan (Pindai QR Code)</span></div>
+        <?= $lampiranHtml ?>
+    </div>
+
+    <div class="sig-wrap">
+        <table class="sig">
+            <tr>
+                <td>
+                    Mengetahui,<br><span class="sig-role">Kepala Sekolah</span>
+                    <div class="sig-space">
+                        <?php if ($meta['stempel_b64'] !== ''): ?><img src="<?= $meta['stempel_b64'] ?>" class="stempel-img" alt="Stempel"><?php endif; ?>
+                        <?php if ($meta['ttd_kepsek_b64'] !== ''): ?><img src="<?= $meta['ttd_kepsek_b64'] ?>" class="ttd-img" alt="TTD"><?php endif; ?>
+                    </div>
+                    <div class="sig-name"><?= $meta['nama_kepsek'] ?></div><br>
+                    <span class="sig-nip"><?= $meta['nip_kepsek'] ?></span>
+                </td>
+                <td>
+                    <?= $meta['titimangsa'] ?>, <?= ilmuna_ma_indo_date(date('Y-m-d')) ?><br>
+                    <span class="sig-role">Guru Mata Pelajaran</span>
+                    <div class="sig-space"></div>
+                    <div class="sig-name"><?= $meta['nama_guru'] ?></div><br>
+                    <span class="sig-nip"><?= $meta['nip_guru'] ?></span>
+                </td>
+            </tr>
+        </table>
+        <div class="doc-footer-note">
+            <span>Ilmuna Learn &bull; Modul Ajar Deep Learning Per Bab (<?= $totalPertemuan ?> Pertemuan)</span>
+            <span>Dicetak pada <?= ilmuna_ma_indo_date(date('Y-m-d')) ?></span>
+        </div>
+    </div>
+</div>
+</body>
+</html>
+<?php
+    return ob_get_clean();
+}
+
+/**
+ * 11C. RENDER HTML DOKUMEN ALUR DAN TUJUAN PEMBELAJARAN (ATP) — FORMAT KURIKULUM MERDEKA (A4 LANDSCAPE)
+ */
+function ilmuna_render_atp_pdf_html(array $data) {
+    $kmpInfo    = $data['kmp_info'] ?? [];
+    $cpRows     = $data['cp_rows'] ?? [];
+    $semGroups  = $data['semester_groups'] ?? [];
+    $tahun      = trim((string)($data['tahun_pelajaran'] ?? '2026/2027'));
+    $nomorCp    = trim((string)($data['nomor_cp'] ?? 'Nomor : 32 Tahun 2024'));
+    $cpUmumFase = trim((string)($data['cp_umum_fase'] ?? ''));
+    $jpPerPekan = max(1, (int)($data['jp_per_pekan'] ?? 3));
+    $meta       = ilmuna_ma_extract_school_meta($data);
+
+    $mapelName = (string)($kmpInfo['nama_mata_pelajaran'] ?? '-');
+    $kelasName = (string)($kmpInfo['nama_kelas'] ?? '-');
+    $faseName  = (string)($kmpInfo['fase'] ?? 'Fase F');
+    $jenjang   = trim((string)($data['jenjang_sekolah'] ?? ($data['sekolah']['jenjang'] ?? '')));
+    if ($jenjang === '') {
+        if (stripos($meta['nama_sekolah'], 'SMK') !== false) $jenjang = 'SMK';
+        elseif (stripos($meta['nama_sekolah'], 'SMA') !== false) $jenjang = 'SMA';
+        elseif (stripos($meta['nama_sekolah'], 'MA ') !== false || stripos($meta['nama_sekolah'], 'MAN ') !== false) $jenjang = 'MA';
+        else $jenjang = 'SMA / MA / SMK';
+    }
+    $escNl = function ($txt) {
+        return nl2br(htmlspecialchars((string)$txt, ENT_QUOTES, 'UTF-8'));
+    };
+
+    ob_start();
+?>
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <title>ATP - <?= htmlspecialchars($mapelName . ' ' . $kelasName, ENT_QUOTES, 'UTF-8') ?></title>
+    <style>
+        <?= ilmuna_ma_pdf_base_css() ?>
+        @page { size: A4 landscape; margin: 11mm 12mm 12mm 12mm; }
+        body { font-size: 8.8pt; line-height: 1.44; }
+        .atp-ident-table { width: 100%; border-collapse: collapse; margin: 6px 0 10px; font-size: 8.8pt; }
+        .atp-ident-table th { width: 17%; background: #F1F5F9; color: #1D3B5E; font-weight: 700; text-align: left; padding: 5px 8px; border: 1px solid #CBD5E1; }
+        .atp-ident-table td { width: 33%; padding: 5px 8px; border: 1px solid #CBD5E1; color: #0F172A; }
+        .atp-cp-intro { background: #F8FAFC; border: 1px solid #CBD5E1; border-left: 3.5px solid #0D7A87; border-radius: 6px; padding: 7px 10px; margin: 6px 0 8px; font-size: 8.6pt; color: #1E293B; }
+        .atp-cp-table { width: 100%; border-collapse: collapse; margin: 6px 0 12px; font-size: 8.6pt; }
+        .atp-cp-table th { background: #1D3B5E; color: #FFFFFF; font-weight: 700; text-align: left; padding: 6px 9px; border: 1px solid #1D3B5E; }
+        .atp-cp-table td { padding: 6px 9px; border: 1px solid #CBD5E1; vertical-align: top; }
+        .atp-main-table { width: 100%; border-collapse: collapse; margin: 6px 0 12px; font-size: 8.2pt; table-layout: fixed; }
+        .atp-main-table thead th { background: #1D3B5E; color: #FFFFFF; font-weight: 700; text-align: center; padding: 6px 5px; border: 1px solid #0F2540; vertical-align: middle; line-height: 1.3; }
+        .atp-main-table td { padding: 6px 6px; border: 1px solid #CBD5E1; vertical-align: top; word-wrap: break-word; overflow-wrap: break-word; }
+        .atp-sem-row td { background: #0D7A87; color: #FFFFFF; font-weight: 800; font-size: 9pt; letter-spacing: 0.35px; padding: 6px 9px; text-transform: uppercase; border-color: #0D7A87; }
+        .atp-tp-ol { margin: 0; padding-left: 15px; }
+        .atp-tp-ol li { margin-bottom: 4px; }
+        .atp-tp-ol li:last-child { margin-bottom: 0; }
+        .atp-tp-sub { font-size: 7.7pt; color: #475569; margin-top: 2px; }
+        .atp-badge-jp { display: inline-block; background: #F0FDFA; border: 1px solid #99F6E4; color: #0F766E; font-weight: 800; padding: 2px 6px; border-radius: 5px; font-size: 7.9pt; }
+        .atp-key-pill { display: inline-block; background: #EFF6FF; border: 1px solid #BFDBFE; color: #1D3B5E; font-weight: 700; padding: 2px 6px; border-radius: 5px; font-size: 7.9pt; }
+    </style>
+</head>
+<body>
+<div class="sheet">
+    <div class="top-ribbon"></div>
+    <div class="header-kop">
+        <?php if ($meta['logo_b64'] !== ''): ?>
+            <img src="<?= $meta['logo_b64'] ?>" class="kop-logo" alt="Logo">
+        <?php else: ?>
+            <div class="kop-spacer"></div>
+        <?php endif; ?>
+        <div class="kop-text">
+            <h2><?= $meta['nama_sekolah'] ?></h2>
+            <?php if ($meta['alamat_sekolah'] !== ''): ?><p><?= $meta['alamat_sekolah'] ?></p><?php endif; ?>
+            <?php if ($meta['kontak_sekolah'] !== ''): ?><p><?= $meta['kontak_sekolah'] ?></p><?php endif; ?>
+        </div>
+        <div class="kop-spacer"></div>
+    </div>
+    <div class="header-kop-subrule"></div>
+
+    <div class="doc-title-box" style="padding:8px 12px;margin-bottom:9px;">
+        <div class="doc-kicker">Kurikulum Merdeka &bull; Perangkat Pembelajaran</div>
+        <div class="doc-title" style="font-size:12.5pt;">ALUR DAN TUJUAN PEMBELAJARAN (ATP)</div>
+        <div style="font-size:9.5pt;font-weight:800;color:#0D7A87;margin-top:2px;">MATA PELAJARAN <?= htmlspecialchars(strtoupper($mapelName), ENT_QUOTES, 'UTF-8') ?> &bull; <?= htmlspecialchars(strtoupper($faseName), ENT_QUOTES, 'UTF-8') ?> (KELAS <?= htmlspecialchars(strtoupper($kelasName), ENT_QUOTES, 'UTF-8') ?>)</div>
+    </div>
+
+    <table class="atp-ident-table">
+        <tbody>
+            <tr>
+                <th>Nama Penyusun</th>
+                <td><?= $meta['nama_guru'] ?></td>
+                <th>Mata Pelajaran</th>
+                <td><strong><?= htmlspecialchars($mapelName, ENT_QUOTES, 'UTF-8') ?></strong></td>
+            </tr>
+            <tr>
+                <th>Instansi</th>
+                <td><?= $meta['nama_sekolah'] ?></td>
+                <th>Fase / Kelas</th>
+                <td><?= htmlspecialchars($faseName . ' / Kelas ' . $kelasName, ENT_QUOTES, 'UTF-8') ?></td>
+            </tr>
+            <tr>
+                <th>Tahun Penyusunan</th>
+                <td>Tahun Pelajaran <?= htmlspecialchars($tahun, ENT_QUOTES, 'UTF-8') ?></td>
+                <th>Semester</th>
+                <td>Semester I (Ganjil) &amp; Semester II (Genap)</td>
+            </tr>
+            <tr>
+                <th>Jenjang Sekolah</th>
+                <td><?= htmlspecialchars($jenjang, ENT_QUOTES, 'UTF-8') ?></td>
+                <th>Beban Belajar</th>
+                <td><?= (int)$jpPerPekan ?> JP / Pekan</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <div class="sec-head"><span class="sec-num">A</span><span>Capaian Pembelajaran <?= htmlspecialchars($faseName, ENT_QUOTES, 'UTF-8') ?><?= $nomorCp !== '' ? ' (' . htmlspecialchars($nomorCp, ENT_QUOTES, 'UTF-8') . ')' : '' ?></span></div>
+    <?php if ($cpUmumFase !== ''): ?>
+    <div class="atp-cp-intro"><?= $escNl($cpUmumFase) ?></div>
+    <?php endif; ?>
+    <table class="atp-cp-table">
+        <thead>
+            <tr>
+                <th style="width:22%;">Elemen</th>
+                <th>Capaian Pembelajaran</th>
+            </tr>
+        </thead>
+        <tbody>
+            <?php if (!empty($cpRows)): foreach ($cpRows as $c): ?>
+            <tr>
+                <td><strong><?= htmlspecialchars((string)($c['nama_elemen'] ?: 'Elemen'), ENT_QUOTES, 'UTF-8') ?></strong></td>
+                <td><?= $escNl($c['cp'] ?? '-') ?></td>
+            </tr>
+            <?php endforeach; else: ?>
+            <tr>
+                <td colspan="2" style="text-align:center;color:#64748B;">Belum ada Capaian Pembelajaran (CP) yang ditetapkan untuk kelas/mapel ini.</td>
+            </tr>
+            <?php endif; ?>
+        </tbody>
+    </table>
+
+    <div class="sec-head"><span class="sec-num">B</span><span>Alur Capaian Pembelajaran &amp; Tujuan Pembelajaran (ATP) — <?= htmlspecialchars($mapelName, ENT_QUOTES, 'UTF-8') ?></span></div>
+    <table class="atp-main-table">
+        <thead>
+            <tr>
+                <th style="width:4%;">No</th>
+                <th style="width:11%;">Domain / Elemen</th>
+                <th style="width:18%;">Alur Capaian Pembelajaran Per Tahun</th>
+                <th style="width:27%;">Tujuan Pembelajaran (TP &amp; Alur)</th>
+                <th style="width:8%;">Pekan / JP</th>
+                <th style="width:10%;">Kata / Frase Kunci (Bab)</th>
+                <th style="width:10%;">Profil Pelajar Pancasila</th>
+                <th style="width:12%;">Glosarium</th>
+            </tr>
+        </thead>
+        <tbody>
+            <?php
+            $globalNo = 0;
+            $hasAnyRow = false;
+            foreach ($semGroups as $semLabel => $babRows):
+                if (empty($babRows)) continue;
+                $hasAnyRow = true;
+            ?>
+            <tr class="atp-sem-row">
+                <td colspan="8"><?= htmlspecialchars($semLabel, ENT_QUOTES, 'UTF-8') ?></td>
+            </tr>
+            <?php foreach ($babRows as $br):
+                $globalNo++;
+                $totalJp = max(1, (int)($br['total_jp'] ?? 2));
+                $pekan = !empty($br['pekan_override']) ? (int)$br['pekan_override'] : max(1, (int)ceil($totalJp / $jpPerPekan));
+                $tps = $br['tp_items'] ?? [];
+                $p5Text = trim((string)($br['p5_text'] ?? ''));
+                if ($p5Text === '') {
+                    $p5Text = 'Religius, Kebhinekaan Global, Bergotong Royong, Mandiri, Bernalar Kritis, Kreatif';
+                }
+                $glosText = trim((string)($br['glosarium_text'] ?? ''));
+            ?>
+            <tr>
+                <td style="text-align:center;font-weight:800;color:#1D3B5E;"><?= $globalNo ?>.</td>
+                <td><strong><?= htmlspecialchars((string)($br['elemen'] ?: '-'), ENT_QUOTES, 'UTF-8') ?></strong></td>
+                <td><?= $escNl($br['alur_cp'] ?: '-') ?></td>
+                <td>
+                    <?php if (!empty($tps)): ?>
+                    <ol class="atp-tp-ol">
+                        <?php foreach ($tps as $tItem): ?>
+                        <li>
+                            <?php if (!empty($tItem['kode_tp'])): ?><strong>[<?= htmlspecialchars((string)$tItem['kode_tp'], ENT_QUOTES, 'UTF-8') ?>]</strong> <?php endif; ?>
+                            <?= htmlspecialchars((string)($tItem['tp'] ?? ''), ENT_QUOTES, 'UTF-8') ?>
+                            <?php if (!empty($tItem['atp_list'])): ?>
+                                <div class="atp-tp-sub">
+                                    <em>Alur:</em>
+                                    <?php
+                                    $atpStrs = array_map(function ($a) { return (string)($a['atp'] ?? ''); }, $tItem['atp_list']);
+                                    echo htmlspecialchars(implode(' → ', array_filter($atpStrs)), ENT_QUOTES, 'UTF-8');
+                                    ?>
+                                </div>
+                            <?php endif; ?>
+                        </li>
+                        <?php endforeach; ?>
+                    </ol>
+                    <?php else: ?>
+                        -
+                    <?php endif; ?>
+                </td>
+                <td style="text-align:center;">
+                    <span class="atp-badge-jp"><?= $pekan ?> Pekan<br><?= $totalJp ?> JP</span>
+                </td>
+                <td><span class="atp-key-pill"><?= htmlspecialchars((string)($br['bab_nama'] ?: '-'), ENT_QUOTES, 'UTF-8') ?></span></td>
+                <td><?= $escNl($p5Text) ?></td>
+                <td><?= $glosText !== '' ? $escNl($glosText) : '<span style="color:#94A3B8;">-</span>' ?></td>
+            </tr>
+            <?php endforeach; endforeach; ?>
+            <?php if (!$hasAnyRow): ?>
+            <tr>
+                <td colspan="8" style="text-align:center;color:#64748B;padding:14px;">Belum ada Tujuan Pembelajaran (TP &amp; ATP) yang tersusun untuk kelas/mata pelajaran ini.</td>
+            </tr>
+            <?php endif; ?>
+        </tbody>
+    </table>
+
+    <div class="keep-together">
+        <table class="sig">
+            <tr>
+                <td>
+                    Mengetahui,<br><span class="sig-role">Kepala Sekolah</span>
+                    <div class="sig-space">
+                        <?php if ($meta['stempel_b64'] !== ''): ?><img src="<?= $meta['stempel_b64'] ?>" class="stempel-img" alt="Stempel"><?php endif; ?>
+                        <?php if ($meta['ttd_kepsek_b64'] !== ''): ?><img src="<?= $meta['ttd_kepsek_b64'] ?>" class="ttd-img" alt="TTD"><?php endif; ?>
+                    </div>
+                    <div class="sig-name"><?= $meta['nama_kepsek'] ?></div><br>
+                    <span class="sig-nip"><?= $meta['nip_kepsek'] ?></span>
+                </td>
+                <td>
+                    <?= $meta['titimangsa'] ?>, <?= ilmuna_ma_indo_date(date('Y-m-d')) ?><br>
+                    <span class="sig-role">Guru Mata Pelajaran</span>
+                    <div class="sig-space"></div>
+                    <div class="sig-name"><?= $meta['nama_guru'] ?></div><br>
+                    <span class="sig-nip"><?= $meta['nip_guru'] ?></span>
+                </td>
+            </tr>
+        </table>
+        <div class="doc-footer-note">
+            <span>Ilmuna Learn &bull; Alur dan Tujuan Pembelajaran (ATP) Kurikulum Merdeka</span>
+            <span>Dicetak pada <?= ilmuna_ma_indo_date(date('Y-m-d')) ?></span>
+        </div>
+    </div>
+</div>
+</body>
+</html>
+<?php
+    return ob_get_clean();
+}
+
+/**
  * 12. Generate PDF Binary via Headless Browser (Edge / Chrome)
  */
 function ilmuna_generate_modul_ajar_pdf(array $data, $mode = 'modul') {
@@ -838,14 +1563,20 @@ function ilmuna_generate_modul_ajar_pdf(array $data, $mode = 'modul') {
         return ['ok' => false, 'error' => 'Direktori PDF tidak dapat ditulis.'];
     }
 
-    $prefix = ($mode === 'laporan') ? 'Laporan_Keterlaksanaan' : 'Modul_Ajar';
+    $prefix = ($mode === 'laporan') ? 'Laporan_Keterlaksanaan' : (($mode === 'bab') ? 'Modul_Ajar_Bab' : (($mode === 'atp') ? 'ATP' : 'Modul_Ajar'));
     $uniqueTmp = 'tmp_' . $mode . '_' . bin2hex(random_bytes(5));
     $htmlTmp = $uploadDir . '/' . $uniqueTmp . '.html';
     $pdfPath = $uploadDir . '/' . $prefix . '_' . date('Ymd_His') . '_' . bin2hex(random_bytes(3)) . '.pdf';
 
-    $htmlContent = ($mode === 'laporan')
-        ? ilmuna_render_laporan_modul_pdf_html($data)
-        : ilmuna_render_modul_ajar_pdf_html($data);
+    if ($mode === 'laporan') {
+        $htmlContent = ilmuna_render_laporan_modul_pdf_html($data);
+    } elseif ($mode === 'bab') {
+        $htmlContent = ilmuna_render_modul_ajar_bab_pdf_html($data);
+    } elseif ($mode === 'atp') {
+        $htmlContent = ilmuna_render_atp_pdf_html($data);
+    } else {
+        $htmlContent = ilmuna_render_modul_ajar_pdf_html($data);
+    }
 
     if (!@file_put_contents($htmlTmp, $htmlContent)) {
         return ['ok' => false, 'error' => 'Gagal menulis HTML sementara.'];
@@ -861,7 +1592,15 @@ function ilmuna_generate_modul_ajar_pdf(array $data, $mode = 'modul') {
  */
 function ilmuna_output_modul_ajar_pdf(array $data, $mode = 'modul', $forceHtmlPrint = false, $blobMode = false) {
     $modul = $data['modul'] ?? [];
-    $cleanTitle = preg_replace('/[^a-zA-Z0-9_\-]/', '_', (string)($modul['judul_modul'] ?? 'Modul_Ajar'));
+    if ($mode === 'bab') {
+        $rawTitle = 'Modul_Ajar_' . (string)($data['bab_title'] ?? 'Per_Bab');
+    } elseif ($mode === 'atp') {
+        $kmp = $data['kmp_info'] ?? [];
+        $rawTitle = 'ATP_' . (string)($kmp['fase'] ?? 'Fase') . '_' . (string)($kmp['nama_mata_pelajaran'] ?? 'Mapel') . '_' . (string)($kmp['nama_kelas'] ?? '');
+    } else {
+        $rawTitle = (string)($modul['judul_modul'] ?? 'Modul_Ajar');
+    }
+    $cleanTitle = preg_replace('/[^a-zA-Z0-9_\-]/', '_', $rawTitle);
     $cleanTitle = trim(preg_replace('/_+/', '_', $cleanTitle), '_');
     $cleanTitle = substr($cleanTitle, 0, 80) ?: 'Modul_Ajar';
     $filename = (($mode === 'laporan') ? 'Laporan_Keterlaksanaan_' : '') . $cleanTitle . '.pdf';
@@ -885,9 +1624,15 @@ function ilmuna_output_modul_ajar_pdf(array $data, $mode = 'modul', $forceHtmlPr
         $genErr = (string)($gen['error'] ?? '');
     }
 
-    $html = ($mode === 'laporan')
-        ? ilmuna_render_laporan_modul_pdf_html($data)
-        : ilmuna_render_modul_ajar_pdf_html($data);
+    if ($mode === 'laporan') {
+        $html = ilmuna_render_laporan_modul_pdf_html($data);
+    } elseif ($mode === 'bab') {
+        $html = ilmuna_render_modul_ajar_bab_pdf_html($data);
+    } elseif ($mode === 'atp') {
+        $html = ilmuna_render_atp_pdf_html($data);
+    } else {
+        $html = ilmuna_render_modul_ajar_pdf_html($data);
+    }
 
     // Mode Direct Blob (Client-Side PDF Generator via html2pdf.js) — TANPA dialog window.print()!
     if ($blobMode) {
@@ -898,6 +1643,7 @@ function ilmuna_output_modul_ajar_pdf(array $data, $mode = 'modul', $forceHtmlPr
         echo json_encode([
             'status'         => 'client_pdf',
             'filename'       => $filename,
+            'orientation'    => ($mode === 'atp') ? 'landscape' : 'portrait',
             'html'           => $html,
             'headless_error' => $genErr,
         ], JSON_UNESCAPED_UNICODE);

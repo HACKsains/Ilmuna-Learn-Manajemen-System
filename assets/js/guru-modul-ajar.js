@@ -321,6 +321,7 @@
             cpList: [],
             tpList: [],
             tpCpOptions: [],
+            tpBabList: [],
 
             // Wizard state (Single CP -> Single TP -> Slot Pertemuan PROTA/PROSEM/Kaldik/Jadwal)
             wizStep: 1,
@@ -625,9 +626,9 @@
                         : 'Belum ada data Mata Pelajaran & Rombel yang sesuai dengan filter.');
                 container.innerHTML =
                     '<div class="ma-empty-state">' +
-                        '<div class="ma-empty-icon"><iconify-icon icon="solar:book-bookmark-bold"></iconify-icon></div>' +
-                        '<h3>Tidak Ada Mata Pelajaran Ditemukan</h3>' +
-                        '<p>' + emptyText + '</p>' +
+                    '<div class="ma-empty-icon"><iconify-icon icon="solar:book-bookmark-bold"></iconify-icon></div>' +
+                    '<h3>Tidak Ada Mata Pelajaran Ditemukan</h3>' +
+                    '<p>' + emptyText + '</p>' +
                     '</div>';
                 return;
             }
@@ -639,11 +640,11 @@
                 html += '<div class="ma-subject-card__head">' +
                     '<div class="ma-subject-icon"><iconify-icon icon="' + icon + '"></iconify-icon></div>' +
                     '<div class="ma-subject-meta">' +
-                        '<span class="ma-subject-code">' + esc(subj.kode_mapel) + ' &bull; KKTP ' + esc(subj.kktp) + '</span>' +
-                        '<h3 class="ma-subject-title">' + esc(subj.nama_mata_pelajaran) + '</h3>' +
-                        '<div class="ma-subject-sub">' + subj.classes.length + ' Rombel &bull; ' + subj.total_modul + ' Modul Ajar</div>' +
+                    '<span class="ma-subject-code">' + esc(subj.kode_mapel) + ' &bull; KKTP ' + esc(subj.kktp) + '</span>' +
+                    '<h3 class="ma-subject-title">' + esc(subj.nama_mata_pelajaran) + '</h3>' +
+                    '<div class="ma-subject-sub">' + subj.classes.length + ' Rombel &bull; ' + subj.total_modul + ' Modul Ajar</div>' +
                     '</div>' +
-                '</div>';
+                    '</div>';
 
                 html += '<div class="ma-subject-card__body">';
                 subj.classes.forEach(function (cls) {
@@ -653,28 +654,28 @@
 
                     html += '<div class="ma-class-row" onclick="MA.openKmpMeetings(' + cls.id_kmp + ')">' +
                         '<div class="ma-class-row__top">' +
-                            '<div class="ma-class-name">' +
-                                '<iconify-icon icon="solar:buildings-2-bold" style="color:#0D7A87;flex-shrink:0;"></iconify-icon>' +
-                                '<span>' + esc(cls.nama_kelas) + '</span>' +
-                            '</div>' +
-                            '<span class="ma-tag ma-tag--navy">' + esc(cls.fase) + '</span>' +
+                        '<div class="ma-class-name">' +
+                        '<iconify-icon icon="solar:buildings-2-bold" style="color:#0D7A87;flex-shrink:0;"></iconify-icon>' +
+                        '<span>' + esc(cls.nama_kelas) + '</span>' +
+                        '</div>' +
+                        '<span class="ma-tag ma-tag--navy">' + esc(cls.fase) + '</span>' +
                         '</div>' +
                         '<div class="ma-class-guru">' +
-                            '<iconify-icon icon="solar:user-speak-bold" style="color:#94A3B8;"></iconify-icon>' +
-                            '<span>' + esc(cls.nama_guru) + '</span>' +
+                        '<iconify-icon icon="solar:user-speak-bold" style="color:#94A3B8;"></iconify-icon>' +
+                        '<span>' + esc(cls.nama_guru) + '</span>' +
                         '</div>' +
                         '<div class="ma-class-stats">' +
-                            '<span class="ma-mini-pill ' + cpPillClass + '"><iconify-icon icon="solar:diploma-verified-bold"></iconify-icon> ' + cls.cp_count + ' CP</span>' +
-                            (CFG.canManageTp ? '<span class="ma-mini-pill ' + tpPillClass + '"><iconify-icon icon="solar:target-bold"></iconify-icon> ' + cls.tp_count + ' TP</span>' : '') +
-                            '<span class="ma-mini-pill ma-mini-pill--ma"><iconify-icon icon="solar:book-bookmark-bold"></iconify-icon> ' + cls.modul_total + ' Modul' +
-                                (cls.modul_final > 0 ? ' (' + cls.modul_final + ' Final)' : (cls.modul_published > 0 ? ' (' + cls.modul_published + ' Aktif)' : '')) +
-                            '</span>' +
+                        '<span class="ma-mini-pill ' + cpPillClass + '"><iconify-icon icon="solar:diploma-verified-bold"></iconify-icon> ' + cls.cp_count + ' CP</span>' +
+                        (CFG.canManageTp ? '<span class="ma-mini-pill ' + tpPillClass + '"><iconify-icon icon="solar:target-bold"></iconify-icon> ' + cls.tp_count + ' TP</span>' : '') +
+                        '<span class="ma-mini-pill ma-mini-pill--ma"><iconify-icon icon="solar:book-bookmark-bold"></iconify-icon> ' + cls.modul_total + ' Modul' +
+                        (cls.modul_final > 0 ? ' (' + cls.modul_final + ' Final)' : (cls.modul_published > 0 ? ' (' + cls.modul_published + ' Aktif)' : '')) +
+                        '</span>' +
                         '</div>' +
                         '<div class="ma-progress-wrap" title="Persentase Modul Diterbitkan / Final">' +
-                            '<div class="ma-progress-track"><div class="ma-progress-fill" style="width:' + cls.progress_pct + '%;background:' + pColor + ';"></div></div>' +
-                            '<span class="ma-progress-pct">' + cls.progress_pct + '%</span>' +
+                        '<div class="ma-progress-track"><div class="ma-progress-fill" style="width:' + cls.progress_pct + '%;background:' + pColor + ';"></div></div>' +
+                        '<span class="ma-progress-pct">' + cls.progress_pct + '%</span>' +
                         '</div>' +
-                    '</div>';
+                        '</div>';
                 });
                 html += '</div></div>';
             });
@@ -687,9 +688,14 @@
          * ====================================================================== */
         setSubView(view, skipScroll) {
             this.state.activeSubView = view;
-            document.getElementById('maViewSubjects').style.display = (view === 'subjects') ? 'block' : 'none';
-            document.getElementById('maViewMeetings').style.display = (view === 'meetings') ? 'block' : 'none';
-            document.getElementById('maViewDetail').style.display = (view === 'detail') ? 'block' : 'none';
+            const vSubj = document.getElementById('maViewSubjects');
+            const vMeet = document.getElementById('maViewMeetings');
+            const vDet = document.getElementById('maViewDetail');
+            const vBab = document.getElementById('maViewBabDetail');
+            if (vSubj) vSubj.style.display = (view === 'subjects') ? 'block' : 'none';
+            if (vMeet) vMeet.style.display = (view === 'meetings') ? 'block' : 'none';
+            if (vDet) vDet.style.display = (view === 'detail') ? 'block' : 'none';
+            if (vBab) vBab.style.display = (view === 'bab') ? 'block' : 'none';
             if (!skipScroll) {
                 window.scrollTo({ top: 0, behavior: 'smooth' });
             }
@@ -756,42 +762,48 @@
                     if (CFG.canManageCp) {
                         banners += '<div class="ma-alert-banner ma-alert-banner--amber">' +
                             '<div class="ma-alert-banner__body">' +
-                                '<iconify-icon icon="solar:info-circle-bold"></iconify-icon>' +
-                                '<div>' +
-                                    '<p class="ma-alert-banner__title">Capaian Pembelajaran (CP) belum tersedia untuk ' + esc(info.nama_kelas) + '</p>' +
-                                    '<p class="ma-alert-banner__desc">Tambahkan CP (bisa langsung centang banyak kelas sekaligus) agar Guru dapat menyusun TP dan Modul Ajar.</p>' +
-                                '</div>' +
+                            '<iconify-icon icon="solar:info-circle-bold"></iconify-icon>' +
+                            '<div>' +
+                            '<p class="ma-alert-banner__title">Capaian Pembelajaran (CP) belum tersedia untuk ' + esc(info.nama_kelas) + '</p>' +
+                            '<p class="ma-alert-banner__desc">Tambahkan CP (bisa langsung centang banyak kelas sekaligus) agar Guru dapat menyusun TP dan Modul Ajar.</p>' +
+                            '</div>' +
                             '</div>' +
                             '<button type="button" class="ilmuna-btn ilmuna-btn--gold ilmuna-btn--sm" onclick="MA.openCpModal(null,' + info.id_kmp + ')">' +
-                                '<iconify-icon icon="solar:add-circle-bold"></iconify-icon> Tambah CP' +
+                            '<iconify-icon icon="solar:add-circle-bold"></iconify-icon> Tambah CP' +
                             '</button>' +
-                        '</div>';
+                            '</div>';
                     } else {
                         banners += '<div class="ma-alert-banner ma-alert-banner--amber">' +
                             '<div class="ma-alert-banner__body">' +
-                                '<iconify-icon icon="solar:shield-check-bold"></iconify-icon>' +
-                                '<div>' +
-                                    '<p class="ma-alert-banner__title">Capaian Pembelajaran (CP) belum diinput oleh Admin Kurikulum</p>' +
-                                    '<p class="ma-alert-banner__desc">Hubungi Admin Kurikulum agar CP untuk ' + esc(info.nama_mata_pelajaran) + ' segera ditambahkan.</p>' +
-                                '</div>' +
+                            '<iconify-icon icon="solar:shield-check-bold"></iconify-icon>' +
+                            '<div>' +
+                            '<p class="ma-alert-banner__title">Capaian Pembelajaran (CP) belum diinput oleh Admin Kurikulum</p>' +
+                            '<p class="ma-alert-banner__desc">Hubungi Admin Kurikulum agar CP untuk ' + esc(info.nama_mata_pelajaran) + ' segera ditambahkan.</p>' +
                             '</div>' +
-                        '</div>';
+                            '</div>' +
+                            '</div>';
                     }
                 } else if (d.tp_count === 0 && CFG.canManageTp) {
                     banners += '<div class="ma-alert-banner ma-alert-banner--teal">' +
                         '<div class="ma-alert-banner__body">' +
-                            '<iconify-icon icon="solar:target-bold"></iconify-icon>' +
-                            '<div>' +
-                                '<p class="ma-alert-banner__title">' + d.cp_count + ' CP sudah tersedia! Sekarang susun Tujuan Pembelajaran (TP &amp; ATP)</p>' +
-                                '<p class="ma-alert-banner__desc">Buat TP &amp; ATP dari CP terlebih dahulu sebelum menyusun Modul Ajar.</p>' +
-                            '</div>' +
+                        '<iconify-icon icon="solar:target-bold"></iconify-icon>' +
+                        '<div>' +
+                        '<p class="ma-alert-banner__title">' + d.cp_count + ' CP sudah tersedia! Sekarang susun Tujuan Pembelajaran (TP &amp; ATP)</p>' +
+                        '<p class="ma-alert-banner__desc">Buat TP &amp; ATP dari CP terlebih dahulu sebelum menyusun Modul Ajar.</p>' +
+                        '</div>' +
                         '</div>' +
                         '<button type="button" class="ilmuna-btn ilmuna-btn--teal ilmuna-btn--sm" onclick="MA.jumpToTabWithKmp(\'tp\',' + info.id_kmp + ')">' +
-                            '<iconify-icon icon="solar:add-circle-bold"></iconify-icon> Buat TP &amp; ATP Sekarang' +
+                        '<iconify-icon icon="solar:add-circle-bold"></iconify-icon> Buat TP &amp; ATP Sekarang' +
                         '</button>' +
-                    '</div>';
+                        '</div>';
                 }
                 document.getElementById('meetReadinessBanners').innerHTML = banners;
+
+                const dlBab = document.getElementById('wizBabSuggestions');
+                if (dlBab) {
+                    const babs = Array.isArray(d.bab_suggestions) ? d.bab_suggestions : [];
+                    dlBab.innerHTML = babs.map(function (b) { return '<option value="' + esc(b) + '">'; }).join('');
+                }
 
                 this.renderMeetingsList(d.modul_list || []);
             } catch (err) {
@@ -812,92 +824,481 @@
                     : 'Guru pengampu belum membuat Modul Ajar untuk rombel ini.';
                 container.innerHTML =
                     '<div class="ma-empty-state">' +
-                        '<div class="ma-empty-icon"><iconify-icon icon="solar:document-add-bold"></iconify-icon></div>' +
-                        '<h3>Belum Ada Modul Ajar Pertemuan</h3>' +
-                        '<p>' + desc + '</p>' +
-                        cta +
+                    '<div class="ma-empty-icon"><iconify-icon icon="solar:document-add-bold"></iconify-icon></div>' +
+                    '<h3>Belum Ada Modul Ajar Pertemuan</h3>' +
+                    '<p>' + desc + '</p>' +
+                    cta +
                     '</div>';
                 return;
             }
 
-            const execLabel = { terlaksana: 'Terlaksana', sebagian: 'Sebagian', belum: 'Belum' };
-            let html = '<div class="ma-meeting-grid">';
-
+            // Kelompokkan pertemuan secara otomatis per Bab
+            const babOrder = [];
+            const babMap = {};
             list.forEach(function (m) {
-                const isArchived = m.status === 'Archived';
-                const isFinal = !isArchived && m.meeting_status === 'final';
-                const isPub = !isArchived && m.status === 'Published' && !isFinal;
-                const isDraft = !isArchived && m.status === 'Draft' && !isFinal;
-                let stBadge = '<span class="ma-status-pill ma-status-pill--draft"><iconify-icon icon="solar:pen-bold"></iconify-icon> Draft</span>';
-                if (isArchived) {
-                    stBadge = '<span class="ma-status-pill ma-status-pill--archived"><iconify-icon icon="solar:archive-bold"></iconify-icon> Diarsipkan</span>';
-                } else if (isFinal) {
-                    stBadge = '<span class="ma-status-pill ma-status-pill--final"><iconify-icon icon="solar:lock-bold"></iconify-icon> Final (Terkunci)</span>';
-                } else if (isPub) {
-                    stBadge = '<span class="ma-status-pill ma-status-pill--published"><iconify-icon icon="solar:check-circle-bold"></iconify-icon> Terbitkan</span>';
+                const bKey = m.bab_key || 'bab_umum';
+                const bLabel = m.bab_label || m.nama_bab || 'Bab 1';
+                if (!babMap[bKey]) {
+                    babMap[bKey] = { key: bKey, label: bLabel, items: [] };
+                    babOrder.push(bKey);
                 }
+                babMap[bKey].items.push(m);
+            });
 
-                let rightActions = '';
-                // Admin: saat Published -> HANYA Kembalikan ke Draft; saat Final -> Kembalikan ke Guru (Terbitkan) + Arsipkan
-                if (CFG.canUnlockFinal) {
-                    if (isPub) {
-                        rightActions += '<button type="button" class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" onclick="MA.reopenToDraftModul(' + m.id + ', false)" title="Buka & Kembalikan ke Draft agar Guru bisa menyunting kembali">' +
-                            '<iconify-icon icon="solar:undo-left-bold"></iconify-icon> Kembalikan ke Draft' +
-                        '</button>';
+            const execLabel = { terlaksana: 'Terlaksana', sebagian: 'Sebagian', belum: 'Belum' };
+            let html = '<div class="ma-bab-groups">';
+
+            babOrder.forEach(function (bKey, bIdx) {
+                const grp = babMap[bKey];
+                grp.items.sort(function (a, b) {
+                    const pa = Number(a.pertemuan_ke || 0);
+                    const pb = Number(b.pertemuan_ke || 0);
+                    return pa !== pb ? (pa - pb) : (Number(a.id || 0) - Number(b.id || 0));
+                });
+
+                let totalJpBab = 0;
+                let totalMntBab = 0;
+                grp.items.forEach(function (it) {
+                    totalJpBab += Number(it.jumlah_jp || 2);
+                    totalMntBab += Number(it.total_menit || 90);
+                });
+
+                // Ringkasan otomatis per pertemuan: Model, Metode, Sintaks
+                let summaryHtml = '<div class="ma-bab-summary-list">';
+                grp.items.forEach(function (m) {
+                    const modelsArr = Array.isArray(m.model_names) && m.model_names.length
+                        ? m.model_names
+                        : (m.primary_model_name ? [m.primary_model_name] : []);
+                    const metodesArr = Array.isArray(m.metode_names) && m.metode_names.length
+                        ? m.metode_names
+                        : (m.primary_metode_name ? [m.primary_metode_name] : []);
+                    const sintaksArr = Array.isArray(m.sintaks_list) ? m.sintaks_list : [];
+                    const sintaksStr = sintaksArr.length
+                        ? sintaksArr.map(function (st) { return (st.tahap_ke ? st.tahap_ke + '. ' : '') + st.nama_fase; }).join(' → ')
+                        : 'Mengikuti skenario kegiatan pertemuan';
+
+                    summaryHtml += '<div class="ma-bab-summary-row" onclick="MA.openModulDetail(' + m.id + ')">' +
+                        '<span class="ma-bab-summary-pert">Pertemuan ' + esc(m.pertemuan_ke) + '</span>' +
+                        '<div class="ma-bab-summary-info">' +
+                        '<div class="ma-bab-summary-ped">' +
+                        '<span class="ma-bab-ped-pill ma-bab-ped-pill--model"><iconify-icon icon="solar:layers-minimalistic-bold"></iconify-icon> <strong>Model:</strong> ' + esc(modelsArr.length ? modelsArr.join(', ') : '-') + '</span>' +
+                        '<span class="ma-bab-ped-pill ma-bab-ped-pill--metode"><iconify-icon icon="solar:check-circle-bold"></iconify-icon> <strong>Metode:</strong> ' + esc(metodesArr.length ? metodesArr.join(', ') : '-') + '</span>' +
+                        '</div>' +
+                        '<div class="ma-bab-summary-sintaks"><iconify-icon icon="solar:routing-2-bold"></iconify-icon> <span><strong>Sintaks:</strong> ' + esc(sintaksStr) + '</span></div>' +
+                        '</div>' +
+                        '</div>';
+                });
+                summaryHtml += '</div>';
+
+                const encodedBabKey = esc(grp.key).replace(/'/g, "\\'");
+                html += '<div class="ma-bab-group">' +
+                    '<div class="ma-bab-group__head">' +
+                    '<div class="ma-bab-group__title-wrap">' +
+                    '<div class="ma-bab-group__icon"><iconify-icon icon="solar:book-2-bold"></iconify-icon></div>' +
+                    '<div>' +
+                    '<div class="ma-bab-group__eyebrow">MODUL AJAR PER BAB &bull; BAB ' + (bIdx + 1) + '</div>' +
+                    '<h3 class="ma-bab-group__title">' + esc(grp.label) + '</h3>' +
+                    '<div class="ma-bab-group__meta">' +
+                    '<span class="ma-tag ma-tag--navy"><iconify-icon icon="solar:calendar-mark-bold"></iconify-icon> ' + grp.items.length + ' Pertemuan</span>' +
+                    '<span class="ma-tag ma-tag--teal"><iconify-icon icon="solar:clock-circle-bold"></iconify-icon> ' + totalJpBab + ' JP (' + totalMntBab + ' Menit)</span>' +
+                    '</div>' +
+                    '</div>' +
+                    '</div>' +
+                    '<div class="ma-bab-group__actions">' +
+                    '<button type="button" class="ilmuna-btn ilmuna-btn--teal ilmuna-btn--sm" onclick="MA.openBabDetail(' + MA.state.activeKmpId + ',\'' + encodedBabKey + '\')">' +
+                    '<iconify-icon icon="solar:book-bookmark-bold"></iconify-icon> Lihat Modul Per Bab' +
+                    '</button>' +
+                    '<button type="button" class="ilmuna-btn ilmuna-btn--sky ilmuna-btn--sm" onclick="MA.downloadBabPdfBlob(' + MA.state.activeKmpId + ',\'' + encodedBabKey + '\',this)" title="Unduh PDF Modul Ajar Gabungan Per Bab (Deep Learning)">' +
+                    '<iconify-icon icon="solar:download-minimalistic-bold"></iconify-icon> Unduh PDF Per Bab' +
+                    '</button>' +
+                    '</div>' +
+                    '</div>' +
+                    summaryHtml +
+                    '<div class="ma-meeting-grid">';
+
+                grp.items.forEach(function (m) {
+                    const isArchived = m.status === 'Archived';
+                    const isFinal = !isArchived && m.meeting_status === 'final';
+                    const isPub = !isArchived && m.status === 'Published' && !isFinal;
+                    const isDraft = !isArchived && m.status === 'Draft' && !isFinal;
+                    let stBadge = '<span class="ma-status-pill ma-status-pill--draft"><iconify-icon icon="solar:pen-bold"></iconify-icon> Draft</span>';
+                    if (isArchived) {
+                        stBadge = '<span class="ma-status-pill ma-status-pill--archived"><iconify-icon icon="solar:archive-bold"></iconify-icon> Diarsipkan</span>';
                     } else if (isFinal) {
-                        rightActions += '<button type="button" class="ilmuna-btn ilmuna-btn--teal ilmuna-btn--sm" onclick="MA.unlockFinalModul(' + m.id + ', false)" title="Kembalikan ke Guru (Status Terbitkan / Published)">' +
-                            '<iconify-icon icon="solar:lock-unlocked-bold"></iconify-icon> Kembalikan ke Guru' +
-                        '</button>';
-                        rightActions += '<button type="button" class="ilmuna-btn ilmuna-btn--navy ilmuna-btn--sm" onclick="MA.archiveModul(' + m.id + ', false)" title="Arsipkan Modul Ajar (Masuk Tab Arsip Admin &amp; Sembunyikan di Guru)">' +
-                            '<iconify-icon icon="solar:archive-bold"></iconify-icon> Arsipkan' +
-                        '</button>';
+                        stBadge = '<span class="ma-status-pill ma-status-pill--final"><iconify-icon icon="solar:lock-bold"></iconify-icon> Final (Terkunci)</span>';
+                    } else if (isPub) {
+                        stBadge = '<span class="ma-status-pill ma-status-pill--published"><iconify-icon icon="solar:check-circle-bold"></iconify-icon> Terbitkan</span>';
                     }
-                }
-                if (CFG.canManageModul) {
-                    rightActions += '<button type="button" class="ilmuna-btn-icon" title="Duplikasi Pertemuan" onclick="MA.duplicateModul(' + m.id + ')"><iconify-icon icon="solar:copy-bold"></iconify-icon></button>';
-                    if (isDraft) {
-                        rightActions += '<button type="button" class="ilmuna-btn-icon ilmuna-btn-icon--del" title="Hapus Modul Ajar" onclick="MA.deleteModul(' + m.id + ')"><iconify-icon icon="solar:trash-bin-trash-bold"></iconify-icon></button>';
-                    }
-                }
 
-                html += '<div class="ma-meeting-card">' +
-                    '<div class="ma-meeting-card__top">' +
+                    let rightActions = '';
+                    // Admin: saat Published -> HANYA Kembalikan ke Draft; saat Final -> Kembalikan ke Guru (Terbitkan) + Arsipkan
+                    if (CFG.canUnlockFinal) {
+                        if (isPub) {
+                            rightActions += '<button type="button" class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" onclick="MA.reopenToDraftModul(' + m.id + ', false)" title="Buka & Kembalikan ke Draft agar Guru bisa menyunting kembali">' +
+                                '<iconify-icon icon="solar:undo-left-bold"></iconify-icon> Kembalikan ke Draft' +
+                                '</button>';
+                        } else if (isFinal) {
+                            rightActions += '<button type="button" class="ilmuna-btn ilmuna-btn--teal ilmuna-btn--sm" onclick="MA.unlockFinalModul(' + m.id + ', false)" title="Kembalikan ke Guru (Status Terbitkan / Published)">' +
+                                '<iconify-icon icon="solar:lock-unlocked-bold"></iconify-icon> Kembalikan ke Guru' +
+                                '</button>';
+                            rightActions += '<button type="button" class="ilmuna-btn ilmuna-btn--navy ilmuna-btn--sm" onclick="MA.archiveModul(' + m.id + ', false)" title="Arsipkan Modul Ajar (Masuk Tab Arsip Admin &amp; Sembunyikan di Guru)">' +
+                                '<iconify-icon icon="solar:archive-bold"></iconify-icon> Arsipkan' +
+                                '</button>';
+                        }
+                    }
+                    if (CFG.canManageModul) {
+                        rightActions += '<button type="button" class="ilmuna-btn-icon" title="Duplikasi Pertemuan" onclick="MA.duplicateModul(' + m.id + ')"><iconify-icon icon="solar:copy-bold"></iconify-icon></button>';
+                        if (isDraft) {
+                            rightActions += '<button type="button" class="ilmuna-btn-icon ilmuna-btn-icon--del" title="Hapus Modul Ajar" onclick="MA.deleteModul(' + m.id + ')"><iconify-icon icon="solar:trash-bin-trash-bold"></iconify-icon></button>';
+                        }
+                    }
+
+                    const mModels = (Array.isArray(m.model_names) && m.model_names.length) ? m.model_names.join(', ') : (m.primary_model_name || '');
+                    const mMetodes = (Array.isArray(m.metode_names) && m.metode_names.length) ? m.metode_names.join(', ') : (m.primary_metode_name || '');
+
+                    html += '<div class="ma-meeting-card">' +
+                        '<div class="ma-meeting-card__top">' +
                         '<span class="ma-pertemuan-badge"><iconify-icon icon="solar:calendar-mark-bold"></iconify-icon> Pertemuan ke-' + m.pertemuan_ke + '</span>' +
                         stBadge +
-                    '</div>' +
-                    '<h3 class="ma-meeting-title" onclick="MA.openModulDetail(' + m.id + ')">' + esc(m.judul_modul) + '</h3>' +
-                    '<div class="ma-meeting-meta-row">' +
+                        '</div>' +
+                        '<h3 class="ma-meeting-title" onclick="MA.openModulDetail(' + m.id + ')">' + esc(m.judul_modul) + '</h3>' +
+                        '<div class="ma-meeting-meta-row">' +
                         '<span class="ma-meeting-meta-item"><iconify-icon icon="solar:calendar-bold"></iconify-icon> ' + formatDateIndo(m.tanggal) + (m.jam_mulai ? ' (' + esc(m.jam_mulai) + '-' + esc(m.jam_selesai || '') + ')' : '') + '</span>' +
                         '<span class="ma-meeting-meta-item"><iconify-icon icon="solar:clock-circle-bold"></iconify-icon> ' + m.jumlah_jp + ' JP (' + m.total_menit + ' mnt)</span>' +
                         '<span class="ma-meeting-meta-item"><iconify-icon icon="solar:bookmark-bold"></iconify-icon> ' + esc(m.tahun_pelajaran) + ' &bull; ' + esc(m.semester) + '</span>' +
-                    '</div>' +
-                    '<div class="ma-meeting-tags">' +
-                        (m.primary_model_name ? '<span class="ma-tag ma-tag--gold">' + esc(m.primary_model_name) + '</span>' : '') +
-                        (m.lampiran && m.lampiran.length ? '<span class="ma-tag ma-tag--teal"><iconify-icon icon="solar:qr-code-bold"></iconify-icon> ' + m.lampiran.length + ' Lampiran QR</span>' : '') +
-                    '</div>' +
-                    '<div class="ma-exec-mini">' +
+                        '</div>' +
+                        '<div class="ma-meeting-tags">' +
+                        (mModels ? '<span class="ma-tag ma-tag--navy">' + esc(mModels) + '</span>' : '') +
+                        (mMetodes ? '<span class="ma-tag ma-tag--teal">' + esc(mMetodes) + '</span>' : '') +
+                        (m.lampiran && m.lampiran.length ? '<span class="ma-tag"><iconify-icon icon="solar:qr-code-bold"></iconify-icon> ' + m.lampiran.length + ' Lampiran QR</span>' : '') +
+                        '</div>' +
+                        '<div class="ma-exec-mini">' +
                         '<span>Keterlaksanaan:</span>' +
                         '<span class="ma-exec-dot ma-exec-dot--' + esc(m.status_pembukaan) + '">Buka: ' + (execLabel[m.status_pembukaan] || 'Belum') + '</span>' +
                         '<span class="ma-exec-dot ma-exec-dot--' + esc(m.status_inti) + '">Inti: ' + (execLabel[m.status_inti] || 'Belum') + '</span>' +
                         '<span class="ma-exec-dot ma-exec-dot--' + esc(m.status_penutup) + '">Tutup: ' + (execLabel[m.status_penutup] || 'Belum') + '</span>' +
-                    '</div>' +
-                    '<div class="ma-meeting-card__foot">' +
+                        '</div>' +
+                        '<div class="ma-meeting-card__foot">' +
                         '<div class="ma-card-actions">' +
-                            '<button type="button" class="ilmuna-btn ilmuna-btn--teal ilmuna-btn--sm" onclick="MA.openModulDetail(' + m.id + ')">' +
-                                '<iconify-icon icon="solar:eye-bold"></iconify-icon> Detail' +
-                            '</button>' +
-                            '<button type="button" class="ilmuna-btn ilmuna-btn--sky ilmuna-btn--sm" onclick="MA.downloadPdfBlob(\'modul\',' + m.id + ',this)" title="Unduh PDF Modul Ajar Langsung">' +
-                                '<iconify-icon icon="solar:download-minimalistic-bold"></iconify-icon> PDF Modul' +
-                            '</button>' +
-                            ((isPub || isFinal) ? '<button type="button" class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" onclick="MA.downloadPdfBlob(\'laporan\',' + m.id + ',this)" title="Unduh Laporan Keterlaksanaan PDF Langsung"><iconify-icon icon="solar:document-text-bold"></iconify-icon> Laporan PDF</button>' : '') +
+                        '<button type="button" class="ilmuna-btn ilmuna-btn--teal ilmuna-btn--sm" onclick="MA.openModulDetail(' + m.id + ')">' +
+                        '<iconify-icon icon="solar:eye-bold"></iconify-icon> Detail' +
+                        '</button>' +
+                        '<button type="button" class="ilmuna-btn ilmuna-btn--sky ilmuna-btn--sm" onclick="MA.downloadPdfBlob(\'modul\',' + m.id + ',this)" title="Unduh PDF Modul Ajar Pertemuan Ini">' +
+                        '<iconify-icon icon="solar:download-minimalistic-bold"></iconify-icon> PDF Modul' +
+                        '</button>' +
+                        ((isPub || isFinal) ? '<button type="button" class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" onclick="MA.downloadPdfBlob(\'laporan\',' + m.id + ',this)" title="Unduh Laporan Keterlaksanaan PDF Langsung"><iconify-icon icon="solar:document-text-bold"></iconify-icon> Laporan PDF</button>' : '') +
                         '</div>' +
                         '<div class="ma-card-actions">' + rightActions + '</div>' +
-                    '</div>' +
-                '</div>';
+                        '</div>' +
+                        '</div>';
+                });
+
+                html += '</div></div>';
             });
 
             html += '</div>';
             container.innerHTML = html;
+        },
+
+        async openBabDetail(idKmp, babKey) {
+            this.state.activeKmpId = Number(idKmp);
+            this.setSubView('bab');
+            const cont = document.getElementById('maBabDetailContainer');
+            if (cont) cont.innerHTML = '<div class="ma-skeleton-card" style="height:260px;"></div>';
+            try {
+                const res = await apiGet('get_bab_detail', { id_kmp: idKmp, bab_key: babKey || '' });
+                this.renderBabDetailView(res.data);
+            } catch (err) {
+                notify('error', err.message, 'Gagal Membuka Modul Per Bab');
+                this.backToMeetings();
+            }
+        },
+
+        renderBabDetailView(data) {
+            if (!data || !Array.isArray(data.meetings) || !data.meetings.length) return;
+            const kmp = data.kmp_info || {};
+            const sek = data.sekolah || {};
+            const meetings = data.meetings;
+            const firstM = meetings[0];
+            const babTitle = data.bab_title || firstM.bab_label || 'Bab 1';
+            const babKey = data.bab_key || firstM.bab_key || '';
+
+            let totalJp = 0;
+            let totalMnt = 0;
+            const p5Set = {};
+            const mediaSet = {};
+            const sumberSet = {};
+            const pemahamanList = [];
+            const pemantikList = [];
+            const asDiag = [], asForm = [], asSum = [], pengRem = [], refGuru = [], refSiswa = [];
+            const lkpdList = [], bahanList = [], glosList = [], allLampiran = [];
+            const seenLamp = {};
+
+            meetings.forEach(function (mt) {
+                totalJp += Number(mt.jumlah_jp || 2);
+                totalMnt += Number(mt.total_menit || 90);
+
+                String(mt.profil_pelajar_pancasila || '').split(/[\r\n,;]+/).forEach(function (x) {
+                    const t = x.trim(); if (t) p5Set[t] = true;
+                });
+                String(mt.media_pembelajaran || '').split(/[\r\n,;]+/).forEach(function (x) {
+                    const t = x.trim(); if (t) mediaSet[t] = true;
+                });
+                String(mt.sumber_belajar || '').split(/[\r\n;]+/).forEach(function (x) {
+                    const t = x.trim(); if (t) sumberSet[t] = true;
+                });
+
+                const pTag = 'Pertemuan ' + mt.pertemuan_ke;
+                if (mt.pemahaman_bermakna && mt.pemahaman_bermakna.trim()) pemahamanList.push({ p: pTag, text: mt.pemahaman_bermakna.trim() });
+                if (mt.pertanyaan_pemantik && mt.pertanyaan_pemantik.trim()) pemantikList.push({ p: pTag, text: mt.pertanyaan_pemantik.trim() });
+                if (mt.asesmen_diagnostik && mt.asesmen_diagnostik.trim()) asDiag.push({ p: pTag, text: mt.asesmen_diagnostik.trim() });
+                if (mt.asesmen_formatif && mt.asesmen_formatif.trim()) asForm.push({ p: pTag, text: mt.asesmen_formatif.trim() });
+                if (mt.asesmen_sumatif && mt.asesmen_sumatif.trim()) asSum.push({ p: pTag, text: mt.asesmen_sumatif.trim() });
+                if (mt.pengayaan_remedial && mt.pengayaan_remedial.trim()) pengRem.push({ p: pTag, text: mt.pengayaan_remedial.trim() });
+                if (mt.refleksi_guru && mt.refleksi_guru.trim()) refGuru.push({ p: pTag, text: mt.refleksi_guru.trim() });
+                if (mt.refleksi_siswa && mt.refleksi_siswa.trim()) refSiswa.push({ p: pTag, text: mt.refleksi_siswa.trim() });
+                if (mt.lkpd && mt.lkpd.trim()) lkpdList.push({ p: pTag, text: mt.lkpd.trim() });
+                if (mt.bahan_bacaan && mt.bahan_bacaan.trim()) bahanList.push({ p: pTag, text: mt.bahan_bacaan.trim() });
+                if (mt.glosarium && mt.glosarium.trim()) glosList.push({ p: pTag, text: mt.glosarium.trim() });
+
+                (mt.lampiran || []).forEach(function (lf) {
+                    const k = lf.url || lf.file_path || lf.id;
+                    if (k && !seenLamp[k]) {
+                        seenLamp[k] = true;
+                        allLampiran.push(Object.assign({}, lf, { _pert: mt.pertemuan_ke }));
+                    }
+                });
+            });
+
+            const encodedBabKey = esc(babKey).replace(/'/g, "\\'");
+            document.getElementById('babDetTitle').innerHTML =
+                '<span class="ma-tag ma-tag--teal" style="vertical-align:middle;margin-right:6px;">MODUL PER BAB</span> ' + esc(babTitle);
+            document.getElementById('babDetSubMeta').innerHTML =
+                '<span><iconify-icon icon="solar:book-2-bold"></iconify-icon> ' + esc(kmp.nama_mata_pelajaran || '-') + '</span>' +
+                '<span><iconify-icon icon="solar:buildings-2-bold"></iconify-icon> ' + esc(kmp.nama_kelas || '-') + ' (' + esc(firstM.fase || kmp.fase || 'Fase E') + ')</span>' +
+                '<span><iconify-icon icon="solar:calendar-mark-bold"></iconify-icon> ' + meetings.length + ' Pertemuan &bull; ' + totalJp + ' JP (' + totalMnt + ' Menit)</span>' +
+                '<span><iconify-icon icon="solar:user-speak-bold"></iconify-icon> ' + esc(kmp.nama_guru || 'Dewan Guru') + '</span>';
+
+            document.getElementById('babDetTopActions').innerHTML =
+                '<button type="button" class="ilmuna-btn ilmuna-btn--sky ilmuna-btn--sm" onclick="MA.downloadBabPdfBlob(' + Number(kmp.id_kmp || this.state.activeKmpId) + ',\'' + encodedBabKey + '\',this)">' +
+                '<iconify-icon icon="solar:download-minimalistic-bold"></iconify-icon> Unduh PDF Modul Per Bab' +
+                '</button>';
+
+            const p5List = Object.keys(p5Set);
+            const mediaList = Object.keys(mediaSet);
+            const sumberList = Object.keys(sumberSet);
+            const cpRows = Array.isArray(data.all_cp_rows) ? data.all_cp_rows : [];
+
+            const renderJoinedBlocks = function (arr, emptyMsg) {
+                if (!arr.length) return '<div class="ma-selected-empty">' + esc(emptyMsg || 'Belum diisi.') + '</div>';
+                return arr.map(function (it) {
+                    return '<div class="ma-bab-note-item"><span class="ma-tag ma-tag--navy" style="margin-bottom:5px;">' + esc(it.p) + '</span><div>' + nl2brEsc(it.text) + '</div></div>';
+                }).join('');
+            };
+
+            // Section II.A: Tabel CP
+            let cpTableHtml = '<div class="ma-selected-empty">Belum ada Capaian Pembelajaran (CP) tertaut.</div>';
+            if (cpRows.length) {
+                cpTableHtml = '<div class="ma-bab-table-wrap"><table class="ma-bab-table"><thead><tr><th style="width:24%;">Elemen</th><th>Capaian Pembelajaran (CP)</th></tr></thead><tbody>' +
+                    cpRows.map(function (c) {
+                        return '<tr><td><strong>' + esc(c.nama_elemen || 'Elemen') + '</strong></td><td>' + nl2brEsc(c.cp || '-') + '</td></tr>';
+                    }).join('') +
+                    '</tbody></table></div>';
+            }
+
+            // Section II.B: TP/ATP/ITP per Pertemuan
+            const tpPerMeetHtml = meetings.map(function (mt) {
+                const tps = Array.isArray(mt.tp_rows_resolved) ? mt.tp_rows_resolved : [];
+                let tpLines = '';
+                if (tps.length) {
+                    tpLines = '<ul class="ma-bab-ul">' + tps.map(function (t) {
+                        return '<li>' + (t.kode_tp ? '<strong>[' + esc(t.kode_tp) + ']</strong> ' : '') + esc(t.tp || '') + '</li>';
+                    }).join('') + '</ul>';
+                } else if (mt.tp_custom) {
+                    tpLines = '<div>' + nl2brEsc(mt.tp_custom) + '</div>';
+                } else {
+                    tpLines = '<span style="color:#64748B;">-</span>';
+                }
+                return '<div class="ma-bab-tp-card">' +
+                    '<div class="ma-bab-tp-card__head">' +
+                    '<span class="ma-pertemuan-badge">Pertemuan ' + esc(mt.pertemuan_ke) + '</span>' +
+                    '<span class="ma-tag">' + esc(mt.jumlah_jp) + ' JP (' + esc(mt.total_menit) + ' mnt)</span>' +
+                    (mt.tanggal ? '<span class="ma-tag ma-tag--teal">' + formatDateIndo(mt.tanggal) + '</span>' : '') +
+                    '</div>' +
+                    '<div style="font-size:13px;color:#0F172A;margin-top:6px;">' + tpLines + '</div>' +
+                    (mt.atp_custom ? '<div class="ma-bab-subtext"><strong>ATP:</strong> ' + nl2brEsc(mt.atp_custom) + '</div>' : '') +
+                    (mt.itp_custom ? '<div class="ma-bab-subtext"><strong>Indikator (ITP):</strong> ' + nl2brEsc(mt.itp_custom) + '</div>' : '') +
+                    '</div>';
+            }).join('');
+
+            // Section II.D: Kerangka Pembelajaran (Tabel Pemetaan Pertemuan -> Model -> Metode -> Sintaks)
+            const kerangkaRowsHtml = meetings.map(function (mt) {
+                const mArr = Array.isArray(mt.model_names) && mt.model_names.length ? mt.model_names : (mt.primary_model_name ? [mt.primary_model_name] : ['-']);
+                const mtArr = Array.isArray(mt.metode_names) && mt.metode_names.length ? mt.metode_names : (mt.primary_metode_name ? [mt.primary_metode_name] : ['-']);
+                const sxArr = Array.isArray(mt.sintaks_list) ? mt.sintaks_list : [];
+                const sxText = sxArr.length
+                    ? sxArr.map(function (s) { return (s.tahap_ke ? s.tahap_ke + '. ' : '') + s.nama_fase; }).join(' → ')
+                    : '-';
+                return '<tr>' +
+                    '<td><strong>Pertemuan ' + esc(mt.pertemuan_ke) + '</strong><div style="font-size:11px;color:#64748B;">' + esc(mt.jumlah_jp) + ' JP (' + esc(mt.total_menit) + ' mnt)</div></td>' +
+                    '<td>' + esc(mArr.join(', ')) + '</td>' +
+                    '<td>' + esc(mtArr.join(', ')) + '</td>' +
+                    '<td>' + esc(sxText) + '</td>' +
+                    '</tr>';
+            }).join('');
+
+            // Section III: Langkah-Langkah Pembelajaran Per Pertemuan (Otomatis dari tiap pertemuan!)
+            const langkahPerMeetHtml = meetings.map(function (mt) {
+                const mArr = Array.isArray(mt.model_names) && mt.model_names.length ? mt.model_names : (mt.primary_model_name ? [mt.primary_model_name] : ['-']);
+                const mtArr = Array.isArray(mt.metode_names) && mt.metode_names.length ? mt.metode_names : (mt.primary_metode_name ? [mt.primary_metode_name] : ['-']);
+                const sxArr = Array.isArray(mt.sintaks_list) ? mt.sintaks_list : [];
+
+                let sintaksHtml = '';
+                if (sxArr.length) {
+                    sintaksHtml = '<div class="ma-bab-sintaks-box">' +
+                        '<div class="ma-bab-sintaks-box__title"><iconify-icon icon="solar:routing-2-bold"></iconify-icon> Sintaks Model Pembelajaran (' + esc(mArr.join(', ')) + ')</div>' +
+                        '<ol class="ma-sintaks-ol">' +
+                        sxArr.map(function (st) {
+                            return '<li><strong>' + esc(st.nama_fase || ('Tahap ' + st.tahap_ke)) + '</strong>' +
+                                (st.aktivitas_guru ? '<div class="ma-sintaks-sub"><span>Guru:</span> ' + esc(st.aktivitas_guru) + '</div>' : '') +
+                                (st.aktivitas_siswa ? '<div class="ma-sintaks-sub"><span>Siswa:</span> ' + esc(st.aktivitas_siswa) + '</div>' : '') +
+                                '</li>';
+                        }).join('') +
+                        '</ol>' +
+                        '</div>';
+                }
+
+                return '<div class="ma-bab-meet-block">' +
+                    '<div class="ma-bab-meet-banner">' +
+                    '<div>' +
+                    '<div class="ma-bab-meet-banner__title">Pertemuan ke-' + esc(mt.pertemuan_ke) + ' &mdash; ' + esc(mt.judul_modul) + '</div>' +
+                    '<div class="ma-bab-meet-banner__meta">' +
+                    (mt.tanggal ? formatDateIndo(mt.tanggal) + ' &bull; ' : '') +
+                    esc(mt.jumlah_jp) + ' JP (' + esc(mt.total_menit) + ' Menit) &bull; Buka ' + esc(mt.durasi_pembukaan) + 'm / Inti ' + esc(mt.durasi_inti) + 'm / Tutup ' + esc(mt.durasi_penutup) + 'm' +
+                    '</div>' +
+                    '</div>' +
+                    '<button type="button" class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" onclick="MA.openModulDetail(' + mt.id + ')">' +
+                    '<iconify-icon icon="solar:pen-bold"></iconify-icon> Buka Detail Pertemuan' +
+                    '</button>' +
+                    '</div>' +
+                    '<div class="ma-bab-pedag-panel">' +
+                    '<div><span class="ma-bab-ped-lbl">Model Pembelajaran</span><div class="ma-bab-ped-val">' + esc(mArr.join(', ')) + '</div></div>' +
+                    '<div><span class="ma-bab-ped-lbl">Metode Pembelajaran</span><div class="ma-bab-ped-val">' + esc(mtArr.join(', ')) + '</div></div>' +
+                    '</div>' +
+                    sintaksHtml +
+                    '<div class="ma-bab-stages">' +
+                    '<div class="ma-bab-stage">' +
+                    '<div class="ma-bab-stage__head"><span>A. Kegiatan Pendahuluan (Berkesadaran, Bermakna, Menggembirakan)</span><span class="ma-tag">' + esc(mt.durasi_pembukaan) + ' Menit</span></div>' +
+                    '<div class="ma-bab-stage__body">' + (mt.kegiatan_pendahuluan ? nl2brEsc(mt.kegiatan_pendahuluan) : '-') + '</div>' +
+                    '</div>' +
+                    '<div class="ma-bab-stage ma-bab-stage--inti">' +
+                    '<div class="ma-bab-stage__head"><span>B. Kegiatan Inti (Memahami, Mengaplikasi, Merefleksi)</span><span class="ma-tag ma-tag--teal">' + esc(mt.durasi_inti) + ' Menit</span></div>' +
+                    '<div class="ma-bab-stage__body">' + (mt.kegiatan_inti ? nl2brEsc(mt.kegiatan_inti) : '-') + '</div>' +
+                    '</div>' +
+                    '<div class="ma-bab-stage">' +
+                    '<div class="ma-bab-stage__head"><span>C. Kegiatan Penutup (Umpan Balik, Simpulan &amp; Perencanaan Lanjutan)</span><span class="ma-tag">' + esc(mt.durasi_penutup) + ' Menit</span></div>' +
+                    '<div class="ma-bab-stage__body">' + (mt.kegiatan_penutup ? nl2brEsc(mt.kegiatan_penutup) : '-') + '</div>' +
+                    '</div>' +
+                    '</div>' +
+                    '</div>';
+            }).join('');
+
+            // Section V: QR Lampiran Gabungan
+            const lampHtml = allLampiran.length
+                ? '<div class="ma-qr-list">' + allLampiran.map(function (f, idx) {
+                    const fullUrl = f.url || (CFG.baseUrl + '/' + String(f.file_path || '').replace(/^\/+/, ''));
+                    const qrSrc = CFG.endpoint + '?api=1&action=qr_svg&url=' + encodeURIComponent(fullUrl);
+                    return '<div class="ma-qr-item">' +
+                        '<div class="ma-qr-thumb"><img src="' + esc(qrSrc) + '" alt="QR Lampiran #' + (idx + 1) + '"></div>' +
+                        '<div class="ma-qr-meta">' +
+                        '<div class="ma-qr-name">#' + (idx + 1) + ' ' + esc(f.file_name) + ' <span class="ma-tag">Pertemuan ' + esc(f._pert) + '</span></div>' +
+                        '<div class="ma-qr-url">' + esc(fullUrl) + '</div>' +
+                        '<div class="ma-qr-actions"><a href="' + esc(fullUrl) + '" target="_blank" class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm"><iconify-icon icon="solar:external-link-bold"></iconify-icon> Buka / Unduh</a></div>' +
+                        '</div>' +
+                        '</div>';
+                }).join('') + '</div>'
+                : '<div class="ma-selected-empty">Belum ada lampiran digital pada Bab ini.</div>';
+
+            document.getElementById('maBabDetailContainer').innerHTML =
+                // SECTION I: IDENTITAS & INFORMASI UMUM
+                '<div class="ma-section-card">' +
+                '<div class="ma-section-card__head"><h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:document-text-bold"></iconify-icon></span> I. Identitas &amp; Informasi Umum Modul (Deep Learning)</h3></div>' +
+                '<div class="ma-section-card__body">' +
+                '<div class="ma-bab-table-wrap" style="margin-bottom:14px;">' +
+                '<table class="ma-bab-table">' +
+                '<tbody>' +
+                '<tr><th style="width:22%;">Satuan Pendidikan</th><td style="width:28%;">' + esc(sek.nama_sekolah || 'Satuan Pendidikan') + '</td><th style="width:22%;">Tahun / Semester</th><td style="width:28%;">' + esc(firstM.tahun_pelajaran || '-') + ' / ' + esc(firstM.semester || '-') + '</td></tr>' +
+                '<tr><th>Mata Pelajaran</th><td>' + esc(kmp.nama_mata_pelajaran || '-') + '</td><th>Kelas / Fase</th><td>' + esc(kmp.nama_kelas || '-') + ' / ' + esc(firstM.fase || kmp.fase || 'Fase E') + '</td></tr>' +
+                '<tr><th>Bab / Topik Utama</th><td><strong>' + esc(babTitle) + '</strong></td><th>Total Alokasi</th><td>' + meetings.length + ' Pertemuan &bull; ' + totalJp + ' JP (' + totalMnt + ' Menit)</td></tr>' +
+                '<tr><th>Guru Pengampu</th><td>' + esc(kmp.nama_guru || 'Dewan Guru') + '</td><th>Target Peserta Didik</th><td>' + esc(firstM.target_peserta_didik || 'Peserta Didik Reguler / Tipikal') + '</td></tr>' +
+                '</tbody>' +
+                '</table>' +
+                '</div>' +
+                '<div class="ma-form-grid">' +
+                '<div class="ma-field"><label class="ma-label">Dimensi Profil Lulusan / P5-PPRA</label>' +
+                (p5List.length ? '<div class="ma-chip-row">' + p5List.map(function (p) { return '<span class="ma-tag ma-tag--navy">' + esc(p) + '</span>'; }).join('') + '</div>' : '<div class="ma-selected-empty">Belum ditentukan.</div>') +
+                '</div>' +
+                '<div class="ma-field"><label class="ma-label">Media &amp; Sumber Belajar Bab</label>' +
+                '<div style="font-size:12.5px;color:#334155;line-height:1.6;">' +
+                '<strong>Media:</strong> ' + esc(mediaList.length ? mediaList.join(', ') : '-') + '<br>' +
+                '<strong>Sumber:</strong> ' + esc(sumberList.length ? sumberList.join('; ') : '-') +
+                '</div>' +
+                '</div>' +
+                '</div>' +
+                '</div>' +
+                '</div>' +
+
+                // SECTION II: DESAIN PEMBELAJARAN
+                '<div class="ma-section-card">' +
+                '<div class="ma-section-card__head"><h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:target-bold"></iconify-icon></span> II. Desain Pembelajaran (CP, TP/ATP/ITP &amp; Kerangka Pembelajaran)</h3></div>' +
+                '<div class="ma-section-card__body">' +
+                '<div class="ma-field" style="margin-bottom:16px;"><label class="ma-label">A. Capaian Pembelajaran (CP)</label>' + cpTableHtml + '</div>' +
+                '<div class="ma-field" style="margin-bottom:16px;"><label class="ma-label">B. Tujuan Pembelajaran (TP), ATP &amp; ITP Per Pertemuan</label><div class="ma-bab-tp-list">' + tpPerMeetHtml + '</div></div>' +
+                '<div class="ma-form-grid" style="margin-bottom:16px;">' +
+                '<div class="ma-field"><label class="ma-label">C1. Pemahaman Bermakna</label>' + renderJoinedBlocks(pemahamanList, 'Belum ada pemahaman bermakna.') + '</div>' +
+                '<div class="ma-field"><label class="ma-label">C2. Pertanyaan Pemantik</label>' + renderJoinedBlocks(pemantikList, 'Belum ada pertanyaan pemantik.') + '</div>' +
+                '</div>' +
+                '<div class="ma-field">' +
+                '<label class="ma-label">D. Kerangka Pembelajaran Otomatis (Model, Metode &amp; Sintaks Per Pertemuan)</label>' +
+                '<div class="ma-bab-table-wrap"><table class="ma-bab-table"><thead><tr><th style="width:16%;">Pertemuan</th><th style="width:24%;">Model Pembelajaran</th><th style="width:22%;">Metode Pembelajaran</th><th>Sintaks Utama</th></tr></thead><tbody>' + kerangkaRowsHtml + '</tbody></table></div>' +
+                '</div>' +
+                '</div>' +
+                '</div>' +
+
+                // SECTION III: LANGKAH-LANGKAH PEMBELAJARAN BERDIFERENSIASI PER PERTEMUAN
+                '<div class="ma-section-card">' +
+                '<div class="ma-section-card__head"><h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:clipboard-list-bold"></iconify-icon></span> III. Langkah-Langkah Pembelajaran Berdiferensiasi (' + meetings.length + ' Pertemuan)</h3></div>' +
+                '<div class="ma-section-card__body">' + langkahPerMeetHtml + '</div>' +
+                '</div>' +
+
+                // SECTION IV: ASESMEN & REFLEKSI
+                '<div class="ma-section-card">' +
+                '<div class="ma-section-card__head"><h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:checklist-minimalistic-bold"></iconify-icon></span> IV. Asesmen Pembelajaran &amp; Refleksi</h3></div>' +
+                '<div class="ma-section-card__body">' +
+                '<div class="ma-form-grid">' +
+                '<div class="ma-field"><label class="ma-label">A. Asesmen Diagnostik (Awal)</label>' + renderJoinedBlocks(asDiag, 'Belum diisi.') + '</div>' +
+                '<div class="ma-field"><label class="ma-label">B. Asesmen Formatif (Proses)</label>' + renderJoinedBlocks(asForm, 'Belum diisi.') + '</div>' +
+                '<div class="ma-field"><label class="ma-label">C. Asesmen Sumatif (Akhir)</label>' + renderJoinedBlocks(asSum, 'Belum diisi.') + '</div>' +
+                '<div class="ma-field"><label class="ma-label">D. Pengayaan &amp; Remedial</label>' + renderJoinedBlocks(pengRem, 'Belum diisi.') + '</div>' +
+                '<div class="ma-field"><label class="ma-label">E1. Refleksi Guru</label>' + renderJoinedBlocks(refGuru, 'Belum diisi.') + '</div>' +
+                '<div class="ma-field"><label class="ma-label">E2. Refleksi Peserta Didik</label>' + renderJoinedBlocks(refSiswa, 'Belum diisi.') + '</div>' +
+                '</div>' +
+                '</div>' +
+                '</div>' +
+
+                // SECTION V: LKPD, BAHAN BACAAN, GLOSARIUM & LAMPIRAN QR
+                '<div class="ma-section-card">' +
+                '<div class="ma-section-card__head"><h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:qr-code-bold"></iconify-icon></span> V. LKPD, Bahan Bacaan, Glosarium &amp; Lampiran QR Code</h3></div>' +
+                '<div class="ma-section-card__body">' +
+                '<div class="ma-form-grid" style="margin-bottom:14px;">' +
+                '<div class="ma-field"><label class="ma-label">LKPD (Lembar Kerja Peserta Didik)</label>' + renderJoinedBlocks(lkpdList, 'Belum diisi.') + '</div>' +
+                '<div class="ma-field"><label class="ma-label">Bahan Bacaan Guru &amp; Siswa</label>' + renderJoinedBlocks(bahanList, 'Belum diisi.') + '</div>' +
+                '<div class="ma-field ma-field--full"><label class="ma-label">Glosarium</label>' + renderJoinedBlocks(glosList, 'Belum diisi.') + '</div>' +
+                '</div>' +
+                '<label class="ma-label" style="margin-bottom:8px;">Lampiran Digital &amp; QR Code Gabungan Bab</label>' +
+                lampHtml +
+                '</div>' +
+                '</div>';
         },
 
         async reopenToDraftModul(id, fromDetail) {
@@ -1018,9 +1419,9 @@
                 if (!list.length) {
                     container.innerHTML =
                         '<div class="ma-empty-state">' +
-                            '<div class="ma-empty-icon"><iconify-icon icon="solar:archive-bold"></iconify-icon></div>' +
-                            '<h3>Belum Ada Modul Ajar di Arsip</h3>' +
-                            '<p>Modul ajar yang sudah difinalisasi oleh Guru dan Anda arsipkan akan tampil di sini serta disembunyikan dari tampilan Guru.</p>' +
+                        '<div class="ma-empty-icon"><iconify-icon icon="solar:archive-bold"></iconify-icon></div>' +
+                        '<h3>Belum Ada Modul Ajar di Arsip</h3>' +
+                        '<p>Modul ajar yang sudah difinalisasi oleh Guru dan Anda arsipkan akan tampil di sini serta disembunyikan dari tampilan Guru.</p>' +
                         '</div>';
                     return;
                 }
@@ -1029,32 +1430,32 @@
                 list.forEach(function (m) {
                     html += '<div class="ma-meeting-card">' +
                         '<div class="ma-meeting-card__top">' +
-                            '<span class="ma-pertemuan-badge"><iconify-icon icon="solar:calendar-mark-bold"></iconify-icon> Pertemuan ke-' + m.pertemuan_ke + '</span>' +
-                            '<span class="ma-status-pill ma-status-pill--archived"><iconify-icon icon="solar:archive-bold"></iconify-icon> Diarsipkan</span>' +
+                        '<span class="ma-pertemuan-badge"><iconify-icon icon="solar:calendar-mark-bold"></iconify-icon> Pertemuan ke-' + m.pertemuan_ke + '</span>' +
+                        '<span class="ma-status-pill ma-status-pill--archived"><iconify-icon icon="solar:archive-bold"></iconify-icon> Diarsipkan</span>' +
                         '</div>' +
                         '<h3 class="ma-meeting-title" onclick="MA.openArsipDetail(' + m.id + ')">' + esc(m.judul_modul) + '</h3>' +
                         '<div class="ma-meeting-meta-row">' +
-                            '<span class="ma-meeting-meta-item"><iconify-icon icon="solar:book-2-bold"></iconify-icon> ' + esc(m.nama_mata_pelajaran || '-') + '</span>' +
-                            '<span class="ma-meeting-meta-item"><iconify-icon icon="solar:buildings-2-bold"></iconify-icon> ' + esc(m.nama_kelas || '-') + ' (' + esc(m.fase || '') + ')</span>' +
-                            '<span class="ma-meeting-meta-item"><iconify-icon icon="solar:user-speak-bold"></iconify-icon> ' + esc(m.nama_guru || 'Dewan Guru') + '</span>' +
+                        '<span class="ma-meeting-meta-item"><iconify-icon icon="solar:book-2-bold"></iconify-icon> ' + esc(m.nama_mata_pelajaran || '-') + '</span>' +
+                        '<span class="ma-meeting-meta-item"><iconify-icon icon="solar:buildings-2-bold"></iconify-icon> ' + esc(m.nama_kelas || '-') + ' (' + esc(m.fase || '') + ')</span>' +
+                        '<span class="ma-meeting-meta-item"><iconify-icon icon="solar:user-speak-bold"></iconify-icon> ' + esc(m.nama_guru || 'Dewan Guru') + '</span>' +
                         '</div>' +
                         '<div class="ma-meeting-meta-row">' +
-                            '<span class="ma-meeting-meta-item"><iconify-icon icon="solar:calendar-bold"></iconify-icon> ' + formatDateIndo(m.tanggal) + '</span>' +
-                            '<span class="ma-meeting-meta-item"><iconify-icon icon="solar:clock-circle-bold"></iconify-icon> ' + m.jumlah_jp + ' JP (' + m.total_menit + ' mnt)</span>' +
-                            '<span class="ma-meeting-meta-item"><iconify-icon icon="solar:bookmark-bold"></iconify-icon> ' + esc(m.tahun_pelajaran) + ' &bull; ' + esc(m.semester) + '</span>' +
+                        '<span class="ma-meeting-meta-item"><iconify-icon icon="solar:calendar-bold"></iconify-icon> ' + formatDateIndo(m.tanggal) + '</span>' +
+                        '<span class="ma-meeting-meta-item"><iconify-icon icon="solar:clock-circle-bold"></iconify-icon> ' + m.jumlah_jp + ' JP (' + m.total_menit + ' mnt)</span>' +
+                        '<span class="ma-meeting-meta-item"><iconify-icon icon="solar:bookmark-bold"></iconify-icon> ' + esc(m.tahun_pelajaran) + ' &bull; ' + esc(m.semester) + '</span>' +
                         '</div>' +
                         '<div class="ma-meeting-card__foot">' +
-                            '<div class="ma-card-actions">' +
-                                '<button type="button" class="ilmuna-btn ilmuna-btn--teal ilmuna-btn--sm" onclick="MA.openArsipDetail(' + m.id + ')"><iconify-icon icon="solar:eye-bold"></iconify-icon> Detail</button>' +
-                                '<button type="button" class="ilmuna-btn ilmuna-btn--sky ilmuna-btn--sm" onclick="MA.downloadPdfBlob(\'modul\',' + m.id + ',this)"><iconify-icon icon="solar:download-minimalistic-bold"></iconify-icon> PDF Modul</button>' +
-                                '<button type="button" class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" onclick="MA.downloadPdfBlob(\'laporan\',' + m.id + ',this)"><iconify-icon icon="solar:document-text-bold"></iconify-icon> Laporan PDF</button>' +
-                            '</div>' +
-                            '<div class="ma-card-actions">' +
-                                '<button type="button" class="ilmuna-btn ilmuna-btn--teal ilmuna-btn--sm" onclick="MA.unarchiveModul(' + m.id + ',\'published\',false)" title="Keluarkan dari Arsip &amp; Kembalikan ke Guru (Status Terbitkan)"><iconify-icon icon="solar:restart-bold"></iconify-icon> Kembalikan ke Guru</button>' +
-                                '<button type="button" class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" onclick="MA.unarchiveModul(' + m.id + ',\'draft\',false)" title="Keluarkan dari Arsip &amp; Kembalikan ke Draft"><iconify-icon icon="solar:undo-left-bold"></iconify-icon> Ke Draft</button>' +
-                            '</div>' +
+                        '<div class="ma-card-actions">' +
+                        '<button type="button" class="ilmuna-btn ilmuna-btn--teal ilmuna-btn--sm" onclick="MA.openArsipDetail(' + m.id + ')"><iconify-icon icon="solar:eye-bold"></iconify-icon> Detail</button>' +
+                        '<button type="button" class="ilmuna-btn ilmuna-btn--sky ilmuna-btn--sm" onclick="MA.downloadPdfBlob(\'modul\',' + m.id + ',this)"><iconify-icon icon="solar:download-minimalistic-bold"></iconify-icon> PDF Modul</button>' +
+                        '<button type="button" class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" onclick="MA.downloadPdfBlob(\'laporan\',' + m.id + ',this)"><iconify-icon icon="solar:document-text-bold"></iconify-icon> Laporan PDF</button>' +
                         '</div>' +
-                    '</div>';
+                        '<div class="ma-card-actions">' +
+                        '<button type="button" class="ilmuna-btn ilmuna-btn--teal ilmuna-btn--sm" onclick="MA.unarchiveModul(' + m.id + ',\'published\',false)" title="Keluarkan dari Arsip &amp; Kembalikan ke Guru (Status Terbitkan)"><iconify-icon icon="solar:restart-bold"></iconify-icon> Kembalikan ke Guru</button>' +
+                        '<button type="button" class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" onclick="MA.unarchiveModul(' + m.id + ',\'draft\',false)" title="Keluarkan dari Arsip &amp; Kembalikan ke Draft"><iconify-icon icon="solar:undo-left-bold"></iconify-icon> Ke Draft</button>' +
+                        '</div>' +
+                        '</div>' +
+                        '</div>';
                 });
                 html += '</div>';
                 container.innerHTML = html;
@@ -1138,18 +1539,18 @@
                 const qrSrc = CFG.endpoint + '?api=1&action=qr_svg&url=' + encodeURIComponent(fullUrl);
                 return '<div class="ma-qr-item">' +
                     '<div class="ma-qr-thumb" title="Scan QR untuk membuka lampiran">' +
-                        '<img src="' + esc(qrSrc) + '" alt="QR Lampiran #' + (idx + 1) + '">' +
+                    '<img src="' + esc(qrSrc) + '" alt="QR Lampiran #' + (idx + 1) + '">' +
                     '</div>' +
                     '<div class="ma-qr-meta">' +
-                        '<div class="ma-qr-name" title="' + esc(f.file_name) + '">#' + (idx + 1) + ' ' + esc(f.file_name) + '</div>' +
-                        '<div style="font-size:11px;color:#64748B;">' + formatBytes(f.file_size) + ' &bull; QR tercetak otomatis di PDF</div>' +
-                        '<div class="ma-qr-url" title="' + esc(fullUrl) + '">' + esc(fullUrl) + '</div>' +
-                        '<div class="ma-qr-actions">' +
-                            '<a href="' + esc(fullUrl) + '" target="_blank" class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm"><iconify-icon icon="solar:external-link-bold"></iconify-icon> Buka / Unduh</a>' +
-                            ((CFG.canManageModul && !isFinal) ? '<button type="button" class="ilmuna-btn ilmuna-btn--danger ilmuna-btn--sm" onclick="MA.deleteLampiran(' + m.id + ',\'' + esc(f.id) + '\')"><iconify-icon icon="solar:trash-bin-trash-bold"></iconify-icon></button>' : '') +
-                        '</div>' +
+                    '<div class="ma-qr-name" title="' + esc(f.file_name) + '">#' + (idx + 1) + ' ' + esc(f.file_name) + '</div>' +
+                    '<div style="font-size:11px;color:#64748B;">' + formatBytes(f.file_size) + ' &bull; QR tercetak otomatis di PDF</div>' +
+                    '<div class="ma-qr-url" title="' + esc(fullUrl) + '">' + esc(fullUrl) + '</div>' +
+                    '<div class="ma-qr-actions">' +
+                    '<a href="' + esc(fullUrl) + '" target="_blank" class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm"><iconify-icon icon="solar:external-link-bold"></iconify-icon> Buka / Unduh</a>' +
+                    ((CFG.canManageModul && !isFinal) ? '<button type="button" class="ilmuna-btn ilmuna-btn--danger ilmuna-btn--sm" onclick="MA.deleteLampiran(' + m.id + ',\'' + esc(f.id) + '\')"><iconify-icon icon="solar:trash-bin-trash-bold"></iconify-icon></button>' : '') +
                     '</div>' +
-                '</div>';
+                    '</div>' +
+                    '</div>';
             }).join('') + '</div>';
         },
 
@@ -1275,10 +1676,10 @@
                         return '<div class="ma-selected-card ma-selected-card--model">' +
                             '<div class="ma-selected-card__icon"><iconify-icon icon="solar:layers-minimalistic-bold"></iconify-icon></div>' +
                             '<div class="ma-selected-card__body">' +
-                                '<div class="ma-selected-card__title">' + esc(mod.nama_model) + '</div>' +
-                                (mod.deskripsi ? '<div class="ma-selected-card__desc">' + esc(mod.deskripsi) + '</div>' : '') +
+                            '<div class="ma-selected-card__title">' + esc(mod.nama_model) + '</div>' +
+                            (mod.deskripsi ? '<div class="ma-selected-card__desc">' + esc(mod.deskripsi) + '</div>' : '') +
                             '</div>' +
-                        '</div>';
+                            '</div>';
                     }).join('') + '</div>'
                     : '<div class="ma-selected-empty">Belum ada model pembelajaran dipilih.</div>';
 
@@ -1287,21 +1688,21 @@
                         return '<div class="ma-selected-card ma-selected-card--metode">' +
                             '<div class="ma-selected-card__icon"><iconify-icon icon="solar:check-circle-bold"></iconify-icon></div>' +
                             '<div class="ma-selected-card__body">' +
-                                '<div class="ma-selected-card__title">' + esc(mt.nama_metode) + '</div>' +
-                                (mt.deskripsi ? '<div class="ma-selected-card__desc">' + esc(mt.deskripsi) + '</div>' : '') +
+                            '<div class="ma-selected-card__title">' + esc(mt.nama_metode) + '</div>' +
+                            (mt.deskripsi ? '<div class="ma-selected-card__desc">' + esc(mt.deskripsi) + '</div>' : '') +
                             '</div>' +
-                        '</div>';
+                            '</div>';
                     }).join('') + '</div>'
                     : '<div class="ma-selected-empty">Belum ada metode pembelajaran dipilih.</div>';
 
                 modelMetodeSectionHtml =
                     '<div class="ma-field">' +
-                        '<div class="ma-label-row"><label class="ma-label">Model Pembelajaran Dipilih</label><span class="ma-tag ma-tag--navy">' + selectedModels.length + ' Dipilih</span></div>' +
-                        selModelCards +
+                    '<div class="ma-label-row"><label class="ma-label">Model Pembelajaran Dipilih</label><span class="ma-tag ma-tag--navy">' + selectedModels.length + ' Dipilih</span></div>' +
+                    selModelCards +
                     '</div>' +
                     '<div class="ma-field">' +
-                        '<div class="ma-label-row"><label class="ma-label">Metode Pembelajaran Dipilih</label><span class="ma-tag ma-tag--teal">' + selectedMetodes.length + ' Dipilih</span></div>' +
-                        selMetodeCards +
+                    '<div class="ma-label-row"><label class="ma-label">Metode Pembelajaran Dipilih</label><span class="ma-tag ma-tag--teal">' + selectedMetodes.length + ' Dipilih</span></div>' +
+                    selMetodeCards +
                     '</div>';
             } else {
                 const modelHtml = this.state.models.map(function (mod) {
@@ -1309,7 +1710,7 @@
                     return '<label class="ma-check-card' + (chk ? ' is-checked' : '') + '">' +
                         '<input type="checkbox" class="det-model-chk" value="' + mod.id + '"' + (chk ? ' checked' : '') + dis + ' onchange="this.closest(\'.ma-check-card\').classList.toggle(\'is-checked\', this.checked)">' +
                         '<div class="ma-check-card__body"><span class="ma-check-card__title">' + esc(mod.nama_model) + '</span><span class="ma-check-card__desc">' + esc((mod.deskripsi || '').slice(0, 85)) + '</span></div>' +
-                    '</label>';
+                        '</label>';
                 }).join('');
 
                 const metodeHtml = this.state.metodes.map(function (mt) {
@@ -1317,7 +1718,7 @@
                     return '<label class="ma-check-card' + (chk ? ' is-checked' : '') + '">' +
                         '<input type="checkbox" class="det-metode-chk" value="' + mt.id + '"' + (chk ? ' checked' : '') + dis + ' onchange="this.closest(\'.ma-check-card\').classList.toggle(\'is-checked\', this.checked)">' +
                         '<div class="ma-check-card__body"><span class="ma-check-card__title">' + esc(mt.nama_metode) + '</span></div>' +
-                    '</label>';
+                        '</label>';
                 }).join('');
 
                 modelMetodeSectionHtml =
@@ -1345,7 +1746,7 @@
                     '<input type="hidden" id="execStatus_' + key + '" value="' + esc(curStatus) + '">' +
                     '<div class="ma-exec-radio-row">' + mkBtn('belum', 'Belum') + mkBtn('sebagian', 'Sebagian') + mkBtn('terlaksana', 'Terlaksana') + '</div>' +
                     '<textarea class="ma-textarea" id="execNote_' + key + '" style="min-height:74px;" placeholder="Catatan pelaksanaan / kendala..."' + (execDisabled ? ' disabled' : '') + '>' + esc(curNote || '') + '</textarea>' +
-                '</div>';
+                    '</div>';
             };
 
             // Lampiran Grid dengan LIVE QR CODE tiap berkas/link!
@@ -1357,130 +1758,131 @@
             const canUploadAtt = (CFG.canManageModul && !isFinal);
             const uploadToolsHtml = canUploadAtt
                 ? '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
-                    '<label class="ilmuna-btn ilmuna-btn--teal ilmuna-btn--sm" style="cursor:pointer;margin:0;"><iconify-icon icon="solar:upload-bold"></iconify-icon> Unggah File (Bisa >1)<input type="file" multiple style="display:none;" accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.jpg,.jpeg,.png,.webp,.zip" onchange="MA.uploadLampiran(' + m.id + ', this)"></label>' +
-                    '<button type="button" class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" onclick="MA.promptAddLampiranLink(' + m.id + ')"><iconify-icon icon="solar:link-bold"></iconify-icon> Tambah Link</button>' +
-                  '</div>'
+                '<label class="ilmuna-btn ilmuna-btn--teal ilmuna-btn--sm" style="cursor:pointer;margin:0;"><iconify-icon icon="solar:upload-bold"></iconify-icon> Unggah File (Bisa >1)<input type="file" multiple style="display:none;" accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.jpg,.jpeg,.png,.webp,.zip" onchange="MA.uploadLampiran(' + m.id + ', this)"></label>' +
+                '<button type="button" class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" onclick="MA.promptAddLampiranLink(' + m.id + ')"><iconify-icon icon="solar:link-bold"></iconify-icon> Tambah Link</button>' +
+                '</div>'
                 : '';
 
             document.getElementById('maDetailContainer').innerHTML = bannerHtml +
                 // SECTION 1: INFORMASI PERTEMUAN
                 '<div class="ma-section-card">' +
-                    '<div class="ma-section-card__head"><h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:calendar-mark-bold"></iconify-icon></span> 1. Informasi Dasar &amp; Jadwal Pertemuan</h3></div>' +
-                    '<div class="ma-section-card__body">' +
-                        '<div class="ma-form-grid ma-form-grid--3">' +
-                            '<div class="ma-field ma-field--full"><div class="ma-label-row"><label class="ma-label">Nama Modul Ajar (Otomatis)</label><span class="ma-tag ma-tag--teal">Modul Pertemuan (ke) - CP - TP</span></div><input type="text" class="ma-input" id="detJudul" value="' + esc(m.judul_modul) + '" readonly></div>' +
-                            '<div class="ma-field"><label class="ma-label">Pertemuan Ke-</label><input type="number" class="ma-input" id="detPertemuan" value="' + m.pertemuan_ke + '" min="1"' + dis + ' oninput="MA.updateDetailAutoTitle()"></div>' +
-                            '<div class="ma-field"><label class="ma-label">Fase</label><input type="text" class="ma-input" id="detFase" value="' + esc(m.fase) + '"' + dis + '></div>' +
-                            '<div class="ma-field"><label class="ma-label">Tahun Pelajaran</label><select class="ma-select" id="detTahun"' + dis + '>' + tahunOpts + '</select></div>' +
-                            '<div class="ma-field"><label class="ma-label">Semester</label><select class="ma-select" id="detSemester"' + dis + '><option value="Ganjil"' + (m.semester === 'Ganjil' ? ' selected' : '') + '>Ganjil</option><option value="Genap"' + (m.semester === 'Genap' ? ' selected' : '') + '>Genap</option></select></div>' +
-                            '<div class="ma-field"><label class="ma-label">Tanggal Pelaksanaan</label><input type="text" class="ma-input" id="detTanggal" data-ilm-calendar="date" value="' + esc(m.tanggal || '') + '"' + dis + '></div>' +
-                            '<div class="ma-field"><label class="ma-label">Jam Mulai &ndash; Selesai</label><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;"><input type="time" class="ma-input" id="detJamMulai" value="' + esc(m.jam_mulai || '') + '"' + dis + '><input type="time" class="ma-input" id="detJamSelesai" value="' + esc(m.jam_selesai || '') + '"' + dis + '></div></div>' +
-                            '<div class="ma-field"><label class="ma-label">Target Peserta Didik</label><input type="text" class="ma-input" id="detTargetDidik" value="' + esc(m.target_peserta_didik || '') + '"' + dis + '></div>' +
-                            '<div class="ma-field" style="grid-column:span 2;"><label class="ma-label">Tautan Bank Materi (Opsional)</label><select class="ma-select" id="detMateriId"' + dis + '>' + materiOpts + '</select></div>' +
-                        '</div>' +
-                    '</div>' +
+                '<div class="ma-section-card__head"><h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:calendar-mark-bold"></iconify-icon></span> 1. Informasi Dasar &amp; Jadwal Pertemuan</h3></div>' +
+                '<div class="ma-section-card__body">' +
+                '<div class="ma-form-grid ma-form-grid--3">' +
+                '<div class="ma-field ma-field--full"><div class="ma-label-row"><label class="ma-label">Nama Modul Ajar (Otomatis)</label><span class="ma-tag ma-tag--teal">Modul Pertemuan (ke) - CP - TP</span></div><input type="text" class="ma-input" id="detJudul" value="' + esc(m.judul_modul) + '" readonly></div>' +
+                '<div class="ma-field ma-field--full"><div class="ma-label-row"><label class="ma-label">Nama Bab / Topik Utama (Pengelompokan Per Bab)</label><span class="ma-tag ma-tag--navy">Otomatis gabung dalam 1 Modul Per Bab</span></div><input type="text" class="ma-input" id="detNamaBab" list="wizBabSuggestions" placeholder="Contoh: Bab 1 — Sabar dalam Musibah dan Ujian (kosongkan untuk otomatis dari Materi Pokok TP)" value="' + esc(m.nama_bab || '') + '"' + dis + '></div>' +
+                '<div class="ma-field"><label class="ma-label">Pertemuan Ke-</label><input type="number" class="ma-input" id="detPertemuan" value="' + m.pertemuan_ke + '" min="1"' + dis + ' oninput="MA.updateDetailAutoTitle()"></div>' +
+                '<div class="ma-field"><label class="ma-label">Fase</label><input type="text" class="ma-input" id="detFase" value="' + esc(m.fase) + '"' + dis + '></div>' +
+                '<div class="ma-field"><label class="ma-label">Tahun Pelajaran</label><select class="ma-select" id="detTahun"' + dis + '>' + tahunOpts + '</select></div>' +
+                '<div class="ma-field"><label class="ma-label">Semester</label><select class="ma-select" id="detSemester"' + dis + '><option value="Ganjil"' + (m.semester === 'Ganjil' ? ' selected' : '') + '>Ganjil</option><option value="Genap"' + (m.semester === 'Genap' ? ' selected' : '') + '>Genap</option></select></div>' +
+                '<div class="ma-field"><label class="ma-label">Tanggal Pelaksanaan</label><input type="text" class="ma-input" id="detTanggal" data-ilm-calendar="date" value="' + esc(m.tanggal || '') + '"' + dis + '></div>' +
+                '<div class="ma-field"><label class="ma-label">Jam Mulai &ndash; Selesai</label><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;"><input type="time" class="ma-input" id="detJamMulai" value="' + esc(m.jam_mulai || '') + '"' + dis + '><input type="time" class="ma-input" id="detJamSelesai" value="' + esc(m.jam_selesai || '') + '"' + dis + '></div></div>' +
+                '<div class="ma-field"><label class="ma-label">Target Peserta Didik</label><input type="text" class="ma-input" id="detTargetDidik" value="' + esc(m.target_peserta_didik || '') + '"' + dis + '></div>' +
+                '<div class="ma-field" style="grid-column:span 2;"><label class="ma-label">Tautan Bank Materi (Opsional)</label><select class="ma-select" id="detMateriId"' + dis + '>' + materiOpts + '</select></div>' +
+                '</div>' +
+                '</div>' +
                 '</div>' +
 
                 // SECTION 2: STATUS KETERLAKSANAAN
                 '<div class="ma-section-card">' +
-                    '<div class="ma-section-card__head">' +
-                        '<h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:checklist-minimalistic-bold"></iconify-icon></span> 2. Status Keterlaksanaan Kegiatan KBM</h3>' +
-                        (!execDisabled ? '<button type="button" class="ilmuna-btn ilmuna-btn--teal ilmuna-btn--sm" onclick="MA.saveKeterlaksanaan(' + m.id + ')"><iconify-icon icon="solar:diskette-bold"></iconify-icon> Simpan Keterlaksanaan</button>' : '<span class="ma-tag">' + (isFinal ? 'Terkunci (Final)' : (!CFG.canManageModul ? 'Pantauan Admin' : 'Terbitkan (Publish) modul untuk mengisi')) + '</span>') +
-                    '</div>' +
-                    '<div class="ma-section-card__body"><div class="ma-exec-grid">' +
-                        buildExecCard('pembukaan', 'Pembukaan / Pendahuluan', m.status_pembukaan, m.catatan_pembukaan, m.durasi_pembukaan) +
-                        buildExecCard('inti', 'Kegiatan Inti', m.status_inti, m.catatan_inti, m.durasi_inti) +
-                        buildExecCard('penutup', 'Penutup', m.status_penutup, m.catatan_penutup, m.durasi_penutup) +
-                    '</div></div>' +
+                '<div class="ma-section-card__head">' +
+                '<h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:checklist-minimalistic-bold"></iconify-icon></span> 2. Status Keterlaksanaan Kegiatan KBM</h3>' +
+                (!execDisabled ? '<button type="button" class="ilmuna-btn ilmuna-btn--teal ilmuna-btn--sm" onclick="MA.saveKeterlaksanaan(' + m.id + ')"><iconify-icon icon="solar:diskette-bold"></iconify-icon> Simpan Keterlaksanaan</button>' : '<span class="ma-tag">' + (isFinal ? 'Terkunci (Final)' : (!CFG.canManageModul ? 'Pantauan Admin' : 'Terbitkan (Publish) modul untuk mengisi')) + '</span>') +
+                '</div>' +
+                '<div class="ma-section-card__body"><div class="ma-exec-grid">' +
+                buildExecCard('pembukaan', 'Pembukaan / Pendahuluan', m.status_pembukaan, m.catatan_pembukaan, m.durasi_pembukaan) +
+                buildExecCard('inti', 'Kegiatan Inti', m.status_inti, m.catatan_inti, m.durasi_inti) +
+                buildExecCard('penutup', 'Penutup', m.status_penutup, m.catatan_penutup, m.durasi_penutup) +
+                '</div></div>' +
                 '</div>' +
 
                 // SECTION 3: CP -> TP -> ATP -> ITP (SINGLE DROPDOWN)
                 '<div class="ma-section-card">' +
-                    '<div class="ma-section-card__head"><h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:target-bold"></iconify-icon></span> 3. Capaian &amp; Tujuan Pembelajaran (CP &rarr; TP &rarr; ATP &rarr; ITP)</h3></div>' +
-                    '<div class="ma-section-card__body">' +
-                        '<div class="ma-form-grid">' +
-                            '<div class="ma-field ma-field--full"><label class="ma-label">Capaian Pembelajaran (CP)</label><select class="ma-select" id="detCpSelect"' + dis + ' onchange="MA.onDetailCpSelectChange()">' + cpOptsHtml + '</select></div>' +
-                            '<div class="ma-field ma-field--full"><label class="ma-label">Tujuan Pembelajaran (TP)</label><select class="ma-select" id="detTpSelect"' + dis + ' onchange="MA.onDetailTpSelectChange()">' + tpOptsHtml + '</select></div>' +
-                            '<div class="ma-field"><div class="ma-label-row"><label class="ma-label">Alur Tujuan Pembelajaran (ATP)</label><button type="button" class="ma-expand-btn" onclick="MA.openTextPopup(\'Alur Tujuan Pembelajaran (ATP)\',\'detAtpCustom\',' + (!ed) + ')"><iconify-icon icon="solar:maximize-square-bold"></iconify-icon> Perbesar</button></div><textarea class="ma-textarea" id="detAtpCustom"' + dis + '>' + esc(m.atp_custom || '') + '</textarea></div>' +
-                            '<div class="ma-field"><div class="ma-label-row"><label class="ma-label">Indikator Ketercapaian (ITP)</label><button type="button" class="ma-expand-btn" onclick="MA.openTextPopup(\'Indikator Ketercapaian (ITP)\',\'detItpCustom\',' + (!ed) + ')"><iconify-icon icon="solar:maximize-square-bold"></iconify-icon> Perbesar</button></div><textarea class="ma-textarea" id="detItpCustom"' + dis + '>' + esc(m.itp_custom || '') + '</textarea></div>' +
-                            '<textarea id="detTpCustom" style="display:none;">' + esc(m.tp_custom || '') + '</textarea>' +
-                        '</div>' +
-                    '</div>' +
+                '<div class="ma-section-card__head"><h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:target-bold"></iconify-icon></span> 3. Capaian &amp; Tujuan Pembelajaran (CP &rarr; TP &rarr; ATP &rarr; ITP)</h3></div>' +
+                '<div class="ma-section-card__body">' +
+                '<div class="ma-form-grid">' +
+                '<div class="ma-field ma-field--full"><label class="ma-label">Capaian Pembelajaran (CP)</label><select class="ma-select" id="detCpSelect"' + dis + ' onchange="MA.onDetailCpSelectChange()">' + cpOptsHtml + '</select></div>' +
+                '<div class="ma-field ma-field--full"><label class="ma-label">Tujuan Pembelajaran (TP)</label><select class="ma-select" id="detTpSelect"' + dis + ' onchange="MA.onDetailTpSelectChange()">' + tpOptsHtml + '</select></div>' +
+                '<div class="ma-field"><div class="ma-label-row"><label class="ma-label">Alur Tujuan Pembelajaran (ATP)</label><button type="button" class="ma-expand-btn" onclick="MA.openTextPopup(\'Alur Tujuan Pembelajaran (ATP)\',\'detAtpCustom\',' + (!ed) + ')"><iconify-icon icon="solar:maximize-square-bold"></iconify-icon> Perbesar</button></div><textarea class="ma-textarea" id="detAtpCustom"' + dis + '>' + esc(m.atp_custom || '') + '</textarea></div>' +
+                '<div class="ma-field"><div class="ma-label-row"><label class="ma-label">Indikator Ketercapaian (ITP)</label><button type="button" class="ma-expand-btn" onclick="MA.openTextPopup(\'Indikator Ketercapaian (ITP)\',\'detItpCustom\',' + (!ed) + ')"><iconify-icon icon="solar:maximize-square-bold"></iconify-icon> Perbesar</button></div><textarea class="ma-textarea" id="detItpCustom"' + dis + '>' + esc(m.itp_custom || '') + '</textarea></div>' +
+                '<textarea id="detTpCustom" style="display:none;">' + esc(m.tp_custom || '') + '</textarea>' +
+                '</div>' +
+                '</div>' +
                 '</div>' +
 
                 // SECTION 4: KOMPONEN PEMBELAJARAN
                 '<div class="ma-section-card">' +
-                    '<div class="ma-section-card__head">' +
-                        '<h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:layers-minimalistic-bold"></iconify-icon></span> 4. Model, Metode, Media &amp; Sumber Belajar</h3>' +
-                        (ed ? '<button type="button" class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" onclick="MA.applySintaksToDetail()"><iconify-icon icon="solar:magic-stick-3-bold"></iconify-icon> Terapkan Sintaks Model ke Kegiatan</button>' : '') +
-                    '</div>' +
-                    '<div class="ma-section-card__body">' +
-                        '<div class="ma-form-grid">' +
-                            modelMetodeSectionHtml +
-                            '<div class="ma-field"><label class="ma-label">Media &amp; Sarana Prasarana</label><textarea class="ma-textarea" id="detMedia"' + dis + '>' + esc(m.media_pembelajaran || '') + '</textarea></div>' +
-                            '<div class="ma-field"><label class="ma-label">Sumber Belajar / Daftar Pustaka</label><textarea class="ma-textarea" id="detSumber"' + dis + '>' + esc(m.sumber_belajar || '') + '</textarea></div>' +
-                        '</div>' +
-                    '</div>' +
+                '<div class="ma-section-card__head">' +
+                '<h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:layers-minimalistic-bold"></iconify-icon></span> 4. Model, Metode, Media &amp; Sumber Belajar</h3>' +
+                (ed ? '<button type="button" class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" onclick="MA.applySintaksToDetail()"><iconify-icon icon="solar:magic-stick-3-bold"></iconify-icon> Terapkan Sintaks Model ke Kegiatan</button>' : '') +
+                '</div>' +
+                '<div class="ma-section-card__body">' +
+                '<div class="ma-form-grid">' +
+                modelMetodeSectionHtml +
+                '<div class="ma-field"><label class="ma-label">Media &amp; Sarana Prasarana</label><textarea class="ma-textarea" id="detMedia"' + dis + '>' + esc(m.media_pembelajaran || '') + '</textarea></div>' +
+                '<div class="ma-field"><label class="ma-label">Sumber Belajar / Daftar Pustaka</label><textarea class="ma-textarea" id="detSumber"' + dis + '>' + esc(m.sumber_belajar || '') + '</textarea></div>' +
+                '</div>' +
+                '</div>' +
                 '</div>' +
 
                 // SECTION 5: PEMANTIK & KEGIATAN PEMBELAJARAN
                 '<div class="ma-section-card">' +
-                    '<div class="ma-section-card__head"><h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:clipboard-list-bold"></iconify-icon></span> 5. Pemantik, Alokasi Waktu &amp; Skenario Kegiatan</h3></div>' +
-                    '<div class="ma-section-card__body">' +
-                        '<div class="ma-form-grid" style="margin-bottom:14px;">' +
-                            '<div class="ma-field"><div class="ma-label-row"><label class="ma-label">Pemahaman Bermakna</label><button type="button" class="ma-expand-btn" onclick="MA.openTextPopup(\'Pemahaman Bermakna\',\'detPemahaman\',' + (!ed) + ')"><iconify-icon icon="solar:maximize-square-bold"></iconify-icon> Perbesar</button></div><textarea class="ma-textarea" id="detPemahaman"' + dis + '>' + esc(m.pemahaman_bermakna || '') + '</textarea></div>' +
-                            '<div class="ma-field"><div class="ma-label-row"><label class="ma-label">Pertanyaan Pemantik</label><button type="button" class="ma-expand-btn" onclick="MA.openTextPopup(\'Pertanyaan Pemantik\',\'detPemantik\',' + (!ed) + ')"><iconify-icon icon="solar:maximize-square-bold"></iconify-icon> Perbesar</button></div><textarea class="ma-textarea" id="detPemantik"' + dis + '>' + esc(m.pertanyaan_pemantik || '') + '</textarea></div>' +
-                        '</div>' +
-                        '<div class="ma-form-grid ma-form-grid--4" style="margin-bottom:12px;">' +
-                            '<div class="ma-field"><label class="ma-label">Menit / JP</label><input type="number" class="ma-input" id="detPerJp" value="' + m.alokasi_per_jp + '"' + dis + ' oninput="MA.recalcDetDuration(true)"></div>' +
-                            '<div class="ma-field"><label class="ma-label">Jumlah JP</label><input type="number" class="ma-input" id="detJmlJp" value="' + m.jumlah_jp + '"' + dis + ' oninput="MA.recalcDetDuration(true)"></div>' +
-                            '<div class="ma-field"><label class="ma-label">Pembukaan (mnt)</label><input type="number" class="ma-input" id="detDurBuka" value="' + m.durasi_pembukaan + '"' + dis + ' oninput="MA.recalcDetDuration(false)"></div>' +
-                            '<div class="ma-field"><label class="ma-label">Inti / Penutup (mnt)</label><div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;"><input type="number" class="ma-input" id="detDurInti" value="' + m.durasi_inti + '"' + dis + ' oninput="MA.recalcDetDuration(false)"><input type="number" class="ma-input" id="detDurTutup" value="' + m.durasi_penutup + '"' + dis + ' oninput="MA.recalcDetDuration(false)"></div></div>' +
-                        '</div>' +
-                        '<div class="ma-duration-box' + (durExceeded ? ' is-exceeded' : '') + '" id="detDurationSummary" style="margin-bottom:14px;">' +
-                            '<span>Total Alokasi: <strong>' + m.total_menit + ' Menit</strong> (' + m.jumlah_jp + ' JP &times; ' + m.alokasi_per_jp + ' mnt)</span>' +
-                            '<span>Terpakai: <strong>' + sumDur + ' Menit</strong>' + (durExceeded ? ' — Melebihi Alokasi!' : '') + '</span>' +
-                        '</div>' +
-                        '<div class="ma-form-grid">' +
-                            '<div class="ma-field ma-field--full"><label class="ma-label">Persiapan Pembelajaran</label><textarea class="ma-textarea" id="detPersiapan"' + dis + '>' + esc(m.persiapan_pembelajaran || '') + '</textarea></div>' +
-                            '<div class="ma-field ma-field--full"><div class="ma-label-row"><label class="ma-label">Kegiatan Pendahuluan / Pembukaan</label><button type="button" class="ma-expand-btn" onclick="MA.openTextPopup(\'Kegiatan Pendahuluan\',\'detKegBuka\',' + (!ed) + ')"><iconify-icon icon="solar:maximize-square-bold"></iconify-icon> Perbesar</button></div><textarea class="ma-textarea" id="detKegBuka"' + dis + '>' + esc(m.kegiatan_pendahuluan || '') + '</textarea></div>' +
-                            '<div class="ma-field ma-field--full"><div class="ma-label-row"><label class="ma-label">Kegiatan Inti</label><button type="button" class="ma-expand-btn" onclick="MA.openTextPopup(\'Kegiatan Inti\',\'detKegInti\',' + (!ed) + ')"><iconify-icon icon="solar:maximize-square-bold"></iconify-icon> Perbesar</button></div><textarea class="ma-textarea ma-textarea--lg" id="detKegInti"' + dis + '>' + esc(m.kegiatan_inti || '') + '</textarea></div>' +
-                            '<div class="ma-field ma-field--full"><div class="ma-label-row"><label class="ma-label">Kegiatan Penutup</label><button type="button" class="ma-expand-btn" onclick="MA.openTextPopup(\'Kegiatan Penutup\',\'detKegTutup\',' + (!ed) + ')"><iconify-icon icon="solar:maximize-square-bold"></iconify-icon> Perbesar</button></div><textarea class="ma-textarea" id="detKegTutup"' + dis + '>' + esc(m.kegiatan_penutup || '') + '</textarea></div>' +
-                        '</div>' +
-                    '</div>' +
+                '<div class="ma-section-card__head"><h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:clipboard-list-bold"></iconify-icon></span> 5. Pemantik, Alokasi Waktu &amp; Skenario Kegiatan</h3></div>' +
+                '<div class="ma-section-card__body">' +
+                '<div class="ma-form-grid" style="margin-bottom:14px;">' +
+                '<div class="ma-field"><div class="ma-label-row"><label class="ma-label">Pemahaman Bermakna</label><button type="button" class="ma-expand-btn" onclick="MA.openTextPopup(\'Pemahaman Bermakna\',\'detPemahaman\',' + (!ed) + ')"><iconify-icon icon="solar:maximize-square-bold"></iconify-icon> Perbesar</button></div><textarea class="ma-textarea" id="detPemahaman"' + dis + '>' + esc(m.pemahaman_bermakna || '') + '</textarea></div>' +
+                '<div class="ma-field"><div class="ma-label-row"><label class="ma-label">Pertanyaan Pemantik</label><button type="button" class="ma-expand-btn" onclick="MA.openTextPopup(\'Pertanyaan Pemantik\',\'detPemantik\',' + (!ed) + ')"><iconify-icon icon="solar:maximize-square-bold"></iconify-icon> Perbesar</button></div><textarea class="ma-textarea" id="detPemantik"' + dis + '>' + esc(m.pertanyaan_pemantik || '') + '</textarea></div>' +
+                '</div>' +
+                '<div class="ma-form-grid ma-form-grid--4" style="margin-bottom:12px;">' +
+                '<div class="ma-field"><label class="ma-label">Menit / JP</label><input type="number" class="ma-input" id="detPerJp" value="' + m.alokasi_per_jp + '"' + dis + ' oninput="MA.recalcDetDuration(true)"></div>' +
+                '<div class="ma-field"><label class="ma-label">Jumlah JP</label><input type="number" class="ma-input" id="detJmlJp" value="' + m.jumlah_jp + '"' + dis + ' oninput="MA.recalcDetDuration(true)"></div>' +
+                '<div class="ma-field"><label class="ma-label">Pembukaan (mnt)</label><input type="number" class="ma-input" id="detDurBuka" value="' + m.durasi_pembukaan + '"' + dis + ' oninput="MA.recalcDetDuration(false)"></div>' +
+                '<div class="ma-field"><label class="ma-label">Inti / Penutup (mnt)</label><div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;"><input type="number" class="ma-input" id="detDurInti" value="' + m.durasi_inti + '"' + dis + ' oninput="MA.recalcDetDuration(false)"><input type="number" class="ma-input" id="detDurTutup" value="' + m.durasi_penutup + '"' + dis + ' oninput="MA.recalcDetDuration(false)"></div></div>' +
+                '</div>' +
+                '<div class="ma-duration-box' + (durExceeded ? ' is-exceeded' : '') + '" id="detDurationSummary" style="margin-bottom:14px;">' +
+                '<span>Total Alokasi: <strong>' + m.total_menit + ' Menit</strong> (' + m.jumlah_jp + ' JP &times; ' + m.alokasi_per_jp + ' mnt)</span>' +
+                '<span>Terpakai: <strong>' + sumDur + ' Menit</strong>' + (durExceeded ? ' — Melebihi Alokasi!' : '') + '</span>' +
+                '</div>' +
+                '<div class="ma-form-grid">' +
+                '<div class="ma-field ma-field--full"><label class="ma-label">Persiapan Pembelajaran</label><textarea class="ma-textarea" id="detPersiapan"' + dis + '>' + esc(m.persiapan_pembelajaran || '') + '</textarea></div>' +
+                '<div class="ma-field ma-field--full"><div class="ma-label-row"><label class="ma-label">Kegiatan Pendahuluan / Pembukaan</label><button type="button" class="ma-expand-btn" onclick="MA.openTextPopup(\'Kegiatan Pendahuluan\',\'detKegBuka\',' + (!ed) + ')"><iconify-icon icon="solar:maximize-square-bold"></iconify-icon> Perbesar</button></div><textarea class="ma-textarea" id="detKegBuka"' + dis + '>' + esc(m.kegiatan_pendahuluan || '') + '</textarea></div>' +
+                '<div class="ma-field ma-field--full"><div class="ma-label-row"><label class="ma-label">Kegiatan Inti</label><button type="button" class="ma-expand-btn" onclick="MA.openTextPopup(\'Kegiatan Inti\',\'detKegInti\',' + (!ed) + ')"><iconify-icon icon="solar:maximize-square-bold"></iconify-icon> Perbesar</button></div><textarea class="ma-textarea ma-textarea--lg" id="detKegInti"' + dis + '>' + esc(m.kegiatan_inti || '') + '</textarea></div>' +
+                '<div class="ma-field ma-field--full"><div class="ma-label-row"><label class="ma-label">Kegiatan Penutup</label><button type="button" class="ma-expand-btn" onclick="MA.openTextPopup(\'Kegiatan Penutup\',\'detKegTutup\',' + (!ed) + ')"><iconify-icon icon="solar:maximize-square-bold"></iconify-icon> Perbesar</button></div><textarea class="ma-textarea" id="detKegTutup"' + dis + '>' + esc(m.kegiatan_penutup || '') + '</textarea></div>' +
+                '</div>' +
+                '</div>' +
                 '</div>' +
 
                 // SECTION 6: ASESMEN, P5-PPRA & REFLEKSI
                 '<div class="ma-section-card">' +
-                    '<div class="ma-section-card__head"><h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:medal-star-circle-bold"></iconify-icon></span> 6. Asesmen, Profil Pelajar Pancasila &amp; Refleksi</h3></div>' +
-                    '<div class="ma-section-card__body">' +
-                        '<div class="ma-form-grid">' +
-                            '<div class="ma-field ma-field--full"><label class="ma-label">Profil Pelajar Pancasila &amp; Rahmatan Lil Alamin</label><textarea class="ma-textarea" id="detP5"' + dis + '>' + esc(m.profil_pelajar_pancasila || '') + '</textarea></div>' +
-                            '<div class="ma-field"><label class="ma-label">Asesmen Diagnostik</label><textarea class="ma-textarea" id="detAsDiag"' + dis + '>' + esc(m.asesmen_diagnostik || '') + '</textarea></div>' +
-                            '<div class="ma-field"><label class="ma-label">Asesmen Formatif</label><textarea class="ma-textarea" id="detAsForm"' + dis + '>' + esc(m.asesmen_formatif || '') + '</textarea></div>' +
-                            '<div class="ma-field"><label class="ma-label">Asesmen Sumatif</label><textarea class="ma-textarea" id="detAsSum"' + dis + '>' + esc(m.asesmen_sumatif || '') + '</textarea></div>' +
-                            '<div class="ma-field"><label class="ma-label">Pengayaan &amp; Remedial</label><textarea class="ma-textarea" id="detPengRem"' + dis + '>' + esc(m.pengayaan_remedial || '') + '</textarea></div>' +
-                            '<div class="ma-field"><label class="ma-label">Refleksi Guru</label><textarea class="ma-textarea" id="detRefGuru"' + dis + '>' + esc(m.refleksi_guru || '') + '</textarea></div>' +
-                            '<div class="ma-field"><label class="ma-label">Refleksi Peserta Didik</label><textarea class="ma-textarea" id="detRefSiswa"' + dis + '>' + esc(m.refleksi_siswa || '') + '</textarea></div>' +
-                        '</div>' +
-                    '</div>' +
+                '<div class="ma-section-card__head"><h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:medal-star-circle-bold"></iconify-icon></span> 6. Asesmen, Profil Pelajar Pancasila &amp; Refleksi</h3></div>' +
+                '<div class="ma-section-card__body">' +
+                '<div class="ma-form-grid">' +
+                '<div class="ma-field ma-field--full"><label class="ma-label">Profil Pelajar Pancasila &amp; Rahmatan Lil Alamin</label><textarea class="ma-textarea" id="detP5"' + dis + '>' + esc(m.profil_pelajar_pancasila || '') + '</textarea></div>' +
+                '<div class="ma-field"><label class="ma-label">Asesmen Diagnostik</label><textarea class="ma-textarea" id="detAsDiag"' + dis + '>' + esc(m.asesmen_diagnostik || '') + '</textarea></div>' +
+                '<div class="ma-field"><label class="ma-label">Asesmen Formatif</label><textarea class="ma-textarea" id="detAsForm"' + dis + '>' + esc(m.asesmen_formatif || '') + '</textarea></div>' +
+                '<div class="ma-field"><label class="ma-label">Asesmen Sumatif</label><textarea class="ma-textarea" id="detAsSum"' + dis + '>' + esc(m.asesmen_sumatif || '') + '</textarea></div>' +
+                '<div class="ma-field"><label class="ma-label">Pengayaan &amp; Remedial</label><textarea class="ma-textarea" id="detPengRem"' + dis + '>' + esc(m.pengayaan_remedial || '') + '</textarea></div>' +
+                '<div class="ma-field"><label class="ma-label">Refleksi Guru</label><textarea class="ma-textarea" id="detRefGuru"' + dis + '>' + esc(m.refleksi_guru || '') + '</textarea></div>' +
+                '<div class="ma-field"><label class="ma-label">Refleksi Peserta Didik</label><textarea class="ma-textarea" id="detRefSiswa"' + dis + '>' + esc(m.refleksi_siswa || '') + '</textarea></div>' +
+                '</div>' +
+                '</div>' +
                 '</div>' +
 
                 // SECTION 7: LKPD, GLOSARIUM & MULTI-LAMPIRAN + QR CODE
                 '<div class="ma-section-card">' +
-                    '<div class="ma-section-card__head">' +
-                        '<h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:qr-code-bold"></iconify-icon></span> 7. LKPD, Glosarium &amp; Lampiran Digital (QR Code)</h3>' +
-                        uploadToolsHtml +
-                    '</div>' +
-                    '<div class="ma-section-card__body">' +
-                        '<div class="ma-form-grid" style="margin-bottom:14px;">' +
-                            '<div class="ma-field"><label class="ma-label">Panduan LKPD</label><textarea class="ma-textarea" id="detLkpd"' + dis + '>' + esc(m.lkpd || '') + '</textarea></div>' +
-                            '<div class="ma-field"><label class="ma-label">Bahan Bacaan</label><textarea class="ma-textarea" id="detBahan"' + dis + '>' + esc(m.bahan_bacaan || '') + '</textarea></div>' +
-                            '<div class="ma-field ma-field--full"><label class="ma-label">Glosarium</label><textarea class="ma-textarea" id="detGlosarium"' + dis + '>' + esc(m.glosarium || '') + '</textarea></div>' +
-                        '</div>' +
-                        '<label class="ma-label" style="margin-bottom:8px;">Lampiran Digital (Setiap Lampiran Memiliki QR Code yang Tercetak di PDF)</label>' +
-                        '<div id="detLampiranList">' + attHtml + '</div>' +
-                    '</div>' +
+                '<div class="ma-section-card__head">' +
+                '<h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:qr-code-bold"></iconify-icon></span> 7. LKPD, Glosarium &amp; Lampiran Digital (QR Code)</h3>' +
+                uploadToolsHtml +
+                '</div>' +
+                '<div class="ma-section-card__body">' +
+                '<div class="ma-form-grid" style="margin-bottom:14px;">' +
+                '<div class="ma-field"><label class="ma-label">Panduan LKPD</label><textarea class="ma-textarea" id="detLkpd"' + dis + '>' + esc(m.lkpd || '') + '</textarea></div>' +
+                '<div class="ma-field"><label class="ma-label">Bahan Bacaan</label><textarea class="ma-textarea" id="detBahan"' + dis + '>' + esc(m.bahan_bacaan || '') + '</textarea></div>' +
+                '<div class="ma-field ma-field--full"><label class="ma-label">Glosarium</label><textarea class="ma-textarea" id="detGlosarium"' + dis + '>' + esc(m.glosarium || '') + '</textarea></div>' +
+                '</div>' +
+                '<label class="ma-label" style="margin-bottom:8px;">Lampiran Digital (Setiap Lampiran Memiliki QR Code yang Tercetak di PDF)</label>' +
+                '<div id="detLampiranList">' + attHtml + '</div>' +
+                '</div>' +
                 '</div>' +
 
                 // SECTION 8: EKOSISTEM KBM TERINTEGRASI (PRESENSI, TUGAS & PROYEK)
@@ -1497,7 +1899,7 @@
                             return '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;margin-bottom:6px;font-size:12.5px;">' +
                                 '<div><strong>' + esc(t.judul_tugas) + '</strong> <span class="ma-tag" style="margin-left:4px;">' + esc(t.jenis_tugas || 'Tugas') + '</span></div>' +
                                 '<span style="font-size:11.5px;color:#64748B;">' + esc(t.status_tugas || '-') + '</span>' +
-                            '</div>';
+                                '</div>';
                         }).join('')
                         : '<div style="font-size:12px;color:#64748B;padding:6px 0;">Belum ada tugas yang ditautkan ke modul ajar ini.</div>';
 
@@ -1506,26 +1908,26 @@
                             return '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;background:#F0FDFA;border:1px solid #CCFBF1;border-radius:10px;margin-bottom:6px;font-size:12.5px;">' +
                                 '<div><strong>' + esc(p.nama_proyek) + '</strong> <span class="ma-tag" style="margin-left:4px;">' + esc(p.tema_proyek || 'P5') + '</span></div>' +
                                 '<span style="font-size:11.5px;color:#0F766E;font-weight:700;">' + esc(p.status_proyek || '-') + '</span>' +
-                            '</div>';
+                                '</div>';
                         }).join('')
                         : '<div style="font-size:12px;color:#64748B;padding:6px 0;">Belum ada proyek/P5 yang ditautkan ke modul ajar ini.</div>';
 
                     return '<div class="ma-section-card">' +
                         '<div class="ma-section-card__head">' +
-                            '<h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:link-circle-bold"></iconify-icon></span> 8. Integrasi KBM (Presensi, Tugas &amp; Proyek P5)</h3>' +
-                            '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
-                                '<a class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" href="' + esc(urlAbsensi) + '"><iconify-icon icon="solar:user-check-bold"></iconify-icon> Presensi Pertemuan ' + esc(m.pertemuan_ke) + '</a>' +
-                                '<a class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" href="' + esc(urlTugas) + '"><iconify-icon icon="solar:clipboard-text-bold"></iconify-icon> Kelola Tugas</a>' +
-                                '<a class="ilmuna-btn ilmuna-btn--teal ilmuna-btn--sm" href="' + esc(urlProyek) + '"><iconify-icon icon="solar:rocket-2-bold"></iconify-icon> Kelola Proyek &amp; P5</a>' +
-                            '</div>' +
+                        '<h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:link-circle-bold"></iconify-icon></span> 8. Integrasi KBM (Presensi, Tugas &amp; Proyek P5)</h3>' +
+                        '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
+                        '<a class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" href="' + esc(urlAbsensi) + '"><iconify-icon icon="solar:user-check-bold"></iconify-icon> Presensi Pertemuan ' + esc(m.pertemuan_ke) + '</a>' +
+                        '<a class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" href="' + esc(urlTugas) + '"><iconify-icon icon="solar:clipboard-text-bold"></iconify-icon> Kelola Tugas</a>' +
+                        '<a class="ilmuna-btn ilmuna-btn--teal ilmuna-btn--sm" href="' + esc(urlProyek) + '"><iconify-icon icon="solar:rocket-2-bold"></iconify-icon> Kelola Proyek &amp; P5</a>' +
+                        '</div>' +
                         '</div>' +
                         '<div class="ma-section-card__body">' +
-                            '<div class="ma-form-grid">' +
-                                '<div class="ma-field"><label class="ma-label">Tugas Tertaut (' + tugasList.length + ')</label>' + tugasHtml + '</div>' +
-                                '<div class="ma-field"><label class="ma-label">Proyek &amp; P5 Tertaut (' + proyekList.length + ')</label>' + proyekHtml + '</div>' +
-                            '</div>' +
+                        '<div class="ma-form-grid">' +
+                        '<div class="ma-field"><label class="ma-label">Tugas Tertaut (' + tugasList.length + ')</label>' + tugasHtml + '</div>' +
+                        '<div class="ma-field"><label class="ma-label">Proyek &amp; P5 Tertaut (' + proyekList.length + ')</label>' + proyekHtml + '</div>' +
                         '</div>' +
-                    '</div>';
+                        '</div>' +
+                        '</div>';
                 })();
 
             if (window.IlmunaCalendar && typeof window.IlmunaCalendar.bind === 'function' && ed) {
@@ -1560,6 +1962,10 @@
             const found = (d.tp_list || []).find(function (t) { return Number(t.id) === tpId; });
             if (found) {
                 document.getElementById('detTpCustom').value = (found.kode_tp ? '[' + found.kode_tp + '] ' : '') + found.tp;
+                const babInp = document.getElementById('detNamaBab');
+                if (babInp && (found.bab_nama || found.materi_pokok)) {
+                    babInp.value = found.bab_nama || found.materi_pokok || '';
+                }
                 const atps = (found.atp_list || []).map(function (a) { return '• ' + a.atp; });
                 const itps = (found.itp_list || []).map(function (i) { return (i.kode_itp ? '[' + i.kode_itp + '] ' : '• ') + i.itp; });
                 if (atps.length) document.getElementById('detAtpCustom').value = atps.join('\n');
@@ -1624,6 +2030,7 @@
             try {
                 const payload = {
                     id: m.id,
+                    nama_bab: document.getElementById('detNamaBab') ? document.getElementById('detNamaBab').value.trim() : '',
                     pertemuan_ke: parseInt(document.getElementById('detPertemuan').value, 10) || 1,
                     fase: document.getElementById('detFase').value.trim(),
                     tahun_pelajaran: document.getElementById('detTahun').value,
@@ -1769,12 +2176,12 @@
             div.style.cssText = 'background:#F0FDFA;border:1px solid #99F6E4;border-radius:12px;padding:12px;margin-bottom:12px;';
             div.innerHTML =
                 '<div class="ma-form-grid" style="margin-bottom:8px;">' +
-                    '<div class="ma-field"><label class="ma-label">Nama Lampiran</label><input type="text" class="ma-input" id="detLinkName" placeholder="Contoh: Slide Materi Google Drive"></div>' +
-                    '<div class="ma-field"><label class="ma-label">URL Tautan (https://...)</label><input type="url" class="ma-input" id="detLinkUrl" placeholder="https://drive.google.com/..."></div>' +
+                '<div class="ma-field"><label class="ma-label">Nama Lampiran</label><input type="text" class="ma-input" id="detLinkName" placeholder="Contoh: Slide Materi Google Drive"></div>' +
+                '<div class="ma-field"><label class="ma-label">URL Tautan (https://...)</label><input type="url" class="ma-input" id="detLinkUrl" placeholder="https://drive.google.com/..."></div>' +
                 '</div>' +
                 '<div style="display:flex;gap:8px;justify-content:flex-end;">' +
-                    '<button type="button" class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" onclick="document.getElementById(\'detInlineLinkForm\').remove()">Batal</button>' +
-                    '<button type="button" class="ilmuna-btn ilmuna-btn--teal ilmuna-btn--sm" onclick="MA.submitAddLampiranLink(' + id + ')"><iconify-icon icon="solar:qr-code-bold"></iconify-icon> Simpan &amp; Buat QR</button>' +
+                '<button type="button" class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" onclick="document.getElementById(\'detInlineLinkForm\').remove()">Batal</button>' +
+                '<button type="button" class="ilmuna-btn ilmuna-btn--teal ilmuna-btn--sm" onclick="MA.submitAddLampiranLink(' + id + ')"><iconify-icon icon="solar:qr-code-bold"></iconify-icon> Simpan &amp; Buat QR</button>' +
                 '</div>';
             listWrap.parentNode.insertBefore(div, listWrap);
         },
@@ -1991,13 +2398,13 @@
                 return '<label class="ma-check-card' + (isChk ? ' is-checked' : '') + '">' +
                     '<input type="checkbox" class="wiz-model-chk" value="' + mod.id + '"' + (isChk ? ' checked' : '') + ' onchange="MA.onWizModelToggle(' + mod.id + ', this)">' +
                     '<div class="ma-check-card__body">' +
-                        '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">' +
-                            '<span class="ma-check-card__title">' + esc(mod.nama_model) + '</span>' +
-                            '<span style="font-size:10.5px;font-weight:700;color:#0D7A87;background:rgba(13,122,135,0.09);padding:2px 7px;border-radius:999px;white-space:nowrap;">' + esc(mod.kategori || 'Umum') + (stepCnt ? ' • ' + stepCnt + ' Tahap' : '') + '</span>' +
-                        '</div>' +
-                        '<span class="ma-check-card__desc">' + esc((mod.deskripsi || '').slice(0, 110)) + ((mod.deskripsi || '').length > 110 ? '...' : '') + '</span>' +
+                    '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">' +
+                    '<span class="ma-check-card__title">' + esc(mod.nama_model) + '</span>' +
+                    '<span style="font-size:10.5px;font-weight:700;color:#0D7A87;background:rgba(13,122,135,0.09);padding:2px 7px;border-radius:999px;white-space:nowrap;">' + esc(mod.kategori || 'Umum') + (stepCnt ? ' • ' + stepCnt + ' Tahap' : '') + '</span>' +
                     '</div>' +
-                '</label>';
+                    '<span class="ma-check-card__desc">' + esc((mod.deskripsi || '').slice(0, 110)) + ((mod.deskripsi || '').length > 110 ? '...' : '') + '</span>' +
+                    '</div>' +
+                    '</label>';
             }).join('');
         },
 
@@ -2031,10 +2438,10 @@
                 return '<label class="ma-check-card' + (isChk ? ' is-checked' : '') + '">' +
                     '<input type="checkbox" class="wiz-metode-chk" value="' + mt.id + '"' + (isChk ? ' checked' : '') + ' onchange="MA.onWizMetodeToggle(' + mt.id + ', this)">' +
                     '<div class="ma-check-card__body">' +
-                        '<span class="ma-check-card__title">' + esc(mt.nama_metode) + '</span>' +
-                        (mt.deskripsi ? '<span class="ma-check-card__desc">' + esc(mt.deskripsi.slice(0, 95)) + (mt.deskripsi.length > 95 ? '...' : '') + '</span>' : '') +
+                    '<span class="ma-check-card__title">' + esc(mt.nama_metode) + '</span>' +
+                    (mt.deskripsi ? '<span class="ma-check-card__desc">' + esc(mt.deskripsi.slice(0, 95)) + (mt.deskripsi.length > 95 ? '...' : '') + '</span>' : '') +
                     '</div>' +
-                '</label>';
+                    '</label>';
             }).join('');
         },
 
@@ -2078,7 +2485,7 @@
                     return '<div class="ma-sintaks-preview__item"><div class="ma-sintaks-preview__title">' + esc(mt.nama_metode) + '</div>' +
                         '<div class="ma-sintaks-sub">' + nl2brEsc(mt.langkah_langkah || mt.deskripsi || '-') + '</div>' +
                         (mt.rekomendasi_penerapan ? '<div class="ma-sintaks-sub" style="margin-top:4px;color:#0D7A87;"><span>Cocok untuk:</span> ' + esc(mt.rekomendasi_penerapan) + '</div>' : '') +
-                    '</div>';
+                        '</div>';
                 }).join('');
         },
 
@@ -2175,14 +2582,17 @@
             this.state.wizSelectedTpId = tpId;
 
             const tpObj = this.state.wizTpList.find(function (t) { return Number(t.id) === tpId; });
+            const wizBabInp = document.getElementById('wizNamaBab');
             if (tpObj) {
                 document.getElementById('wizTpCustom').value = (tpObj.kode_tp ? '[' + tpObj.kode_tp + '] ' : '') + tpObj.tp;
+                if (wizBabInp) wizBabInp.value = tpObj.bab_nama || tpObj.materi_pokok || '';
                 const atpLines = (tpObj.atp_list || []).map(function (a) { return '• ' + a.atp; });
                 const itpLines = (tpObj.itp_list || []).map(function (i) { return (i.kode_itp ? '[' + i.kode_itp + '] ' : '• ') + i.itp; });
                 document.getElementById('wizAtpCustom').value = atpLines.join('\n');
                 document.getElementById('wizItpCustom').value = itpLines.join('\n');
             } else {
                 document.getElementById('wizTpCustom').value = '';
+                if (wizBabInp) wizBabInp.value = '';
                 document.getElementById('wizAtpCustom').value = '';
                 document.getElementById('wizItpCustom').value = '';
             }
@@ -2220,14 +2630,14 @@
                     quotaWrap.style.display = 'block';
                     quotaCards.innerHTML =
                         '<div class="ma-quota-card ma-quota-card--navy">' +
-                            '<div class="ma-quota-card__label"><iconify-icon icon="solar:diploma-verified-bold"></iconify-icon> Kuota Pertemuan CP (PROTA/PROSEM)</div>' +
-                            '<div class="ma-quota-card__val">' + (cq.kuota_pertemuan || 0) + ' Pertemuan (' + (cq.total_jp || 0) + ' JP)</div>' +
-                            '<div class="ma-quota-card__sub">Terpakai: <strong>' + (cq.terpakai || 0) + '</strong> &bull; Sisa Kuota: <strong>' + (cq.sisa || 0) + '</strong></div>' +
+                        '<div class="ma-quota-card__label"><iconify-icon icon="solar:diploma-verified-bold"></iconify-icon> Kuota Pertemuan CP (PROTA/PROSEM)</div>' +
+                        '<div class="ma-quota-card__val">' + (cq.kuota_pertemuan || 0) + ' Pertemuan (' + (cq.total_jp || 0) + ' JP)</div>' +
+                        '<div class="ma-quota-card__sub">Terpakai: <strong>' + (cq.terpakai || 0) + '</strong> &bull; Sisa Kuota: <strong>' + (cq.sisa || 0) + '</strong></div>' +
                         '</div>' +
                         '<div class="ma-quota-card ma-quota-card--teal">' +
-                            '<div class="ma-quota-card__label"><iconify-icon icon="solar:target-bold"></iconify-icon> Kuota TP Terpilih (' + esc(tq.tahun_pelajaran || '') + ' &bull; ' + esc(tq.semester || '') + ')</div>' +
-                            '<div class="ma-quota-card__val">' + (tq.kuota_pertemuan || 0) + ' Pertemuan (' + (tq.total_jp || 0) + ' JP @ ' + (tq.jp_per_pertemuan || 2) + ' JP/pert)</div>' +
-                            '<div class="ma-quota-card__sub">Terpakai: <strong>' + (tq.terpakai || 0) + '</strong> &bull; Sisa Kuota: <strong>' + (tq.sisa || 0) + '</strong></div>' +
+                        '<div class="ma-quota-card__label"><iconify-icon icon="solar:target-bold"></iconify-icon> Kuota TP Terpilih (' + esc(tq.tahun_pelajaran || '') + ' &bull; ' + esc(tq.semester || '') + ')</div>' +
+                        '<div class="ma-quota-card__val">' + (tq.kuota_pertemuan || 0) + ' Pertemuan (' + (tq.total_jp || 0) + ' JP @ ' + (tq.jp_per_pertemuan || 2) + ' JP/pert)</div>' +
+                        '<div class="ma-quota-card__sub">Terpakai: <strong>' + (tq.terpakai || 0) + '</strong> &bull; Sisa Kuota: <strong>' + (tq.sisa || 0) + '</strong></div>' +
                         '</div>';
                 }
 
@@ -2262,7 +2672,7 @@
                     const jamStr = sl.jam_mulai ? (sl.jam_mulai + '-' + (sl.jam_selesai || '')) : '';
                     return '<option value="' + idx + '">' +
                         'Pertemuan ke-' + sl.pertemuan_ke + ' • ' + tglStr + (jamStr ? ' (' + jamStr + ')' : '') + ' • ' + sl.alokasi_jp + ' JP • ' + esc(sl.source) + ' ' + statusLbl +
-                    '</option>';
+                        '</option>';
                 }).join('');
 
                 // Otomatis pilih slot pertama yang masih [Tersedia]
@@ -2502,10 +2912,10 @@
             el.innerHTML = '<div class="ma-alert-banner__body">' +
                 '<iconify-icon icon="solar:check-circle-bold"></iconify-icon>' +
                 '<div>' +
-                    '<p class="ma-alert-banner__title">Siap Disimpan: ' + esc(judul) + '</p>' +
-                    '<p class="ma-alert-banner__desc">Jadwal: <strong>' + esc(tgl) + ' (' + esc(jam) + ')</strong> &bull; ' + jp + ' JP (' + (jp * perJp) + ' Menit) &bull; ' + (fCnt + lCnt) + ' Lampiran QR Code.</p>' +
+                '<p class="ma-alert-banner__title">Siap Disimpan: ' + esc(judul) + '</p>' +
+                '<p class="ma-alert-banner__desc">Jadwal: <strong>' + esc(tgl) + ' (' + esc(jam) + ')</strong> &bull; ' + jp + ' JP (' + (jp * perJp) + ' Menit) &bull; ' + (fCnt + lCnt) + ' Lampiran QR Code.</p>' +
                 '</div>' +
-            '</div>';
+                '</div>';
         },
 
         async submitCreateModul() {
@@ -2521,6 +2931,7 @@
                 fd.append('id_kelas_mata_pelajaran', String(this.state.wizKmpId));
                 fd.append('id_jadwal_pelajaran', document.getElementById('wizJadwalId').value || '0');
                 fd.append('id_prosem_detail', document.getElementById('wizProsemDetailId').value || '0');
+                fd.append('nama_bab', document.getElementById('wizNamaBab') ? document.getElementById('wizNamaBab').value.trim() : '');
                 fd.append('pertemuan_ke', document.getElementById('wizPertemuanKe').value || '1');
                 fd.append('fase', document.getElementById('wizFase').value);
                 fd.append('tahun_pelajaran', document.getElementById('wizTahun').value);
@@ -2654,19 +3065,19 @@
             if (!list.length) {
                 const adminBtns = CFG.canManageCp
                     ? '<div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">' +
-                        '<button type="button" class="ilmuna-btn ilmuna-btn--teal" onclick="MA.openCpModal()"><iconify-icon icon="solar:add-circle-bold"></iconify-icon> Tambah CP (Multi-Kelas)</button>' +
-                        '<button type="button" class="ilmuna-btn ilmuna-btn--light-outline" onclick="MA.openSyncCpModal()"><iconify-icon icon="solar:copy-bold"></iconify-icon> Sinkron antar Kelas</button>' +
-                      '</div>'
+                    '<button type="button" class="ilmuna-btn ilmuna-btn--teal" onclick="MA.openCpModal()"><iconify-icon icon="solar:add-circle-bold"></iconify-icon> Tambah CP (Multi-Kelas)</button>' +
+                    '<button type="button" class="ilmuna-btn ilmuna-btn--light-outline" onclick="MA.openSyncCpModal()"><iconify-icon icon="solar:copy-bold"></iconify-icon> Sinkron antar Kelas</button>' +
+                    '</div>'
                     : '';
                 const emptyDesc = CFG.canManageCp
                     ? 'Tambahkan CP ke banyak kelas/rombel sekaligus dengan centang multi-pilih kelas.'
                     : 'Capaian Pembelajaran (CP) dan Elemen ditetapkan oleh Admin Kurikulum.';
                 cont.innerHTML =
                     '<div class="ma-empty-state">' +
-                        '<div class="ma-empty-icon"><iconify-icon icon="solar:diploma-verified-bold"></iconify-icon></div>' +
-                        '<h3>Belum Ada Capaian Pembelajaran (CP)</h3>' +
-                        '<p>' + emptyDesc + '</p>' +
-                        adminBtns +
+                    '<div class="ma-empty-icon"><iconify-icon icon="solar:diploma-verified-bold"></iconify-icon></div>' +
+                    '<h3>Belum Ada Capaian Pembelajaran (CP)</h3>' +
+                    '<p>' + emptyDesc + '</p>' +
+                    adminBtns +
                     '</div>';
                 return;
             }
@@ -2675,26 +3086,26 @@
             list.forEach(function (c) {
                 const guruTpBtn = CFG.canManageTp
                     ? '<button type="button" class="ilmuna-btn ilmuna-btn--teal ilmuna-btn--sm" onclick="MA.createTpFromCp(' + c.id + ',' + c.id_kelas_mata_pelajaran + ')">' +
-                        '<iconify-icon icon="solar:target-bold"></iconify-icon> Buat TP &amp; ATP dari CP ini' +
-                      '</button>'
+                    '<iconify-icon icon="solar:target-bold"></iconify-icon> Buat TP &amp; ATP dari CP ini' +
+                    '</button>'
                     : '';
                 const adminRowBtns = CFG.canManageCp
                     ? '<button type="button" class="ilmuna-btn-icon" title="Edit CP" onclick="MA.editCpById(' + c.id + ')"><iconify-icon icon="solar:pen-bold"></iconify-icon></button>' +
-                      '<button type="button" class="ilmuna-btn-icon ilmuna-btn-icon--del" title="Hapus CP" onclick="MA.deleteCp(' + c.id + ')"><iconify-icon icon="solar:trash-bin-trash-bold"></iconify-icon></button>'
+                    '<button type="button" class="ilmuna-btn-icon ilmuna-btn-icon--del" title="Hapus CP" onclick="MA.deleteCp(' + c.id + ')"><iconify-icon icon="solar:trash-bin-trash-bold"></iconify-icon></button>'
                     : '';
                 html += '<div class="ma-cur-card">' +
                     '<div class="ma-cur-card__head">' +
-                        '<div class="ma-cur-card__badges">' +
-                            '<span class="ma-tag ma-tag--navy">' + esc(c.nama_mata_pelajaran) + '</span>' +
-                            '<span class="ma-tag ma-tag--teal">' + esc(c.nama_kelas) + '</span>' +
-                            (c.nama_elemen ? '<span class="ma-tag ma-tag--gold">Elemen: ' + esc(c.nama_elemen) + '</span>' : '') +
-                            (c.fase ? '<span class="ma-tag">' + esc(c.fase) + '</span>' : '') +
-                            (CFG.canManageTp ? '<span class="ma-mini-pill ma-mini-pill--tp">' + (c.tp_count || 0) + ' TP Terkait</span>' : '') +
-                        '</div>' +
-                        '<div class="ma-card-actions">' + guruTpBtn + adminRowBtns + '</div>' +
+                    '<div class="ma-cur-card__badges">' +
+                    '<span class="ma-tag ma-tag--navy">' + esc(c.nama_mata_pelajaran) + '</span>' +
+                    '<span class="ma-tag ma-tag--teal">' + esc(c.nama_kelas) + '</span>' +
+                    (c.nama_elemen ? '<span class="ma-tag ma-tag--gold">Elemen: ' + esc(c.nama_elemen) + '</span>' : '') +
+                    (c.fase ? '<span class="ma-tag">' + esc(c.fase) + '</span>' : '') +
+                    (CFG.canManageTp ? '<span class="ma-mini-pill ma-mini-pill--tp">' + (c.tp_count || 0) + ' TP Terkait</span>' : '') +
+                    '</div>' +
+                    '<div class="ma-card-actions">' + guruTpBtn + adminRowBtns + '</div>' +
                     '</div>' +
                     '<p class="ma-cur-card__text">' + nl2brEsc(c.cp) + '</p>' +
-                '</div>';
+                    '</div>';
             });
             html += '</div>';
             cont.innerHTML = html;
@@ -2764,10 +3175,10 @@
                 return '<label class="ma-check-card' + (isChk ? ' is-checked' : '') + '">' +
                     '<input type="checkbox" class="cp-kmp-chk" value="' + k.id_kmp + '"' + (isChk ? ' checked' : '') + ' onchange="this.closest(\'.ma-check-card\').classList.toggle(\'is-checked\', this.checked)">' +
                     '<div class="ma-check-card__body">' +
-                        '<span class="ma-check-card__title">' + esc(k.nama_kelas) + ' <span class="ma-tag ma-tag--navy" style="font-size:10px;padding:1px 6px;">' + esc(k.fase) + '</span></span>' +
-                        '<span class="ma-check-card__desc">' + esc(k.nama_mata_pelajaran) + ' &bull; ' + esc(k.nama_guru) + '</span>' +
+                    '<span class="ma-check-card__title">' + esc(k.nama_kelas) + ' <span class="ma-tag ma-tag--navy" style="font-size:10px;padding:1px 6px;">' + esc(k.fase) + '</span></span>' +
+                    '<span class="ma-check-card__desc">' + esc(k.nama_mata_pelajaran) + ' &bull; ' + esc(k.nama_guru) + '</span>' +
                     '</div>' +
-                '</label>';
+                    '</label>';
             }).join('');
         },
 
@@ -2853,7 +3264,7 @@
                     return '<label class="ma-check-card">' +
                         '<input type="checkbox" class="sync-target-chk" value="' + k.id_kmp + '" onchange="this.closest(\'.ma-check-card\').classList.toggle(\'is-checked\', this.checked)">' +
                         '<div class="ma-check-card__body"><span class="ma-check-card__title">' + esc(k.nama_kelas) + ' (' + esc(k.fase) + ')</span><span class="ma-check-card__desc">' + esc(k.nama_mata_pelajaran) + '</span></div>' +
-                    '</label>';
+                        '</label>';
                 }).join('');
             }
             openIlmunaModal('modalSyncCp');
@@ -2901,6 +3312,7 @@
                 const res = await apiGet('list_tp', { id_kmp: idKmp, id_cp: idCp, q: q });
                 this.state.tpList = res.data.tp_list || [];
                 this.state.tpCpOptions = res.data.cp_options || [];
+                this.state.tpBabList = res.data.bab_list || [];
 
                 const cpF = document.getElementById('tpCpFilter');
                 if (cpF) {
@@ -2926,71 +3338,122 @@
             if (!list.length) {
                 cont.innerHTML =
                     '<div class="ma-empty-state">' +
-                        '<div class="ma-empty-icon"><iconify-icon icon="solar:target-bold"></iconify-icon></div>' +
-                        '<h3>Belum Ada Tujuan Pembelajaran (TP &amp; ATP)</h3>' +
-                        '<p>Pilih Capaian Pembelajaran (CP) yang ditetapkan Admin lalu buat Tujuan Pembelajaran (TP), ATP &amp; ITP sebelum menyusun Modul Ajar.</p>' +
-                        '<button type="button" class="ilmuna-btn ilmuna-btn--teal" onclick="MA.openTpModal()">' +
-                            '<iconify-icon icon="solar:add-circle-bold"></iconify-icon> Buat TP &amp; ATP Baru' +
-                        '</button>' +
+                    '<div class="ma-empty-icon"><iconify-icon icon="solar:target-bold"></iconify-icon></div>' +
+                    '<h3>Belum Ada Tujuan Pembelajaran (TP &amp; ATP)</h3>' +
+                    '<p>Pilih Capaian Pembelajaran (CP) yang ditetapkan Admin lalu buat Tujuan Pembelajaran (TP), ATP &amp; ITP sebelum menyusun Modul Ajar.</p>' +
+                    '<button type="button" class="ilmuna-btn ilmuna-btn--teal" onclick="MA.openTpModal()">' +
+                    '<iconify-icon icon="solar:add-circle-bold"></iconify-icon> Buat TP &amp; ATP Baru' +
+                    '</button>' +
                     '</div>';
                 return;
             }
 
-            let html = '<div class="ma-tp-list">';
+            // Kelompokkan TP berdasarkan Bab / Lingkup Materi (1 Bab -> Banyak TP)
+            const babOrder = [];
+            const babGroups = {};
             list.forEach(function (t) {
-                const atpRows = (t.atp_list || []).map(function (a) {
-                    return '<div class="ma-nested-item">' +
-                        '<div><strong>#' + (a.urutan || 1) + '</strong> ' + esc(a.atp) + '</div>' +
-                        '<div style="display:flex;gap:4px;flex-shrink:0;">' +
+                const babName = (t.bab_nama || t.materi_pokok || '').trim();
+                const bKey = t.id_bab ? ('bab_id:' + t.id_bab) : (babName ? ('bab:' + babName.toLowerCase()) : ('cp:' + t.id_cp));
+                const bLabel = babName || ('Bab — ' + (t.nama_elemen || 'Umum'));
+                if (!babGroups[bKey]) {
+                    babGroups[bKey] = {
+                        key: bKey,
+                        label: bLabel,
+                        rawMateri: babName,
+                        id_cp: t.id_cp,
+                        nama_mapel: t.nama_mata_pelajaran,
+                        nama_kelas: t.nama_kelas,
+                        items: []
+                    };
+                    babOrder.push(bKey);
+                }
+                babGroups[bKey].items.push(t);
+            });
+
+            let html = '<div class="ma-bab-groups">';
+            babOrder.forEach(function (bKey, bIdx) {
+                const grp = babGroups[bKey];
+                let totalJpBab = 0;
+                grp.items.forEach(function (it) { totalJpBab += Number(it.alokasi_jam || 2); });
+                const escBabParam = esc(grp.rawMateri || grp.label).replace(/'/g, "\\'");
+
+                html += '<div class="ma-bab-group">' +
+                    '<div class="ma-bab-group__head">' +
+                    '<div class="ma-bab-group__title-wrap">' +
+                    '<div class="ma-bab-group__icon"><iconify-icon icon="solar:book-2-bold"></iconify-icon></div>' +
+                    '<div>' +
+                    '<div class="ma-bab-group__eyebrow">BAB / LINGKUP MATERI &bull; BAB ' + (bIdx + 1) + '</div>' +
+                    '<h3 class="ma-bab-group__title">' + esc(grp.label) + '</h3>' +
+                    '<div class="ma-bab-group__meta">' +
+                    '<span class="ma-tag ma-tag--navy">' + esc(grp.nama_mapel || '') + '</span>' +
+                    '<span class="ma-tag ma-tag--teal">' + esc(grp.nama_kelas || '') + '</span>' +
+                    '<span class="ma-tag"><iconify-icon icon="solar:target-bold"></iconify-icon> ' + grp.items.length + ' TP</span>' +
+                    '<span class="ma-tag"><iconify-icon icon="solar:clock-circle-bold"></iconify-icon> Total ' + totalJpBab + ' JP</span>' +
+                    '</div>' +
+                    '</div>' +
+                    '</div>' +
+                    '<div class="ma-bab-group__actions">' +
+                    '<button type="button" class="ilmuna-btn ilmuna-btn--teal ilmuna-btn--sm" onclick="MA.openTpModal(null,' + Number(grp.id_cp) + ',\'' + escBabParam + '\')" title="Tambah TP baru dalam Bab / Lingkup Materi ini">' +
+                    '<iconify-icon icon="solar:add-circle-bold"></iconify-icon> Tambah TP di Bab Ini' +
+                    '</button>' +
+                    '</div>' +
+                    '</div>' +
+                    '<div class="ma-tp-list">';
+
+                grp.items.forEach(function (t) {
+                    const atpRows = (t.atp_list || []).map(function (a) {
+                        return '<div class="ma-nested-item">' +
+                            '<div><strong>#' + (a.urutan || 1) + '</strong> ' + esc(a.atp) + '</div>' +
+                            '<div style="display:flex;gap:4px;flex-shrink:0;">' +
                             '<button type="button" class="ilmuna-btn-icon" style="width:26px;height:26px;" onclick="MA.editSubTp(\'atp\',' + t.id + ',' + a.id + ')"><iconify-icon icon="solar:pen-bold"></iconify-icon></button>' +
                             '<button type="button" class="ilmuna-btn-icon ilmuna-btn-icon--del" style="width:26px;height:26px;" onclick="MA.deleteSubTp(\'atp\',' + a.id + ')"><iconify-icon icon="solar:trash-bin-trash-bold"></iconify-icon></button>' +
-                        '</div>' +
-                    '</div>';
-                }).join('') || '<div style="font-size:12px;color:#94A3B8;">Belum ada ATP.</div>';
+                            '</div>' +
+                            '</div>';
+                    }).join('') || '<div style="font-size:12px;color:#94A3B8;">Belum ada ATP.</div>';
 
-                const itpRows = (t.itp_list || []).map(function (i) {
-                    return '<div class="ma-nested-item">' +
-                        '<div>' + (i.kode_itp ? '<strong>[' + esc(i.kode_itp) + ']</strong> ' : '') + esc(i.itp) +
+                    const itpRows = (t.itp_list || []).map(function (i) {
+                        return '<div class="ma-nested-item">' +
+                            '<div>' + (i.kode_itp ? '<strong>[' + esc(i.kode_itp) + ']</strong> ' : '') + esc(i.itp) +
                             (i.deskripsi_ketercapaian ? '<div style="font-size:11.5px;color:#64748B;margin-top:2px;">Kriteria: ' + esc(i.deskripsi_ketercapaian) + '</div>' : '') +
-                        '</div>' +
-                        '<div style="display:flex;gap:4px;flex-shrink:0;">' +
+                            '</div>' +
+                            '<div style="display:flex;gap:4px;flex-shrink:0;">' +
                             '<button type="button" class="ilmuna-btn-icon" style="width:26px;height:26px;" onclick="MA.editSubTp(\'itp\',' + t.id + ',' + i.id + ')"><iconify-icon icon="solar:pen-bold"></iconify-icon></button>' +
                             '<button type="button" class="ilmuna-btn-icon ilmuna-btn-icon--del" style="width:26px;height:26px;" onclick="MA.deleteSubTp(\'itp\',' + i.id + ')"><iconify-icon icon="solar:trash-bin-trash-bold"></iconify-icon></button>' +
-                        '</div>' +
-                    '</div>';
-                }).join('') || '<div style="font-size:12px;color:#94A3B8;">Belum ada ITP.</div>';
+                            '</div>' +
+                            '</div>';
+                    }).join('') || '<div style="font-size:12px;color:#94A3B8;">Belum ada ITP.</div>';
 
-                html += '<div class="ma-cur-card">' +
-                    '<div class="ma-cur-card__head">' +
+                    html += '<div class="ma-cur-card">' +
+                        '<div class="ma-cur-card__head">' +
                         '<div class="ma-cur-card__badges">' +
-                            '<span class="ma-pertemuan-badge" style="padding:4px 10px;">' + esc(t.kode_tp || ('TP-' + t.id)) + '</span>' +
-                            '<span class="ma-tag ma-tag--navy">' + esc(t.nama_mata_pelajaran) + '</span>' +
-                            '<span class="ma-tag ma-tag--teal">' + esc(t.nama_kelas) + '</span>' +
-                            (t.nama_elemen ? '<span class="ma-tag ma-tag--gold">' + esc(t.nama_elemen) + '</span>' : '') +
-                            '<span class="ma-tag">' + (t.alokasi_jam || 2) + ' JP</span>' +
+                        '<span class="ma-pertemuan-badge" style="padding:4px 10px;">' + esc(t.kode_tp || ('TP-' + t.id)) + '</span>' +
+                        (t.nama_elemen ? '<span class="ma-tag ma-tag--gold">' + esc(t.nama_elemen) + '</span>' : '') +
+                        '<span class="ma-tag">' + (t.alokasi_jam || 2) + ' JP</span>' +
                         '</div>' +
                         '<div class="ma-card-actions">' +
-                            '<button type="button" class="ilmuna-btn ilmuna-btn--gold ilmuna-btn--sm" onclick="MA.createModulFromTp(' + t.id + ')">' +
-                                '<iconify-icon icon="solar:book-bookmark-bold"></iconify-icon> Buat Modul Ajar' +
-                            '</button>' +
-                            '<button type="button" class="ilmuna-btn-icon" title="Edit TP" onclick="MA.editTpById(' + t.id + ')"><iconify-icon icon="solar:pen-bold"></iconify-icon></button>' +
-                            '<button type="button" class="ilmuna-btn-icon ilmuna-btn-icon--del" title="Hapus TP" onclick="MA.deleteTp(' + t.id + ')"><iconify-icon icon="solar:trash-bin-trash-bold"></iconify-icon></button>' +
+                        '<button type="button" class="ilmuna-btn ilmuna-btn--teal ilmuna-btn--sm" onclick="MA.createModulFromTp(' + t.id + ')">' +
+                        '<iconify-icon icon="solar:book-bookmark-bold"></iconify-icon> Buat Modul Ajar' +
+                        '</button>' +
+                        '<button type="button" class="ilmuna-btn-icon" title="Edit TP" onclick="MA.editTpById(' + t.id + ')"><iconify-icon icon="solar:pen-bold"></iconify-icon></button>' +
+                        '<button type="button" class="ilmuna-btn-icon ilmuna-btn-icon--del" title="Hapus TP" onclick="MA.deleteTp(' + t.id + ')"><iconify-icon icon="solar:trash-bin-trash-bold"></iconify-icon></button>' +
                         '</div>' +
-                    '</div>' +
-                    (t.materi_pokok ? '<div style="font-weight:800;font-size:14px;color:#0F1D2F;margin-bottom:4px;">Materi Pokok: ' + esc(t.materi_pokok) + '</div>' : '') +
-                    '<p class="ma-cur-card__text">' + nl2brEsc(t.tp) + '</p>' +
-                    '<div style="font-size:12px;color:#334155;background:#F8FAFC;padding:9px 12px;border-radius:9px;border:1px solid #E2E8F0;margin-bottom:8px;line-height:1.55;white-space:normal;word-break:break-word;"><strong>CP Induk:</strong> ' + nl2brEsc(t.cp_text || '-') + '</div>' +
-                    '<div class="ma-form-grid">' +
+                        '</div>' +
+                        '<p class="ma-cur-card__text">' + nl2brEsc(t.tp) + '</p>' +
+                        '<div style="font-size:12px;color:#334155;background:#F8FAFC;padding:9px 12px;border-radius:9px;border:1px solid #E2E8F0;margin-bottom:8px;line-height:1.55;white-space:normal;word-break:break-word;"><strong>CP Induk:</strong> ' + nl2brEsc(t.cp_text || '-') + '</div>' +
+                        '<div class="ma-form-grid">' +
                         '<div class="ma-nested-box">' +
-                            '<div class="ma-nested-title"><span><iconify-icon icon="solar:routing-2-bold"></iconify-icon> Alur Tujuan Pembelajaran (ATP)</span><button type="button" class="ma-expand-btn" onclick="MA.openSubTpModal(\'atp\',' + t.id + ')">+ Tambah ATP</button></div>' +
-                            atpRows +
+                        '<div class="ma-nested-title"><span><iconify-icon icon="solar:routing-2-bold"></iconify-icon> Alur Tujuan Pembelajaran (ATP)</span><button type="button" class="ma-expand-btn" onclick="MA.openSubTpModal(\'atp\',' + t.id + ')">+ Tambah ATP</button></div>' +
+                        atpRows +
                         '</div>' +
                         '<div class="ma-nested-box">' +
-                            '<div class="ma-nested-title"><span><iconify-icon icon="solar:checklist-minimalistic-bold"></iconify-icon> Indikator Ketercapaian (ITP)</span><button type="button" class="ma-expand-btn" onclick="MA.openSubTpModal(\'itp\',' + t.id + ')">+ Tambah ITP</button></div>' +
-                            itpRows +
+                        '<div class="ma-nested-title"><span><iconify-icon icon="solar:checklist-minimalistic-bold"></iconify-icon> Indikator Ketercapaian (ITP)</span><button type="button" class="ma-expand-btn" onclick="MA.openSubTpModal(\'itp\',' + t.id + ')">+ Tambah ITP</button></div>' +
+                        itpRows +
                         '</div>' +
-                    '</div>' +
-                '</div>';
+                        '</div>' +
+                        '</div>';
+                });
+
+                html += '</div></div>';
             });
             html += '</div>';
             cont.innerHTML = html;
@@ -3039,20 +3502,20 @@
                 const isSel = Number(c.id) === selectedId;
                 return '<div class="ma-cp-option-card' + (isSel ? ' is-selected' : '') + '" data-cp-id="' + c.id + '" data-cp-num="' + (idx + 1) + '" onclick="MA.selectTpCp(' + c.id + ', event)" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();MA.selectTpCp(' + c.id + ');}" role="radio" aria-checked="' + (isSel ? 'true' : 'false') + '" tabindex="0">' +
                     '<div class="ma-cp-option-head">' +
-                        '<div class="ma-cp-option-radio">' + (isSel ? '<iconify-icon icon="solar:check-circle-bold"></iconify-icon>' : '<span class="ma-cp-option-num">' + (idx + 1) + '</span>') + '</div>' +
-                        '<div class="ma-cp-option-badges">' +
-                            (c.nama_mata_pelajaran ? '<span class="ma-tag ma-tag--navy">' + esc(c.nama_mata_pelajaran) + '</span>' : '') +
-                            (c.nama_kelas ? '<span class="ma-tag ma-tag--teal">' + esc(c.nama_kelas) + '</span>' : '') +
-                            (c.nama_elemen ? '<span class="ma-tag ma-tag--gold">' + esc(c.nama_elemen) + '</span>' : '') +
-                            (c.fase ? '<span class="ma-tag">' + esc(c.fase) + '</span>' : '') +
-                        '</div>' +
-                        '<button type="button" class="ma-cp-copy-btn" onclick="MA.copyTpCp(' + c.id + ', event, this)" title="Salin teks CP lengkap">' +
-                            '<iconify-icon icon="solar:copy-bold"></iconify-icon>' +
-                            '<span>Salin CP</span>' +
-                        '</button>' +
+                    '<div class="ma-cp-option-radio">' + (isSel ? '<iconify-icon icon="solar:check-circle-bold"></iconify-icon>' : '<span class="ma-cp-option-num">' + (idx + 1) + '</span>') + '</div>' +
+                    '<div class="ma-cp-option-badges">' +
+                    (c.nama_mata_pelajaran ? '<span class="ma-tag ma-tag--navy">' + esc(c.nama_mata_pelajaran) + '</span>' : '') +
+                    (c.nama_kelas ? '<span class="ma-tag ma-tag--teal">' + esc(c.nama_kelas) + '</span>' : '') +
+                    (c.nama_elemen ? '<span class="ma-tag ma-tag--gold">' + esc(c.nama_elemen) + '</span>' : '') +
+                    (c.fase ? '<span class="ma-tag">' + esc(c.fase) + '</span>' : '') +
+                    '</div>' +
+                    '<button type="button" class="ma-cp-copy-btn" onclick="MA.copyTpCp(' + c.id + ', event, this)" title="Salin teks CP lengkap">' +
+                    '<iconify-icon icon="solar:copy-bold"></iconify-icon>' +
+                    '<span>Salin CP</span>' +
+                    '</button>' +
                     '</div>' +
                     '<div class="ma-cp-option-text">' + nl2brEsc(c.cp || '-') + '</div>' +
-                '</div>';
+                    '</div>';
             }).join('');
         },
 
@@ -3079,6 +3542,64 @@
                     }
                 });
             }
+            this.renderTpBabSuggestions(targetId);
+        },
+
+        renderTpBabSuggestions(cpId) {
+            const dl = document.getElementById('tpBabSuggestions');
+            const pills = document.getElementById('tpBabQuickPills');
+            if (!dl && !pills) return;
+
+            const cpObj = (this.state.tpCpOptions || []).find(function (c) { return Number(c.id) === Number(cpId); });
+            const kmpId = cpObj ? Number(cpObj.id_kelas_mata_pelajaran || 0) : 0;
+            const mapelId = cpObj ? Number(cpObj.id_mata_pelajaran || 0) : 0;
+
+            const seen = {};
+            const babNames = [];
+            (this.state.tpBabList || []).forEach(function (b) {
+                if (kmpId && Number(b.id_kelas_mata_pelajaran) !== kmpId && mapelId && Number(b.id_mata_pelajaran) !== mapelId) return;
+                const nm = String(b.nama_bab || '').trim();
+                if (nm && !seen[nm.toLowerCase()]) {
+                    seen[nm.toLowerCase()] = true;
+                    babNames.push({ nama: nm, cnt: Number(b.tp_count || 0) });
+                }
+            });
+            (this.state.tpList || []).forEach(function (t) {
+                const nm = String(t.bab_nama || t.materi_pokok || '').trim();
+                if (nm && !seen[nm.toLowerCase()]) {
+                    seen[nm.toLowerCase()] = true;
+                    babNames.push({ nama: nm, cnt: 0 });
+                }
+            });
+
+            if (dl) {
+                dl.innerHTML = babNames.map(function (b) { return '<option value="' + esc(b.nama) + '">'; }).join('');
+            }
+            if (pills) {
+                if (!babNames.length) {
+                    pills.innerHTML = '';
+                } else {
+                    const curVal = (document.getElementById('tpFormMateri') ? document.getElementById('tpFormMateri').value : '').trim().toLowerCase();
+                    pills.innerHTML = '<span style="font-size:11px;font-weight:700;color:#64748B;align-self:center;">Pilih Bab yang ada:</span>' +
+                        babNames.map(function (b) {
+                            const isAct = curVal === b.nama.toLowerCase();
+                            const safeArg = esc(b.nama).replace(/'/g, "\\'");
+                            return '<button type="button" class="ma-chip-btn' + (isAct ? ' is-active' : '') + '" onclick="MA.pickTpBab(\'' + safeArg + '\', this)">' +
+                                esc(b.nama) + (b.cnt > 0 ? ' (' + b.cnt + ' TP)' : '') +
+                                '</button>';
+                        }).join('');
+                }
+            }
+        },
+
+        pickTpBab(babName, btnEl) {
+            const inp = document.getElementById('tpFormMateri');
+            if (inp) inp.value = babName || '';
+            const pills = document.getElementById('tpBabQuickPills');
+            if (pills) {
+                pills.querySelectorAll('.ma-chip-btn').forEach(function (b) { b.classList.remove('is-active'); });
+            }
+            if (btnEl) btnEl.classList.add('is-active');
         },
 
         async copyTpCp(cpId, ev, btnEl) {
@@ -3098,7 +3619,7 @@
                     await navigator.clipboard.writeText(text);
                     copied = true;
                 }
-            } catch (e) {}
+            } catch (e) { }
             if (!copied) {
                 try {
                     const ta = document.createElement('textarea');
@@ -3112,7 +3633,7 @@
                     ta.select();
                     copied = document.execCommand('copy');
                     document.body.removeChild(ta);
-                } catch (e2) {}
+                } catch (e2) { }
             }
             if (copied) {
                 notify('success', 'Teks Capaian Pembelajaran (CP) berhasil disalin.');
@@ -3129,16 +3650,19 @@
             }
         },
 
-        async openTpModal(editRow, forceCpId) {
+        async openTpModal(editRow, forceCpId, prefillBab) {
             if (!CFG.canManageTp) return;
             const cpInput = document.getElementById('tpFormCp');
-            if (!this.state.tpCpOptions.length) {
+            if (!this.state.tpCpOptions.length || !this.state.tpBabList.length) {
                 try {
                     const res = await apiGet('list_tp', { id_kmp: '', id_cp: '', q: '' });
                     this.state.tpCpOptions = (res && res.data && res.data.cp_options) ? res.data.cp_options : [];
+                    this.state.tpBabList = (res && res.data && res.data.bab_list) ? res.data.bab_list : [];
                 } catch (err) {
-                    notify('error', err.message || 'Gagal memuat daftar CP.');
-                    return;
+                    if (!this.state.tpCpOptions.length) {
+                        notify('error', err.message || 'Gagal memuat daftar CP.');
+                        return;
+                    }
                 }
             }
             if (!this.state.tpCpOptions.length) {
@@ -3160,7 +3684,8 @@
             document.getElementById('tpModalTitle').textContent = editRow ? 'Edit Tujuan Pembelajaran (TP)' : 'Buat Tujuan Pembelajaran (TP)';
             document.getElementById('tpFormKode').value = editRow ? (editRow.kode_tp || '') : '';
             document.getElementById('tpFormJp').value = editRow ? (editRow.alokasi_jam || 4) : 4;
-            document.getElementById('tpFormMateri').value = editRow ? (editRow.materi_pokok || '') : '';
+            document.getElementById('tpFormMateri').value = editRow ? (editRow.bab_nama || editRow.materi_pokok || '') : (prefillBab || '');
+            this.renderTpBabSuggestions(targetCpId);
             document.getElementById('tpFormText').value = editRow ? (editRow.tp || '') : '';
             document.getElementById('tpFormInitAtp').value = '';
             document.getElementById('tpFormInitItp').value = '';
@@ -3359,7 +3884,9 @@
             });
         },
 
-        async renderHtmlToPdfBlob(htmlStr, filename) {
+        async renderHtmlToPdfBlob(htmlStr, filename, orientation) {
+            const pdfOrient = (orientation === 'landscape') ? 'landscape' : 'portrait';
+            const pdfMargin = (pdfOrient === 'landscape') ? [10, 11, 11, 11] : [14, 15, 15, 15];
             const html2pdfFn = await this.loadHtml2PdfLib();
             const doc = new DOMParser().parseFromString(String(htmlStr || ''), 'text/html');
             const styleTags = Array.from(doc.querySelectorAll('style')).map(function (st) { return st.textContent || ''; }).join('\n');
@@ -3385,7 +3912,7 @@
             // Biarkan html2pdf.js mengatur lebar & posisi .html2pdf__container persis sesuai margin A4 (zero crop!)
             const pdfBlob = await html2pdfFn()
                 .set({
-                    margin: [14, 15, 15, 15],
+                    margin: pdfMargin,
                     filename: filename,
                     image: { type: 'jpeg', quality: 0.96 },
                     html2canvas: {
@@ -3397,7 +3924,7 @@
                         scrollX: 0,
                         scrollY: 0
                     },
-                    jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait', compress: true },
+                    jsPDF: { unit: 'mm', format: 'a4', orientation: pdfOrient, compress: true },
                     pagebreak: { mode: ['css', 'legacy'] }
                 })
                 .from(rootEl)
@@ -3462,6 +3989,265 @@
                     btnEl.disabled = false;
                     btnEl.innerHTML = origHtml;
                 }
+            }
+        },
+
+        async downloadBabPdfBlob(idKmp, babKey, btnEl) {
+            const defaultName = 'Modul_Ajar_Per_Bab_' + idKmp + '.pdf';
+            const url = CFG.endpoint + '?action=download_bab_pdf&id_kmp=' + encodeURIComponent(idKmp) + '&bab_key=' + encodeURIComponent(babKey || '') + '&format=blob';
+
+            const origHtml = btnEl ? btnEl.innerHTML : '';
+            if (btnEl) {
+                btnEl.disabled = true;
+                btnEl.innerHTML = '<iconify-icon icon="solar:refresh-bold"></iconify-icon> Menyiapkan PDF Bab...';
+            }
+
+            try {
+                const res = await fetch(url, {
+                    credentials: 'same-origin',
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                });
+                if (!res.ok) {
+                    throw new Error('Gagal mengunduh PDF Per Bab (HTTP ' + res.status + ').');
+                }
+                const ctype = (res.headers.get('Content-Type') || '').toLowerCase();
+
+                if (ctype.indexOf('application/pdf') !== -1) {
+                    const disp = res.headers.get('Content-Disposition') || '';
+                    const mName = disp.match(/filename\*?=(?:UTF-8''|")?([^";\r\n"]+)/i);
+                    const fileName = mName ? decodeURIComponent(mName[1].trim()) : defaultName;
+                    const blob = await res.blob();
+                    this.triggerBlobDownload(blob, fileName);
+                    notify('success', 'PDF Modul Per Bab berhasil diunduh: ' + fileName);
+                    return;
+                }
+
+                if (ctype.indexOf('application/json') !== -1) {
+                    const data = await res.json();
+                    if (data && data.status === 'client_pdf' && data.html) {
+                        const fileName = data.filename || defaultName;
+                        const pdfBlob = await this.renderHtmlToPdfBlob(data.html, fileName);
+                        this.triggerBlobDownload(pdfBlob, fileName);
+                        notify('success', 'PDF Modul Per Bab berhasil diunduh: ' + fileName);
+                        return;
+                    }
+                    throw new Error((data && data.message) || 'Gagal menyiapkan PDF Modul Per Bab.');
+                }
+
+                throw new Error('Respons server bukan PDF yang valid. Pastikan sesi login masih aktif.');
+            } catch (err) {
+                notify('error', (err && err.message) ? err.message : 'Gagal mengunduh PDF Modul Per Bab.');
+            } finally {
+                if (btnEl) {
+                    btnEl.disabled = false;
+                    btnEl.innerHTML = origHtml;
+                }
+            }
+        },
+
+        async downloadAtpPdfBlob(idKmpParam, btnEl) {
+            let targetKmp = Number(idKmpParam || 0);
+            if (!targetKmp) {
+                const tpKmpSel = document.getElementById('tpKmpFilter');
+                if (tpKmpSel && Number(tpKmpSel.value) > 0) targetKmp = Number(tpKmpSel.value);
+            }
+            if (!targetKmp && this.state.activeKmpId > 0) targetKmp = Number(this.state.activeKmpId);
+            if (!targetKmp && this.state.kmpList && this.state.kmpList.length) {
+                targetKmp = Number(this.state.kmpList[0].id_kmp || 0);
+            }
+            if (!targetKmp) {
+                notify('warning', 'Pilih Kelas & Mata Pelajaran terlebih dahulu untuk mengunduh ATP.');
+                return;
+            }
+
+            const defaultName = 'ATP_Kurikulum_Merdeka_' + targetKmp + '.pdf';
+            const url = CFG.endpoint + '?action=download_atp_pdf&id_kmp=' + encodeURIComponent(targetKmp) + '&format=blob';
+
+            const origHtml = btnEl ? btnEl.innerHTML : '';
+            if (btnEl) {
+                btnEl.disabled = true;
+                btnEl.innerHTML = '<iconify-icon icon="solar:refresh-bold"></iconify-icon> Menyiapkan ATP PDF...';
+            }
+
+            try {
+                const res = await fetch(url, {
+                    credentials: 'same-origin',
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                });
+                if (!res.ok) {
+                    throw new Error('Gagal mengunduh dokumen ATP PDF (HTTP ' + res.status + ').');
+                }
+                const ctype = (res.headers.get('Content-Type') || '').toLowerCase();
+
+                if (ctype.indexOf('application/pdf') !== -1) {
+                    const disp = res.headers.get('Content-Disposition') || '';
+                    const mName = disp.match(/filename\*?=(?:UTF-8''|")?([^";\r\n"]+)/i);
+                    const fileName = mName ? decodeURIComponent(mName[1].trim()) : defaultName;
+                    const blob = await res.blob();
+                    this.triggerBlobDownload(blob, fileName);
+                    notify('success', 'Dokumen ATP PDF berhasil diunduh: ' + fileName);
+                    return;
+                }
+
+                if (ctype.indexOf('application/json') !== -1) {
+                    const data = await res.json();
+                    if (data && data.status === 'client_pdf' && data.html) {
+                        const fileName = data.filename || defaultName;
+                        const pdfBlob = await this.renderHtmlToPdfBlob(data.html, fileName, data.orientation || 'landscape');
+                        this.triggerBlobDownload(pdfBlob, fileName);
+                        notify('success', 'Dokumen ATP PDF berhasil diunduh: ' + fileName);
+                        return;
+                    }
+                    throw new Error((data && data.message) || 'Gagal menyiapkan dokumen ATP PDF.');
+                }
+
+                throw new Error('Respons server bukan PDF yang valid. Pastikan sesi login masih aktif.');
+            } catch (err) {
+                notify('error', (err && err.message) ? err.message : 'Gagal mengunduh dokumen ATP PDF.');
+            } finally {
+                if (btnEl) {
+                    btnEl.disabled = false;
+                    btnEl.innerHTML = origHtml;
+                }
+            }
+        },
+
+        async openAtpSettingsModal(idKmpParam) {
+            if (!CFG.canManageTp) return;
+            let targetKmp = Number(idKmpParam || 0);
+            if (!targetKmp) {
+                const tpKmpSel = document.getElementById('tpKmpFilter');
+                if (tpKmpSel && Number(tpKmpSel.value) > 0) targetKmp = Number(tpKmpSel.value);
+            }
+            if (!targetKmp && this.state.activeKmpId > 0) targetKmp = Number(this.state.activeKmpId);
+            if (!targetKmp && this.state.kmpList && this.state.kmpList.length) {
+                targetKmp = Number(this.state.kmpList[0].id_kmp || 0);
+            }
+            if (!targetKmp) {
+                notify('warning', 'Belum ada Kelas & Mata Pelajaran yang tersedia.');
+                return;
+            }
+
+            const kmpSel = document.getElementById('atpSetKmpSelect');
+            if (kmpSel) {
+                kmpSel.innerHTML = (this.state.kmpList || []).map(function (k) {
+                    return '<option value="' + k.id_kmp + '">' + esc(k.nama_mata_pelajaran) + ' — ' + esc(k.nama_kelas) + ' (' + esc(k.fase || '') + ')</option>';
+                }).join('');
+                kmpSel.value = String(targetKmp);
+            }
+
+            openIlmunaModal('modalAtpSettings');
+            await this.loadAtpSettingsForKmp(targetKmp);
+        },
+
+        async loadAtpSettingsForKmp(idKmp) {
+            const kmpNum = Number(idKmp || 0);
+            if (!kmpNum) return;
+            const babsBox = document.getElementById('atpSetBabsContainer');
+            if (babsBox) babsBox.innerHTML = '<div class="ma-selected-empty">Memuat pengaturan ATP...</div>';
+
+            try {
+                const res = await apiGet('get_atp_settings', { id_kmp: kmpNum });
+                const d = res.data || {};
+                const s = d.settings || {};
+                const kmp = d.kmp_info || {};
+                document.getElementById('atpSetKmpId').value = String(kmpNum);
+                document.getElementById('atpSetTahun').value = s.tahun_penyusunan || this.state.defaultTahun || '2026/2027';
+                document.getElementById('atpSetJenjang').value = s.jenjang_sekolah || '';
+                document.getElementById('atpSetNomorCp').value = s.nomor_cp || 'Nomor : 32 Tahun 2024';
+                document.getElementById('atpSetJpPekan').value = s.jp_per_pekan || 3;
+                document.getElementById('atpSetCpUmum').value = s.cp_umum_fase || '';
+                const sub = document.getElementById('atpSetSubtitle');
+                if (sub) {
+                    sub.textContent = (kmp.nama_mata_pelajaran || '') + ' • ' + (kmp.nama_kelas || '') + ' (' + (kmp.fase || '') + ') — Terpisah dari Modul Ajar';
+                }
+                this.renderAtpSettingsBabs(d.babs || []);
+            } catch (err) {
+                notify('error', err.message || 'Gagal memuat pengaturan ATP.');
+            }
+        },
+
+        renderAtpSettingsBabs(babs) {
+            const babsBox = document.getElementById('atpSetBabsContainer');
+            if (!babsBox) return;
+            if (!babs.length) {
+                babsBox.innerHTML = '<div class="ma-selected-empty">Belum ada Bab / Lingkup Materi pada kelas &amp; mapel ini. Buat TP beserta Bab / Lingkup Materi terlebih dahulu.</div>';
+                return;
+            }
+            babsBox.innerHTML = babs.map(function (b, idx) {
+                const semVal = (String(b.atp_semester || 'Ganjil').toLowerCase() === 'genap') ? 'Genap' : 'Ganjil';
+                const p5Val = b.atp_profil_pancasila || 'Religius, Kebhinekaan Global, Bergotong Royong, Mandiri, Bernalar Kritis, Kreatif';
+                return '<div class="ma-bab-meet-block atp-bab-set-item" data-bab-id="' + b.id + '" style="margin-bottom:14px;">' +
+                    '<div class="ma-bab-meet-banner" style="padding:10px 14px;">' +
+                        '<div>' +
+                            '<div class="ma-bab-meet-banner__title" style="font-size:13.8px;">Bab ' + (idx + 1) + ': ' + esc(b.nama_bab) + '</div>' +
+                            '<div class="ma-bab-meet-banner__meta">' + esc(b.nama_elemen || 'Elemen') + ' &bull; ' + (b.tp_count || 0) + ' TP &bull; Total ' + (b.total_jp || 0) + ' JP</div>' +
+                        '</div>' +
+                    '</div>' +
+                    '<div style="padding:12px 14px;">' +
+                        '<div class="ma-form-grid ma-form-grid--3" style="margin-bottom:10px;">' +
+                            '<div class="ma-field"><label class="ma-label">Urutan Bab</label><input type="number" class="ma-input atp-b-nomor" min="1" value="' + (b.nomor_bab || (idx + 1)) + '"></div>' +
+                            '<div class="ma-field"><label class="ma-label">Semester ATP</label><select class="ma-select atp-b-sem"><option value="Ganjil"' + (semVal === 'Ganjil' ? ' selected' : '') + '>Semester 1 (Ganjil)</option><option value="Genap"' + (semVal === 'Genap' ? ' selected' : '') + '>Semester 2 (Genap)</option></select></div>' +
+                            '<div class="ma-field"><label class="ma-label">Jumlah Pekan (Opsional)</label><input type="number" class="ma-input atp-b-pekan" min="0" placeholder="Otomatis dari JP" value="' + (b.atp_pekan || '') + '"></div>' +
+                        '</div>' +
+                        '<div class="ma-form-grid">' +
+                            '<div class="ma-field"><label class="ma-label">Kata / Frase Kunci (Kolom ATP)</label><input type="text" class="ma-input atp-b-kata" placeholder="Default: Nama Bab" value="' + esc(b.atp_kata_kunci || b.nama_bab || '') + '"></div>' +
+                            '<div class="ma-field"><label class="ma-label">Profil Pelajar Pancasila (Khusus ATP)</label><input type="text" class="ma-input atp-b-p5" value="' + esc(p5Val) + '"></div>' +
+                            '<div class="ma-field"><label class="ma-label">Alur Capaian Pembelajaran Per Tahun (Kosongkan = pakai CP induk)</label><textarea class="ma-textarea atp-b-alur" style="min-height:74px;" placeholder="' + esc((b.cp_default || '').slice(0, 110)) + '">' + esc(b.atp_alur_cp || '') + '</textarea></div>' +
+                            '<div class="ma-field"><label class="ma-label">Glosarium (Khusus ATP)</label><textarea class="ma-textarea atp-b-glos" style="min-height:74px;" placeholder="Istilah penting beserta penjelasannya (1 baris per istilah)...">' + esc(b.atp_glosarium || '') + '</textarea></div>' +
+                        '</div>' +
+                    '</div>' +
+                '</div>';
+            }).join('');
+        },
+
+        async submitAtpSettings(ev, andDownload) {
+            if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+            const kmpId = Number(document.getElementById('atpSetKmpId').value || 0);
+            if (!kmpId) return;
+
+            const babsPayload = [];
+            document.querySelectorAll('#atpSetBabsContainer .atp-bab-set-item').forEach(function (el) {
+                const bid = Number(el.getAttribute('data-bab-id') || 0);
+                if (!bid) return;
+                babsPayload.push({
+                    id: bid,
+                    nomor_bab: parseInt(el.querySelector('.atp-b-nomor').value, 10) || 1,
+                    atp_semester: el.querySelector('.atp-b-sem').value || 'Ganjil',
+                    atp_pekan: parseInt(el.querySelector('.atp-b-pekan').value, 10) || 0,
+                    atp_kata_kunci: el.querySelector('.atp-b-kata').value.trim(),
+                    atp_profil_pancasila: el.querySelector('.atp-b-p5').value.trim(),
+                    atp_alur_cp: el.querySelector('.atp-b-alur').value.trim(),
+                    atp_glosarium: el.querySelector('.atp-b-glos').value.trim()
+                });
+            });
+
+            const btnSave = document.getElementById('btnAtpSetSave');
+            const btnDl = document.getElementById('btnAtpSetSaveDownload');
+            if (btnSave) btnSave.disabled = true;
+            if (btnDl) btnDl.disabled = true;
+            try {
+                const res = await apiPost('save_atp_settings', {
+                    id_kelas_mata_pelajaran: kmpId,
+                    tahun_penyusunan: document.getElementById('atpSetTahun').value.trim(),
+                    jenjang_sekolah: document.getElementById('atpSetJenjang').value.trim(),
+                    nomor_cp: document.getElementById('atpSetNomorCp').value.trim(),
+                    jp_per_pekan: parseInt(document.getElementById('atpSetJpPekan').value, 10) || 3,
+                    cp_umum_fase: document.getElementById('atpSetCpUmum').value.trim(),
+                    babs: babsPayload
+                });
+                notify('success', res.message || 'Pengaturan ATP berhasil disimpan.');
+                if (andDownload) {
+                    closeIlmunaModal('modalAtpSettings');
+                    await this.downloadAtpPdfBlob(kmpId, null);
+                } else {
+                    closeIlmunaModal('modalAtpSettings');
+                }
+            } catch (err) {
+                notify('error', err.message || 'Gagal menyimpan pengaturan ATP.');
+            } finally {
+                if (btnSave) btnSave.disabled = false;
+                if (btnDl) btnDl.disabled = false;
             }
         },
 

@@ -126,6 +126,7 @@ function ensureModulAjarSchema($pdo) {
             'catatan_penutup'        => "TEXT DEFAULT NULL",
             'meeting_status'         => "VARCHAR(20) DEFAULT 'berjalan'",
             'lampiran_json'          => "LONGTEXT DEFAULT NULL",
+            'nama_bab'               => "VARCHAR(180) DEFAULT NULL",
         ];
         foreach ($additions as $colName => $colDef) {
             if (!in_array($colName, $cols, true)) {
@@ -134,11 +135,145 @@ function ensureModulAjarSchema($pdo) {
                 } catch (Exception $eCol) {}
             }
         }
+        if (!in_array('id_bab', $cols, true)) {
+            try {
+                $pdo->exec("ALTER TABLE `modul_ajar` ADD COLUMN `id_bab` INT UNSIGNED DEFAULT NULL AFTER `id_kelas_mata_pelajaran`");
+                $pdo->exec("ALTER TABLE `modul_ajar` ADD INDEX `idx_ma_bab` (`id_bab`)");
+            } catch (Exception $eCol) {}
+        }
+
+        // Tabel master Bab / Lingkup Materi (1 Bab -> Banyak TP -> Banyak Pertemuan Modul Ajar)
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS `bab_materi` (
+                `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                `id_kelas_mata_pelajaran` INT UNSIGNED NOT NULL,
+                `id_cp` INT UNSIGNED DEFAULT NULL,
+                `nomor_bab` INT UNSIGNED DEFAULT 1,
+                `nama_bab` VARCHAR(180) NOT NULL,
+                `atp_semester` VARCHAR(20) DEFAULT 'Ganjil',
+                `atp_pekan` INT UNSIGNED DEFAULT NULL,
+                `atp_kata_kunci` VARCHAR(220) DEFAULT NULL,
+                `atp_alur_cp` TEXT DEFAULT NULL,
+                `atp_profil_pancasila` TEXT DEFAULT NULL,
+                `atp_glosarium` TEXT DEFAULT NULL,
+                `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                KEY `idx_bab_kmp` (`id_kelas_mata_pelajaran`),
+                KEY `idx_bab_cp` (`id_cp`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+        ");
+
+        // Pastikan kolom pengaturan ATP khusus pada bab_materi tersedia (terpisah dari modul_ajar)
+        $babCols = $pdo->query("SHOW COLUMNS FROM bab_materi")->fetchAll(PDO::FETCH_COLUMN);
+        $babAdditions = [
+            'atp_semester'         => "VARCHAR(20) DEFAULT 'Ganjil'",
+            'atp_pekan'            => "INT UNSIGNED DEFAULT NULL",
+            'atp_kata_kunci'       => "VARCHAR(220) DEFAULT NULL",
+            'atp_alur_cp'          => "TEXT DEFAULT NULL",
+            'atp_profil_pancasila' => "TEXT DEFAULT NULL",
+            'atp_glosarium'        => "TEXT DEFAULT NULL",
+        ];
+        foreach ($babAdditions as $bCol => $bDef) {
+            if (!in_array($bCol, $babCols, true)) {
+                try {
+                    $pdo->exec("ALTER TABLE `bab_materi` ADD COLUMN `{$bCol}` {$bDef}");
+                } catch (Exception $eBCol) {}
+            }
+        }
+
+        // Tabel Pengaturan Dokumen ATP per Kelas & Mata Pelajaran (terpisah dari Modul Ajar)
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS `atp_settings` (
+                `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                `id_kelas_mata_pelajaran` INT UNSIGNED NOT NULL,
+                `tahun_penyusunan` VARCHAR(40) DEFAULT NULL,
+                `jenjang_sekolah` VARCHAR(60) DEFAULT NULL,
+                `nomor_cp` VARCHAR(120) DEFAULT 'Nomor : 32 Tahun 2024',
+                `cp_umum_fase` TEXT DEFAULT NULL,
+                `jp_per_pekan` INT UNSIGNED DEFAULT 3,
+                `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                UNIQUE KEY `uq_atp_set_kmp` (`id_kelas_mata_pelajaran`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+        ");
+
+        // Tambahkan kolom id_bab pada tabel tp agar 1 Bab / Lingkup Materi bisa menaungi banyak TP
+        $tpCols = $pdo->query("SHOW COLUMNS FROM tp")->fetchAll(PDO::FETCH_COLUMN);
+        if (!in_array('id_bab', $tpCols, true)) {
+            try {
+                $pdo->exec("ALTER TABLE `tp` ADD COLUMN `id_bab` INT UNSIGNED DEFAULT NULL AFTER `id_cp`");
+                $pdo->exec("ALTER TABLE `tp` ADD INDEX `idx_tp_bab` (`id_bab`)");
+            } catch (Exception $eTpCol) {}
+        }
+
+        // Auto-backfill id_bab untuk TP lama yang sudah punya materi_pokok
+        $orphanTps = $pdo->query("
+            SELECT t.id, t.id_cp, t.materi_pokok, c.id_kelas_mata_pelajaran
+            FROM tp t
+            JOIN cp c ON t.id_cp = c.id
+            WHERE (t.id_bab IS NULL OR t.id_bab = 0)
+              AND t.materi_pokok IS NOT NULL
+              AND TRIM(t.materi_pokok) != ''
+            LIMIT 300
+        ")->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($orphanTps as $ot) {
+            $babRes = resolveOrCreateBab($pdo, (int)$ot['id_kelas_mata_pelajaran'], (int)$ot['id_cp'], (string)$ot['materi_pokok']);
+            if ($babRes['id'] > 0) {
+                $pdo->prepare("UPDATE tp SET id_bab = ? WHERE id = ?")->execute([$babRes['id'], (int)$ot['id']]);
+            }
+        }
+
+        // Auto-backfill id_bab & nama_bab pada modul_ajar lama dari TP terkait
+        try {
+            $pdo->exec("
+                UPDATE modul_ajar ma
+                JOIN tp t ON ma.id_tp = t.id
+                LEFT JOIN bab_materi b ON t.id_bab = b.id
+                SET ma.id_bab = COALESCE(ma.id_bab, t.id_bab),
+                    ma.nama_bab = CASE
+                        WHEN ma.nama_bab IS NULL OR TRIM(ma.nama_bab) = ''
+                        THEN COALESCE(NULLIF(TRIM(b.nama_bab), ''), NULLIF(TRIM(t.materi_pokok), ''), ma.nama_bab)
+                        ELSE ma.nama_bab
+                    END
+                WHERE (ma.id_bab IS NULL OR ma.id_bab = 0 OR ma.nama_bab IS NULL OR TRIM(ma.nama_bab) = '')
+                  AND (t.id_bab IS NOT NULL OR (t.materi_pokok IS NOT NULL AND TRIM(t.materi_pokok) != ''))
+            ");
+        } catch (Exception $eSyncMa) {}
     } catch (Exception $e) {}
 }
 
-// Jalankan pengecekan skema hanya saat halaman dimuat atau saat menyimpan modul ajar
-if (!isset($_GET['api']) || $_GET['api'] != '1' || in_array(($_GET['action'] ?? $_POST['action'] ?? ''), ['save_modul', 'save_modul_draft', 'bootstrap'], true)) {
+/**
+ * Helper: Cari atau buat entri Bab / Lingkup Materi pada tabel bab_materi
+ * agar 1 Bab menaungi banyak TP secara terstruktur di DB.
+ */
+function resolveOrCreateBab($pdo, $idKmp, $idCp, $namaBabRaw) {
+    $namaBab = trim(preg_replace('/\s+/', ' ', (string)$namaBabRaw));
+    $idKmp = (int)$idKmp;
+    $idCp = (int)$idCp ?: null;
+    if ($idKmp <= 0 || $namaBab === '') {
+        return ['id' => 0, 'nama_bab' => $namaBab];
+    }
+
+    try {
+        $chk = $pdo->prepare("SELECT id, nama_bab FROM bab_materi WHERE id_kelas_mata_pelajaran = ? AND LOWER(TRIM(nama_bab)) = LOWER(?) LIMIT 1");
+        $chk->execute([$idKmp, $namaBab]);
+        $found = $chk->fetch(PDO::FETCH_ASSOC);
+        if ($found) {
+            return ['id' => (int)$found['id'], 'nama_bab' => (string)$found['nama_bab']];
+        }
+
+        $numStmt = $pdo->prepare("SELECT COALESCE(MAX(nomor_bab), 0) + 1 FROM bab_materi WHERE id_kelas_mata_pelajaran = ?");
+        $numStmt->execute([$idKmp]);
+        $nextNo = max(1, (int)$numStmt->fetchColumn());
+
+        $ins = $pdo->prepare("INSERT INTO bab_materi (id_kelas_mata_pelajaran, id_cp, nomor_bab, nama_bab) VALUES (?, ?, ?, ?)");
+        $ins->execute([$idKmp, $idCp, $nextNo, $namaBab]);
+        return ['id' => (int)$pdo->lastInsertId(), 'nama_bab' => $namaBab];
+    } catch (Exception $e) {
+        return ['id' => 0, 'nama_bab' => $namaBab];
+    }
+}
+
+// Jalankan pengecekan skema saat halaman dimuat atau saat aksi terkait Bab/TP/ATP/Modul dijalankan
+if (!isset($_GET['api']) || $_GET['api'] != '1' || in_array(($_GET['action'] ?? $_POST['action'] ?? ''), ['create_modul', 'update_modul', 'save_modul', 'save_modul_draft', 'bootstrap', 'list_modul', 'get_bab_detail', 'list_tp', 'save_tp', 'get_atp_settings', 'save_atp_settings'], true)) {
     ensureModulAjarSchema($pdo);
 }
 
@@ -484,8 +619,153 @@ function normalizeModulRow($pdo, $row) {
     $row['meeting_status'] = $row['meeting_status'] ?: 'berjalan';
     $row['tahun_pelajaran'] = $row['tahun_pelajaran'] ?: '2026/2027';
     $row['semester'] = $row['semester'] ?: 'Ganjil';
+    $row['nama_bab'] = trim((string)($row['nama_bab'] ?? ''));
     $row['lampiran'] = parseLampiranList($row);
     return $row;
+}
+
+/**
+ * Helper: Perkaya daftar modul ajar dengan Bab otomatis (nama_bab / CP / Materi Pokok),
+ * nama Model, nama Metode, serta langkah Sintaks Model Pembelajaran per pertemuan.
+ */
+function enrichModulRowsWithBabAndPedagogy($pdo, array &$modulList) {
+    if (empty($modulList)) return;
+
+    $allCpIds = [];
+    $allTpIds = [];
+    $allModelIds = [];
+    $allMetodeIds = [];
+    foreach ($modulList as $m) {
+        foreach (($m['cp_ids'] ?? []) as $cid) $allCpIds[(int)$cid] = true;
+        foreach (($m['tp_ids'] ?? []) as $tid) $allTpIds[(int)$tid] = true;
+        foreach (($m['model_ids'] ?? []) as $mid) $allModelIds[(int)$mid] = true;
+        foreach (($m['metode_ids'] ?? []) as $mtid) $allMetodeIds[(int)$mtid] = true;
+    }
+
+    $cpMap = [];
+    if (!empty($allCpIds)) {
+        $in = implode(',', array_keys($allCpIds));
+        foreach ($pdo->query("SELECT c.id, c.cp, e.nama_elemen, e.fase FROM cp c LEFT JOIN elemen e ON c.id_elemen = e.id WHERE c.id IN ($in)")->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $cpMap[(int)$r['id']] = $r;
+        }
+    }
+    $tpMap = [];
+    if (!empty($allTpIds)) {
+        $in = implode(',', array_keys($allTpIds));
+        foreach ($pdo->query("
+            SELECT t.id, t.id_bab, t.kode_tp, t.tp, t.materi_pokok, t.alokasi_jam, b.nama_bab AS bab_nama
+            FROM tp t
+            LEFT JOIN bab_materi b ON t.id_bab = b.id
+            WHERE t.id IN ($in)
+        ")->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $tpMap[(int)$r['id']] = $r;
+        }
+    }
+    $babById = [];
+    $allBabIds = [];
+    foreach ($modulList as $m) {
+        if (!empty($m['id_bab'])) $allBabIds[(int)$m['id_bab']] = true;
+    }
+    if (!empty($allBabIds)) {
+        $inB = implode(',', array_keys($allBabIds));
+        try {
+            foreach ($pdo->query("SELECT id, nomor_bab, nama_bab FROM bab_materi WHERE id IN ($inB)")->fetchAll(PDO::FETCH_ASSOC) as $br) {
+                $babById[(int)$br['id']] = $br;
+            }
+        } catch (Exception $eBabQ) {}
+    }
+    $modelMap = [];
+    $sintaksByModel = [];
+    if (!empty($allModelIds)) {
+        $in = implode(',', array_keys($allModelIds));
+        foreach ($pdo->query("SELECT id, nama_model FROM model_pembelajaran WHERE id IN ($in)")->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $modelMap[(int)$r['id']] = $r['nama_model'];
+        }
+        $seenSt = [];
+        foreach ($pdo->query("SELECT id_model_pembelajaran, tahap_ke, nama_fase, aktivitas_guru, aktivitas_siswa FROM sintaks_model_pembelajaran WHERE id_model_pembelajaran IN ($in) ORDER BY id_model_pembelajaran ASC, tahap_ke ASC, id ASC")->fetchAll(PDO::FETCH_ASSOC) as $sr) {
+            $mk = (int)$sr['id_model_pembelajaran'];
+            $dk = $mk . ':' . (int)$sr['tahap_ke'];
+            if (isset($seenSt[$dk])) continue;
+            $seenSt[$dk] = true;
+            $sintaksByModel[$mk][] = $sr;
+        }
+    }
+    $metodeMap = [];
+    if (!empty($allMetodeIds)) {
+        $in = implode(',', array_keys($allMetodeIds));
+        foreach ($pdo->query("SELECT id, nama_metode FROM metode_pembelajaran WHERE id IN ($in)")->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $metodeMap[(int)$r['id']] = $r['nama_metode'];
+        }
+    }
+
+    foreach ($modulList as &$m) {
+        $mNames = [];
+        $sSteps = [];
+        foreach (($m['model_ids'] ?? []) as $mid) {
+            $mid = (int)$mid;
+            if (isset($modelMap[$mid])) $mNames[] = $modelMap[$mid];
+            if (!empty($sintaksByModel[$mid])) {
+                foreach ($sintaksByModel[$mid] as $st) $sSteps[] = $st;
+            }
+        }
+        $mtNames = [];
+        foreach (($m['metode_ids'] ?? []) as $mtid) {
+            $mtid = (int)$mtid;
+            if (isset($metodeMap[$mtid])) $mtNames[] = $metodeMap[$mtid];
+        }
+
+        $pCpId = !empty($m['cp_ids']) ? (int)$m['cp_ids'][0] : 0;
+        $pTpId = !empty($m['tp_ids']) ? (int)$m['tp_ids'][0] : 0;
+        $resolvedBabId = (int)($m['id_bab'] ?? 0);
+        if ($resolvedBabId <= 0 && $pTpId > 0 && !empty($tpMap[$pTpId]['id_bab'])) {
+            $resolvedBabId = (int)$tpMap[$pTpId]['id_bab'];
+        }
+
+        $babLabel = '';
+        if ($pTpId > 0 && !empty($tpMap[$pTpId]['bab_nama'])) {
+            $babLabel = trim((string)$tpMap[$pTpId]['bab_nama']);
+        } elseif ($pTpId > 0 && !empty($tpMap[$pTpId]['materi_pokok'])) {
+            $babLabel = trim((string)$tpMap[$pTpId]['materi_pokok']);
+        } elseif ($resolvedBabId > 0 && !empty($babById[$resolvedBabId]['nama_bab'])) {
+            $babLabel = trim((string)$babById[$resolvedBabId]['nama_bab']);
+        } elseif (!empty($m['nama_bab'])) {
+            $babLabel = trim((string)$m['nama_bab']);
+        }
+
+        $babKey = '';
+        if ($resolvedBabId > 0 && $babLabel !== '') {
+            $babKey = 'bab_id:' . $resolvedBabId;
+        } elseif ($babLabel !== '') {
+            $babKey = 'bab:' . strtolower(preg_replace('/\s+/', ' ', $babLabel));
+        } else {
+            if ($pCpId > 0 && !empty($cpMap[$pCpId]['nama_elemen'])) {
+                $babLabel = 'Bab — ' . trim((string)$cpMap[$pCpId]['nama_elemen']);
+                $babKey = 'cp:' . $pCpId;
+            } elseif ($pCpId > 0) {
+                $babLabel = 'Bab — ' . maSafeTruncate(trim((string)($cpMap[$pCpId]['cp'] ?? 'Umum')), 55);
+                $babKey = 'cp:' . $pCpId;
+            } else {
+                $babLabel = 'Bab 1 — Umum';
+                $babKey = 'bab:umum';
+            }
+        }
+
+        $m['id_bab'] = $resolvedBabId > 0 ? $resolvedBabId : null;
+        $m['bab_label'] = $babLabel;
+        $m['bab_key'] = $babKey;
+        $m['model_names'] = $mNames;
+        $m['metode_names'] = $mtNames;
+        $m['sintaks_list'] = $sSteps;
+        $m['cp_rows_resolved'] = [];
+        foreach (($m['cp_ids'] ?? []) as $cid) {
+            if (isset($cpMap[(int)$cid])) $m['cp_rows_resolved'][] = $cpMap[(int)$cid];
+        }
+        $m['tp_rows_resolved'] = [];
+        foreach (($m['tp_ids'] ?? []) as $tid) {
+            if (isset($tpMap[(int)$tid])) $m['tp_rows_resolved'][] = $tpMap[(int)$tid];
+        }
+    }
+    unset($m);
 }
 
 /**
@@ -512,11 +792,259 @@ function getIndoDayFromDate($ymd) {
 /* ==============================================================================
  * DIRECT PDF DOWNLOAD & PRINT ROUTES (TERPUSAT DI includes/modul-ajar-pdf.php)
  * ============================================================================== */
-if (isset($_GET['action']) && in_array($_GET['action'], ['print_modul', 'download_modul_pdf', 'print_laporan', 'download_laporan_pdf'], true) && empty($_GET['api'])) {
+if (isset($_GET['action']) && in_array($_GET['action'], ['print_modul', 'download_modul_pdf', 'print_laporan', 'download_laporan_pdf', 'print_bab', 'download_bab_pdf', 'print_atp', 'download_atp_pdf'], true) && empty($_GET['api'])) {
     if (session_status() === PHP_SESSION_ACTIVE) {
         @session_write_close();
     }
     require_once BASE_PATH . '/includes/modul-ajar-pdf.php';
+
+    if (in_array($_GET['action'], ['print_atp', 'download_atp_pdf'], true)) {
+        $idKmp = (int)($_GET['id_kmp'] ?? 0);
+        $allowedIds = getAllowedKmpIdSet($pdo, $activeRole, $idGuruLogged, $guruIdsLogged, $idUserLogged);
+        if ($idKmp <= 0 && !empty($allowedIds)) {
+            $idKmp = (int)$allowedIds[0];
+        }
+        if ($idKmp <= 0 || ($activeRole === 'guru' && !in_array($idKmp, $allowedIds, true))) {
+            die("Anda tidak memiliki akses untuk mengunduh dokumen ATP ini.");
+        }
+
+        $stKmp = $pdo->prepare("
+            SELECT kmp.id AS id_kmp, kmp.id_mata_pelajaran, k.nama_kelas, mp.nama_mata_pelajaran, mp.kode_mapel,
+                   COALESCE(k.tahun_pelajaran, '2026/2027') AS tahun_pelajaran,
+                   COALESCE(mp.semester, 'Ganjil') AS semester,
+                   COALESCE(g.nama_guru, 'Dewan Guru') AS nama_guru_pengampu,
+                   COALESCE(g.nip, '') AS nip_guru_pengampu
+            FROM kelas_mata_pelajaran kmp
+            JOIN kelas k ON kmp.id_kelas = k.id
+            JOIN mata_pelajaran mp ON kmp.id_mata_pelajaran = mp.id
+            LEFT JOIN guru_mata_pelajaran gmp ON kmp.id_guru_mata_pelajaran = gmp.id
+            LEFT JOIN guru g ON gmp.id_guru = g.id
+            WHERE kmp.id = ? LIMIT 1
+        ");
+        $stKmp->execute([$idKmp]);
+        $kmpRow = $stKmp->fetch(PDO::FETCH_ASSOC);
+        if (!$kmpRow) die("Data kelas & mata pelajaran tidak ditemukan.");
+        $kmpRow['fase'] = detectFaseFromKelas($kmpRow['nama_kelas']);
+        $idMapelKmp = (int)$kmpRow['id_mata_pelajaran'];
+
+        // 1. Ambil CP per Elemen untuk KMP (atau fallback satu mapel jika CP ditautkan di rombel se-mapel)
+        $cpStmt = $pdo->prepare("
+            SELECT c.id, c.cp, e.nama_elemen, e.fase
+            FROM cp c
+            LEFT JOIN elemen e ON c.id_elemen = e.id
+            JOIN kelas_mata_pelajaran kmp ON c.id_kelas_mata_pelajaran = kmp.id
+            WHERE c.id_kelas_mata_pelajaran = ? OR kmp.id_mata_pelajaran = ?
+            ORDER BY (c.id_kelas_mata_pelajaran = ?) DESC, e.id ASC, c.id ASC
+        ");
+        $cpStmt->execute([$idKmp, $idMapelKmp, $idKmp]);
+        $cpRowsRaw = $cpStmt->fetchAll(PDO::FETCH_ASSOC);
+        $cpRows = [];
+        $seenCpElem = [];
+        foreach ($cpRowsRaw as $cr) {
+            $ek = strtolower(trim((string)($cr['nama_elemen'] ?: ('cp_' . $cr['id']))));
+            if (isset($seenCpElem[$ek])) continue;
+            $seenCpElem[$ek] = true;
+            $cpRows[] = $cr;
+        }
+
+        // 2. Ambil pengaturan khusus ATP untuk KMP ini (terpisah dari Modul Ajar)
+        $atpCfg = [
+            'tahun_penyusunan' => $kmpRow['tahun_pelajaran'] ?: $defaultTahunAktif,
+            'jenjang_sekolah'  => '',
+            'nomor_cp'         => 'Nomor : 32 Tahun 2024',
+            'cp_umum_fase'     => '',
+            'jp_per_pekan'     => 3,
+        ];
+        try {
+            $stCfg = $pdo->prepare("SELECT * FROM atp_settings WHERE id_kelas_mata_pelajaran = ? LIMIT 1");
+            $stCfg->execute([$idKmp]);
+            $cfgRow = $stCfg->fetch(PDO::FETCH_ASSOC);
+            if ($cfgRow) {
+                if (!empty($cfgRow['tahun_penyusunan'])) $atpCfg['tahun_penyusunan'] = (string)$cfgRow['tahun_penyusunan'];
+                if (!empty($cfgRow['jenjang_sekolah'])) $atpCfg['jenjang_sekolah'] = (string)$cfgRow['jenjang_sekolah'];
+                if (!empty($cfgRow['nomor_cp'])) $atpCfg['nomor_cp'] = (string)$cfgRow['nomor_cp'];
+                if (!empty($cfgRow['cp_umum_fase'])) $atpCfg['cp_umum_fase'] = (string)$cfgRow['cp_umum_fase'];
+                if ((int)($cfgRow['jp_per_pekan'] ?? 0) > 0) $atpCfg['jp_per_pekan'] = (int)$cfgRow['jp_per_pekan'];
+            } else {
+                $stJp = $pdo->prepare("SELECT SUM(jp_per_minggu) FROM alokasi_hari_mengajar WHERE id_kelas_mata_pelajaran = ?");
+                $stJp->execute([$idKmp]);
+                $jSum = (int)$stJp->fetchColumn();
+                if ($jSum > 0) $atpCfg['jp_per_pekan'] = $jSum;
+            }
+        } catch (Exception $eCfg) {}
+
+        // 3. Ambil semua TP + Pengaturan ATP per Bab + CP + ATP untuk KMP/mapel
+        $tpStmt = $pdo->prepare("
+            SELECT t.*, b.nama_bab AS bab_nama, b.nomor_bab,
+                   b.atp_semester, b.atp_pekan, b.atp_kata_kunci, b.atp_alur_cp, b.atp_profil_pancasila, b.atp_glosarium,
+                   c.cp AS cp_text, e.nama_elemen
+            FROM tp t
+            LEFT JOIN bab_materi b ON t.id_bab = b.id
+            JOIN cp c ON t.id_cp = c.id
+            LEFT JOIN elemen e ON c.id_elemen = e.id
+            JOIN kelas_mata_pelajaran kmp ON c.id_kelas_mata_pelajaran = kmp.id
+            WHERE c.id_kelas_mata_pelajaran = ? OR kmp.id_mata_pelajaran = ?
+            ORDER BY COALESCE(b.nomor_bab, 999) ASC, t.id ASC
+        ");
+        $tpStmt->execute([$idKmp, $idMapelKmp]);
+        $tpRows = $tpStmt->fetchAll(PDO::FETCH_ASSOC);
+
+        $atpByTp = [];
+        if (!empty($tpRows)) {
+            $tpIds = array_map(function ($r) { return (int)$r['id']; }, $tpRows);
+            $inTp = implode(',', $tpIds);
+            foreach ($pdo->query("SELECT * FROM atp WHERE id_tp IN ($inTp) ORDER BY urutan ASC, id ASC")->fetchAll(PDO::FETCH_ASSOC) as $a) {
+                $atpByTp[(int)$a['id_tp']][] = $a;
+            }
+        }
+
+        $jpPerPekan = max(1, (int)$atpCfg['jp_per_pekan']);
+
+        // Kelompokkan TP per Semester -> per Bab berdasarkan Pengaturan ATP (terpisah dari Modul Ajar)
+        $semBuckets = [
+            'Semester 1 (Ganjil)' => [],
+            'Semester 2 (Genap)'  => [],
+        ];
+        foreach ($tpRows as $t) {
+            $tid = (int)$t['id'];
+            $t['atp_list'] = $atpByTp[$tid] ?? [];
+            $semRaw = strtolower(trim((string)($t['atp_semester'] ?? 'Ganjil')));
+            $semKey = (strpos($semRaw, 'genap') !== false || $semRaw === '2' || $semRaw === 'ii')
+                ? 'Semester 2 (Genap)'
+                : 'Semester 1 (Ganjil)';
+
+            $babNama = trim((string)($t['bab_nama'] ?: ($t['materi_pokok'] ?? '')));
+            $bKey = !empty($t['id_bab']) ? ('bab_id:' . (int)$t['id_bab']) : ($babNama !== '' ? ('bab:' . strtolower($babNama)) : ('cp:' . (int)$t['id_cp']));
+            if (!isset($semBuckets[$semKey][$bKey])) {
+                $alurCpVal = trim((string)($t['atp_alur_cp'] ?? ''));
+                if ($alurCpVal === '') $alurCpVal = trim((string)($t['cp_text'] ?? '-'));
+                $kataKunciVal = trim((string)($t['atp_kata_kunci'] ?? ''));
+                if ($kataKunciVal === '') $kataKunciVal = ($babNama !== '' ? $babNama : trim((string)($t['nama_elemen'] ?? 'Bab')));
+
+                $semBuckets[$semKey][$bKey] = [
+                    'elemen'         => trim((string)($t['nama_elemen'] ?? '-')),
+                    'alur_cp'        => $alurCpVal,
+                    'bab_nama'       => $kataKunciVal,
+                    'pekan_override' => !empty($t['atp_pekan']) ? (int)$t['atp_pekan'] : 0,
+                    'total_jp'       => 0,
+                    'tp_items'       => [],
+                    'p5_text'        => trim((string)($t['atp_profil_pancasila'] ?? '')),
+                    'glosarium_text' => trim((string)($t['atp_glosarium'] ?? '')),
+                ];
+            }
+            $semBuckets[$semKey][$bKey]['total_jp'] += max(1, (int)($t['alokasi_jam'] ?: 2));
+            $semBuckets[$semKey][$bKey]['tp_items'][] = $t;
+        }
+
+        $semGroupsOut = [];
+        foreach ($semBuckets as $sLabel => $bMap) {
+            if (empty($bMap)) continue;
+            $semGroupsOut[$sLabel] = array_values($bMap);
+        }
+
+        $guruNama = ($kmpRow['nama_guru_pengampu'] && $kmpRow['nama_guru_pengampu'] !== 'Dewan Guru')
+            ? $kmpRow['nama_guru_pengampu'] : $namaGuruLogged;
+        $guruNip = !empty($kmpRow['nip_guru_pengampu']) ? $kmpRow['nip_guru_pengampu'] : ($currentGuru['nip'] ?? '');
+
+        $atpPdfData = [
+            'kmp_info'        => $kmpRow,
+            'cp_rows'         => $cpRows,
+            'semester_groups' => $semGroupsOut,
+            'tahun_pelajaran' => $atpCfg['tahun_penyusunan'],
+            'jenjang_sekolah' => $atpCfg['jenjang_sekolah'],
+            'nomor_cp'        => $atpCfg['nomor_cp'],
+            'cp_umum_fase'    => $atpCfg['cp_umum_fase'],
+            'jp_per_pekan'    => $jpPerPekan,
+            'sekolah'         => $identitasSekolah,
+            'guru_nama'       => $guruNama,
+            'guru_nip'        => $guruNip,
+        ];
+
+        $forceHtml = !empty($_GET['preview']);
+        $blobMode  = (($_GET['format'] ?? '') === 'blob');
+        ilmuna_output_modul_ajar_pdf($atpPdfData, 'atp', $forceHtml, $blobMode);
+        exit;
+    }
+
+    if (in_array($_GET['action'], ['print_bab', 'download_bab_pdf'], true)) {
+        $idKmp = (int)($_GET['id_kmp'] ?? 0);
+        $babKeyReq = trim((string)($_GET['bab_key'] ?? ''));
+        $allowedIds = getAllowedKmpIdSet($pdo, $activeRole, $idGuruLogged, $guruIdsLogged, $idUserLogged);
+        if ($idKmp <= 0 || ($activeRole === 'guru' && !in_array($idKmp, $allowedIds, true))) {
+            die("Anda tidak memiliki akses untuk mengunduh modul ajar per bab ini.");
+        }
+
+        $stKmp = $pdo->prepare("
+            SELECT kmp.id AS id_kmp, k.nama_kelas, mp.nama_mata_pelajaran, mp.kode_mapel,
+                   COALESCE(k.tahun_pelajaran, '2026/2027') AS tahun_pelajaran,
+                   COALESCE(mp.semester, 'Ganjil') AS semester,
+                   COALESCE(g.nama_guru, 'Dewan Guru') AS nama_guru_pengampu,
+                   COALESCE(g.nip, '') AS nip_guru_pengampu
+            FROM kelas_mata_pelajaran kmp
+            JOIN kelas k ON kmp.id_kelas = k.id
+            JOIN mata_pelajaran mp ON kmp.id_mata_pelajaran = mp.id
+            LEFT JOIN guru_mata_pelajaran gmp ON kmp.id_guru_mata_pelajaran = gmp.id
+            LEFT JOIN guru g ON gmp.id_guru = g.id
+            WHERE kmp.id = ? LIMIT 1
+        ");
+        $stKmp->execute([$idKmp]);
+        $kmpRow = $stKmp->fetch(PDO::FETCH_ASSOC);
+        if (!$kmpRow) die("Data kelas & mata pelajaran tidak ditemukan.");
+        $kmpRow['fase'] = detectFaseFromKelas($kmpRow['nama_kelas']);
+
+        $stAll = $pdo->prepare("SELECT * FROM modul_ajar WHERE id_kelas_mata_pelajaran = ? AND COALESCE(status, 'Draft') != 'Archived' ORDER BY pertemuan_ke ASC, id ASC");
+        $stAll->execute([$idKmp]);
+        $rawList = $stAll->fetchAll(PDO::FETCH_ASSOC);
+        $normList = [];
+        foreach ($rawList as $r) $normList[] = normalizeModulRow($pdo, $r);
+        enrichModulRowsWithBabAndPedagogy($pdo, $normList);
+
+        $filtered = [];
+        $babTitle = 'Modul Ajar Per Bab';
+        foreach ($normList as $nm) {
+            if ($babKeyReq === '' || $babKeyReq === '__all__' || $nm['bab_key'] === $babKeyReq) {
+                $filtered[] = $nm;
+                if ($babTitle === 'Modul Ajar Per Bab' && !empty($nm['bab_label'])) {
+                    $babTitle = $nm['bab_label'];
+                }
+            }
+        }
+        if (empty($filtered)) die("Tidak ada pertemuan modul ajar pada Bab ini.");
+
+        $allCpById = [];
+        $meetingsPayload = [];
+        foreach ($filtered as $fm) {
+            foreach (($fm['cp_rows_resolved'] ?? []) as $cpr) {
+                $allCpById[(int)$cpr['id']] = $cpr;
+            }
+            $meetingsPayload[] = [
+                'modul'        => $fm,
+                'tp_rows'      => $fm['tp_rows_resolved'] ?? [],
+                'model_names'  => $fm['model_names'] ?? [],
+                'metode_names' => $fm['metode_names'] ?? [],
+                'sintaks_list' => $fm['sintaks_list'] ?? [],
+            ];
+        }
+
+        $guruNama = ($kmpRow['nama_guru_pengampu'] && $kmpRow['nama_guru_pengampu'] !== 'Dewan Guru')
+            ? $kmpRow['nama_guru_pengampu'] : $namaGuruLogged;
+        $guruNip = !empty($kmpRow['nip_guru_pengampu']) ? $kmpRow['nip_guru_pengampu'] : ($currentGuru['nip'] ?? '');
+
+        $babPdfData = [
+            'bab_title'   => $babTitle,
+            'kmp_info'    => $kmpRow,
+            'all_cp_rows' => array_values($allCpById),
+            'meetings'    => $meetingsPayload,
+            'sekolah'     => $identitasSekolah,
+            'guru_nama'   => $guruNama,
+            'guru_nip'    => $guruNip,
+        ];
+
+        $forceHtml = !empty($_GET['preview']);
+        $blobMode  = (($_GET['format'] ?? '') === 'blob');
+        ilmuna_output_modul_ajar_pdf($babPdfData, 'bab', $forceHtml, $blobMode);
+        exit;
+    }
 
     $mode = (strpos($_GET['action'], 'laporan') !== false) ? 'laporan' : 'modul';
     $modulId = (int)($_GET['id'] ?? 0);
@@ -566,11 +1094,22 @@ if (isset($_GET['action']) && in_array($_GET['action'], ['print_modul', 'downloa
         $tpRows = $s->fetchAll(PDO::FETCH_ASSOC);
     }
     $modelNames = [];
+    $sintaksList = [];
     if (!empty($modul['model_ids'])) {
         $in = implode(',', array_fill(0, count($modul['model_ids']), '?'));
         $s = $pdo->prepare("SELECT nama_model FROM model_pembelajaran WHERE id IN ($in)");
         $s->execute($modul['model_ids']);
         $modelNames = $s->fetchAll(PDO::FETCH_COLUMN);
+
+        $sSt = $pdo->prepare("SELECT id_model_pembelajaran, tahap_ke, nama_fase, aktivitas_guru, aktivitas_siswa FROM sintaks_model_pembelajaran WHERE id_model_pembelajaran IN ($in) ORDER BY id_model_pembelajaran ASC, tahap_ke ASC, id ASC");
+        $sSt->execute($modul['model_ids']);
+        $seenSt = [];
+        foreach ($sSt->fetchAll(PDO::FETCH_ASSOC) as $sr) {
+            $dk = (int)$sr['id_model_pembelajaran'] . ':' . (int)$sr['tahap_ke'];
+            if (isset($seenSt[$dk])) continue;
+            $seenSt[$dk] = true;
+            $sintaksList[] = $sr;
+        }
     }
     $metodeNames = [];
     if (!empty($modul['metode_ids'])) {
@@ -590,6 +1129,7 @@ if (isset($_GET['action']) && in_array($_GET['action'], ['print_modul', 'downloa
         'tp_rows'      => $tpRows,
         'model_names'  => $modelNames,
         'metode_names' => $metodeNames,
+        'sintaks_list' => $sintaksList,
         'sekolah'      => $identitasSekolah,
         'guru_nama'    => $guruNama,
         'guru_nip'     => $guruNip,
@@ -1713,16 +2253,18 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
             }
 
             $tpStmt = $pdo->prepare("
-                SELECT t.*, c.id_kelas_mata_pelajaran, c.cp AS cp_text, e.nama_elemen, e.fase,
+                SELECT t.*, b.nama_bab AS bab_nama, b.nomor_bab,
+                       c.id_kelas_mata_pelajaran, c.cp AS cp_text, e.nama_elemen, e.fase,
                        k.nama_kelas, mp.nama_mata_pelajaran, kmp.id_mata_pelajaran
                 FROM tp t
+                LEFT JOIN bab_materi b ON t.id_bab = b.id
                 JOIN cp c ON t.id_cp = c.id
                 LEFT JOIN elemen e ON c.id_elemen = e.id
                 JOIN kelas_mata_pelajaran kmp ON c.id_kelas_mata_pelajaran = kmp.id
                 JOIN kelas k ON kmp.id_kelas = k.id
                 JOIN mata_pelajaran mp ON kmp.id_mata_pelajaran = mp.id
                 WHERE " . implode(' AND ', $tpWhere) . "
-                ORDER BY mp.nama_mata_pelajaran ASC, k.nama_kelas ASC, t.id ASC
+                ORDER BY mp.nama_mata_pelajaran ASC, k.nama_kelas ASC, COALESCE(b.nomor_bab, 999) ASC, t.id ASC
             ");
             $tpStmt->execute($tpParams);
             $tpList = $tpStmt->fetchAll(PDO::FETCH_ASSOC);
@@ -1742,6 +2284,8 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
                     $tid = (int)$t['id'];
                     $t['id'] = $tid;
                     $t['id_cp'] = (int)$t['id_cp'];
+                    $t['id_bab'] = !empty($t['id_bab']) ? (int)$t['id_bab'] : 0;
+                    $t['bab_nama'] = trim((string)($t['bab_nama'] ?: ($t['materi_pokok'] ?? '')));
                     $t['id_kelas_mata_pelajaran'] = (int)$t['id_kelas_mata_pelajaran'];
                     $t['alokasi_jam'] = (int)($t['alokasi_jam'] ?: 2);
                     $t['atp_list'] = $atpByTp[$tid] ?? [];
@@ -1750,9 +2294,25 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
                 unset($t);
             }
 
+            // Daftar Bab / Lingkup Materi unik yang sudah ada untuk dropdown & pill cepat pada Modal TP
+            $babList = [];
+            try {
+                $babStmt = $pdo->query("
+                    SELECT b.id, b.id_kelas_mata_pelajaran, b.id_cp, b.nomor_bab, b.nama_bab,
+                           kmp.id_mata_pelajaran,
+                           (SELECT COUNT(*) FROM tp t2 WHERE t2.id_bab = b.id) AS tp_count
+                    FROM bab_materi b
+                    JOIN kelas_mata_pelajaran kmp ON b.id_kelas_mata_pelajaran = kmp.id
+                    WHERE b.id_kelas_mata_pelajaran IN ($inKmpSql) OR kmp.id_mata_pelajaran IN ($inMapelSql)
+                    ORDER BY b.nomor_bab ASC, b.id ASC
+                ");
+                $babList = $babStmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+            } catch (Exception $eBabL) {}
+
             $sendJson('success', 'Daftar TP berhasil dimuat.', [
                 'tp_list'    => $tpList,
                 'cp_options' => $cpOptions,
+                'bab_list'   => $babList,
             ]);
         }
 
@@ -1769,6 +2329,17 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
                 $sendJson('error', 'CP induk dan deskripsi Tujuan Pembelajaran (TP) wajib diisi.', null, 400);
             }
             $cpRow = $assertCpReadable($idCp);
+            $idKmpTp = (int)$cpRow['id_kelas_mata_pelajaran'];
+
+            // Otomatis tautkan/buat Bab (Lingkup Materi) di tabel bab_materi agar 1 Bab menaungi banyak TP
+            $idBab = null;
+            if ($materiPokok !== '') {
+                $babRes = resolveOrCreateBab($pdo, $idKmpTp, $idCp, $materiPokok);
+                if ($babRes['id'] > 0) {
+                    $idBab = $babRes['id'];
+                    $materiPokok = $babRes['nama_bab'];
+                }
+            }
 
             if ($kodeTp === '') {
                 $cntStmt = $pdo->prepare("SELECT COUNT(*) FROM tp WHERE id_cp = ?");
@@ -1777,13 +2348,20 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
             }
 
             if ($id > 0) {
-                $pdo->prepare("UPDATE tp SET id_cp = ?, kode_tp = ?, tp = ?, materi_pokok = ?, alokasi_jam = ? WHERE id = ?")
-                    ->execute([$idCp, $kodeTp, $tpText, $materiPokok, $alokasiJam, $id]);
+                $pdo->prepare("UPDATE tp SET id_cp = ?, id_bab = ?, kode_tp = ?, tp = ?, materi_pokok = ?, alokasi_jam = ? WHERE id = ?")
+                    ->execute([$idCp, $idBab, $kodeTp, $tpText, $materiPokok, $alokasiJam, $id]);
                 $savedId = $id;
                 $msg = 'Tujuan Pembelajaran (TP) berhasil diperbarui.';
+                // Sinkronkan Bab pada modul_ajar yang memakai TP ini
+                if ($idBab || $materiPokok !== '') {
+                    try {
+                        $pdo->prepare("UPDATE modul_ajar SET id_bab = ?, nama_bab = ? WHERE id_tp = ?")
+                            ->execute([$idBab, $materiPokok ?: null, $savedId]);
+                    } catch (Exception $eSyncMb) {}
+                }
             } else {
-                $pdo->prepare("INSERT INTO tp (id_cp, kode_tp, tp, materi_pokok, alokasi_jam) VALUES (?, ?, ?, ?, ?)")
-                    ->execute([$idCp, $kodeTp, $tpText, $materiPokok, $alokasiJam]);
+                $pdo->prepare("INSERT INTO tp (id_cp, id_bab, kode_tp, tp, materi_pokok, alokasi_jam) VALUES (?, ?, ?, ?, ?, ?)")
+                    ->execute([$idCp, $idBab, $kodeTp, $tpText, $materiPokok, $alokasiJam]);
                 $savedId = (int)$pdo->lastInsertId();
                 $msg = 'Tujuan Pembelajaran (TP) baru berhasil disimpan.';
             }
@@ -1800,10 +2378,12 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
             $sendJson('success', $msg, [
                 'id'                      => $savedId,
                 'id_cp'                   => $idCp,
-                'id_kelas_mata_pelajaran' => (int)$cpRow['id_kelas_mata_pelajaran'],
+                'id_bab'                  => $idBab ?: 0,
+                'id_kelas_mata_pelajaran' => $idKmpTp,
                 'kode_tp'                 => $kodeTp,
                 'tp'                      => $tpText,
                 'materi_pokok'            => $materiPokok,
+                'bab_nama'                => $materiPokok,
                 'alokasi_jam'             => $alokasiJam,
             ]);
         }
@@ -1905,6 +2485,120 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
         }
 
         /* ----------------------------------------------------------------------
+         * 5B. PENGATURAN KHUSUS DOKUMEN ATP (TERPISAH DARI MODUL AJAR)
+         * ---------------------------------------------------------------------- */
+        if ($action === 'get_atp_settings') {
+            $idKmp = $assertKmpAccess($in['id_kmp'] ?? 0);
+            $kmpInfo = $kmpById[$idKmp] ?? null;
+            if (!$kmpInfo) $sendJson('error', 'Data kelas & mata pelajaran tidak ditemukan.', null, 404);
+            $idMapelKmp = (int)$kmpInfo['id_mata_pelajaran'];
+
+            $settings = [
+                'id_kelas_mata_pelajaran' => $idKmp,
+                'tahun_penyusunan'        => $kmpInfo['tahun_pelajaran'] ?: $defaultTahunAktif,
+                'jenjang_sekolah'         => '',
+                'nomor_cp'                => 'Nomor : 32 Tahun 2024',
+                'cp_umum_fase'            => '',
+                'jp_per_pekan'            => 3,
+            ];
+            $stS = $pdo->prepare("SELECT * FROM atp_settings WHERE id_kelas_mata_pelajaran = ? LIMIT 1");
+            $stS->execute([$idKmp]);
+            $sRow = $stS->fetch(PDO::FETCH_ASSOC);
+            if ($sRow) {
+                $settings['tahun_penyusunan'] = $sRow['tahun_penyusunan'] ?: $settings['tahun_penyusunan'];
+                $settings['jenjang_sekolah']  = (string)($sRow['jenjang_sekolah'] ?? '');
+                $settings['nomor_cp']         = $sRow['nomor_cp'] ?: $settings['nomor_cp'];
+                $settings['cp_umum_fase']     = (string)($sRow['cp_umum_fase'] ?? '');
+                $settings['jp_per_pekan']     = max(1, (int)($sRow['jp_per_pekan'] ?: 3));
+            } else {
+                try {
+                    $stJp = $pdo->prepare("SELECT SUM(jp_per_minggu) FROM alokasi_hari_mengajar WHERE id_kelas_mata_pelajaran = ?");
+                    $stJp->execute([$idKmp]);
+                    $jSum = (int)$stJp->fetchColumn();
+                    if ($jSum > 0) $settings['jp_per_pekan'] = $jSum;
+                } catch (Exception $eJp) {}
+            }
+
+            // Ambil semua Bab yang digunakan pada TP di KMP/mapel ini
+            $babStmt = $pdo->prepare("
+                SELECT b.id, b.nomor_bab, b.nama_bab, b.atp_semester, b.atp_pekan, b.atp_kata_kunci,
+                       b.atp_alur_cp, b.atp_profil_pancasila, b.atp_glosarium,
+                       e.nama_elemen, c.cp AS cp_default,
+                       COUNT(t.id) AS tp_count,
+                       COALESCE(SUM(t.alokasi_jam), 0) AS total_jp
+                FROM bab_materi b
+                JOIN kelas_mata_pelajaran kmp ON b.id_kelas_mata_pelajaran = kmp.id
+                LEFT JOIN cp c ON b.id_cp = c.id
+                LEFT JOIN elemen e ON c.id_elemen = e.id
+                LEFT JOIN tp t ON t.id_bab = b.id
+                WHERE b.id_kelas_mata_pelajaran = ? OR kmp.id_mata_pelajaran = ?
+                GROUP BY b.id
+                HAVING tp_count > 0 OR b.id_kelas_mata_pelajaran = ?
+                ORDER BY COALESCE(b.nomor_bab, 999) ASC, b.id ASC
+            ");
+            $babStmt->execute([$idKmp, $idMapelKmp, $idKmp]);
+            $babRows = $babStmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+
+            $sendJson('success', 'Pengaturan ATP berhasil dimuat.', [
+                'kmp_info' => $kmpInfo,
+                'settings' => $settings,
+                'babs'     => $babRows,
+            ]);
+        }
+
+        if ($action === 'save_atp_settings') {
+            $assertCanManageTp();
+            $idKmp = $assertKmpAccess($in['id_kelas_mata_pelajaran'] ?? ($in['id_kmp'] ?? 0));
+            $tahunPen = trim((string)($in['tahun_penyusunan'] ?? '')) ?: $defaultTahunAktif;
+            $jenjang  = trim((string)($in['jenjang_sekolah'] ?? ''));
+            $nomorCp  = trim((string)($in['nomor_cp'] ?? '')) ?: 'Nomor : 32 Tahun 2024';
+            $cpUmum   = trim((string)($in['cp_umum_fase'] ?? ''));
+            $jpPekan  = max(1, min(20, (int)($in['jp_per_pekan'] ?? 3)));
+
+            $pdo->beginTransaction();
+            try {
+                $pdo->prepare("
+                    INSERT INTO atp_settings (id_kelas_mata_pelajaran, tahun_penyusunan, jenjang_sekolah, nomor_cp, cp_umum_fase, jp_per_pekan)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    ON DUPLICATE KEY UPDATE
+                        tahun_penyusunan = VALUES(tahun_penyusunan),
+                        jenjang_sekolah = VALUES(jenjang_sekolah),
+                        nomor_cp = VALUES(nomor_cp),
+                        cp_umum_fase = VALUES(cp_umum_fase),
+                        jp_per_pekan = VALUES(jp_per_pekan)
+                ")->execute([$idKmp, $tahunPen, $jenjang, $nomorCp, $cpUmum, $jpPekan]);
+
+                $babsIn = $in['babs'] ?? [];
+                if (is_array($babsIn)) {
+                    $updBab = $pdo->prepare("
+                        UPDATE bab_materi
+                        SET nomor_bab = ?, atp_semester = ?, atp_pekan = ?, atp_kata_kunci = ?,
+                            atp_alur_cp = ?, atp_profil_pancasila = ?, atp_glosarium = ?
+                        WHERE id = ?
+                    ");
+                    foreach ($babsIn as $b) {
+                        $bid = (int)($b['id'] ?? 0);
+                        if ($bid <= 0) continue;
+                        $noBab = max(1, (int)($b['nomor_bab'] ?? 1));
+                        $sem = (strtolower(trim((string)($b['atp_semester'] ?? 'Ganjil'))) === 'genap') ? 'Genap' : 'Ganjil';
+                        $pekan = (int)($b['atp_pekan'] ?? 0);
+                        $pekanVal = $pekan > 0 ? $pekan : null;
+                        $kataKunci = trim((string)($b['atp_kata_kunci'] ?? '')) ?: null;
+                        $alurCp = trim((string)($b['atp_alur_cp'] ?? '')) ?: null;
+                        $p5 = trim((string)($b['atp_profil_pancasila'] ?? '')) ?: null;
+                        $glos = trim((string)($b['atp_glosarium'] ?? '')) ?: null;
+                        $updBab->execute([$noBab, $sem, $pekanVal, $kataKunci, $alurCp, $p5, $glos, $bid]);
+                    }
+                }
+                $pdo->commit();
+            } catch (Exception $eTx) {
+                $pdo->rollBack();
+                throw $eTx;
+            }
+            $sendJson('success', 'Pengaturan khusus ATP berhasil disimpan (terpisah dari Modul Ajar).');
+        }
+
+        /* ----------------------------------------------------------------------
          * 6. LIST MODUL AJAR PER KMP & KURIKULUM KMP & DETAIL MODUL
          * ---------------------------------------------------------------------- */
         if ($action === 'list_modul') {
@@ -1962,6 +2656,12 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
 
             $modulList = [];
             foreach ($rows as $r) $modulList[] = normalizeModulRow($pdo, $r);
+            enrichModulRowsWithBabAndPedagogy($pdo, $modulList);
+
+            $babSuggestions = [];
+            foreach ($modulList as $ml) {
+                if (!empty($ml['bab_label'])) $babSuggestions[$ml['bab_label']] = true;
+            }
 
             $siblings = [];
             foreach ($kmpRows as $kr) {
@@ -1975,12 +2675,54 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
             }
 
             $sendJson('success', 'Daftar pertemuan modul ajar dimuat.', [
-                'kmp_info'       => $kmpInfo,
-                'siblings'       => $siblings,
-                'cp_count'       => $cpCount,
-                'tp_count'       => $tpCount,
-                'next_pertemuan' => $nextPertemuan,
-                'modul_list'     => $modulList,
+                'kmp_info'        => $kmpInfo,
+                'siblings'        => $siblings,
+                'cp_count'        => $cpCount,
+                'tp_count'        => $tpCount,
+                'next_pertemuan'  => $nextPertemuan,
+                'modul_list'      => $modulList,
+                'bab_suggestions' => array_keys($babSuggestions),
+            ]);
+        }
+
+        if ($action === 'get_bab_detail') {
+            $idKmp = $assertKmpAccess($in['id_kmp'] ?? 0);
+            $babKeyReq = trim((string)($in['bab_key'] ?? ''));
+            $kmpInfo = $kmpById[$idKmp] ?? null;
+            if (!$kmpInfo) $sendJson('error', 'Data kelas & mata pelajaran tidak ditemukan.', null, 404);
+
+            $stAll = $pdo->prepare("SELECT * FROM modul_ajar WHERE id_kelas_mata_pelajaran = ? AND COALESCE(status, 'Draft') != 'Archived' ORDER BY pertemuan_ke ASC, id ASC");
+            $stAll->execute([$idKmp]);
+            $normList = [];
+            foreach ($stAll->fetchAll(PDO::FETCH_ASSOC) as $r) $normList[] = normalizeModulRow($pdo, $r);
+            enrichModulRowsWithBabAndPedagogy($pdo, $normList);
+
+            $filtered = [];
+            $babTitle = 'Bab 1';
+            foreach ($normList as $nm) {
+                if ($babKeyReq === '' || $babKeyReq === '__all__' || $nm['bab_key'] === $babKeyReq) {
+                    $filtered[] = $nm;
+                    if ($babTitle === 'Bab 1' && !empty($nm['bab_label'])) $babTitle = $nm['bab_label'];
+                }
+            }
+            if (empty($filtered)) $sendJson('error', 'Belum ada pertemuan modul ajar pada Bab ini.', null, 404);
+
+            $allCpById = [];
+            foreach ($filtered as $fm) {
+                foreach (($fm['cp_rows_resolved'] ?? []) as $cpr) {
+                    $allCpById[(int)$cpr['id']] = $cpr;
+                }
+            }
+
+            $sendJson('success', 'Detail Modul Ajar Per Bab dimuat.', [
+                'bab_key'     => $babKeyReq ?: $filtered[0]['bab_key'],
+                'bab_title'   => $babTitle,
+                'kmp_info'    => $kmpInfo,
+                'sekolah'     => [
+                    'nama_sekolah' => $identitasSekolah['nama_sekolah'] ?? 'Satuan Pendidikan',
+                ],
+                'all_cp_rows' => array_values($allCpById),
+                'meetings'    => $filtered,
             ]);
         }
 
@@ -2117,6 +2859,7 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
             if (empty($tpIds)) $sendJson('error', 'Pilih Tujuan Pembelajaran (TP) terlebih dahulu.', null, 400);
 
             $pertKe = max(1, (int)($in['pertemuan_ke'] ?? 1));
+            $namaBab = trim((string)($in['nama_bab'] ?? '')) ?: null;
             $idJadwal = (int)($in['id_jadwal_pelajaran'] ?? 0) ?: null;
             $idProsemDetail = (int)($in['id_prosem_detail'] ?? 0) ?: null;
 
@@ -2199,6 +2942,32 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
             $primaryAtp = (int)($in['id_atp'] ?? 0) ?: null;
             $primaryItp = (int)($in['id_itp'] ?? 0) ?: null;
 
+            // Otomatis ambil id_bab & nama_bab dari TP terpilih (Materi Pokok / Lingkup Materi = Bab)
+            $resolvedBabId = null;
+            if ($primaryTp) {
+                $sBabTp = $pdo->prepare("SELECT t.id_bab, t.materi_pokok, b.nama_bab FROM tp t LEFT JOIN bab_materi b ON t.id_bab = b.id WHERE t.id = ? LIMIT 1");
+                $sBabTp->execute([$primaryTp]);
+                $tpBabRow = $sBabTp->fetch(PDO::FETCH_ASSOC);
+                if ($tpBabRow) {
+                    if (!empty($tpBabRow['id_bab'])) $resolvedBabId = (int)$tpBabRow['id_bab'];
+                    $tpBabNama = trim((string)($tpBabRow['nama_bab'] ?: ($tpBabRow['materi_pokok'] ?? '')));
+                    if ($tpBabNama !== '') {
+                        $namaBab = $tpBabNama;
+                        if (!$resolvedBabId) {
+                            $br = resolveOrCreateBab($pdo, $idKmp, $primaryCp, $tpBabNama);
+                            if ($br['id'] > 0) $resolvedBabId = $br['id'];
+                        }
+                    }
+                }
+            }
+            if (!$resolvedBabId && !empty($namaBab)) {
+                $br = resolveOrCreateBab($pdo, $idKmp, $primaryCp, $namaBab);
+                if ($br['id'] > 0) {
+                    $resolvedBabId = $br['id'];
+                    $namaBab = $br['nama_bab'];
+                }
+            }
+
             if (!$primaryAtp) {
                 $sA = $pdo->prepare("SELECT id FROM atp WHERE id_tp = ? ORDER BY urutan ASC, id ASC LIMIT 1");
                 $sA->execute([$primaryTp]);
@@ -2216,7 +2985,7 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
             try {
                 $insSql = "
                     INSERT INTO modul_ajar (
-                        id_kelas_mata_pelajaran, id_jadwal_pelajaran, id_prosem_detail,
+                        id_kelas_mata_pelajaran, id_bab, id_jadwal_pelajaran, id_prosem_detail,
                         id_cp, id_tp, id_atp, id_itp,
                         id_model_pembelajaran, id_metode_pembelajaran, id_materi, id_guru,
                         pertemuan_ke, judul_modul, fase, alokasi_waktu,
@@ -2231,9 +3000,9 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
                         cp_ids_json, tp_ids_json, tp_custom, itp_custom, atp_custom,
                         model_ids_json, metode_ids_json, media_pembelajaran, sumber_belajar,
                         status_pembukaan, status_inti, status_penutup, meeting_status,
-                        file_lampiran, lampiran_json, status
+                        file_lampiran, lampiran_json, nama_bab, status
                     ) VALUES (
-                        ?, ?, ?,
+                        ?, ?, ?, ?,
                         ?, ?, ?, ?,
                         ?, ?, ?, ?,
                         ?, ?, ?, ?,
@@ -2248,11 +3017,11 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
                         ?, ?, ?, ?, ?,
                         ?, ?, ?, ?,
                         'belum', 'belum', 'belum', 'berjalan',
-                        ?, ?, ?
+                        ?, ?, ?, ?
                     )
                 ";
                 $pdo->prepare($insSql)->execute([
-                    $idKmp, $idJadwal, $idProsemDetail,
+                    $idKmp, $resolvedBabId, $idJadwal, $idProsemDetail,
                     $primaryCp, $primaryTp, $primaryAtp, $primaryItp,
                     $primaryModel, $primaryMetode, $idMateri, $idUserLogged,
                     $pertKe, $autoJudul, $faseRow, $alokasiStr,
@@ -2266,7 +3035,7 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
                     $lkpd, $bahanBacaan, $glosarium, $sumberStr,
                     json_encode($cpIds), json_encode($tpIds), $tpCustom, $itpCustom, $atpCustom,
                     json_encode($modelIds), json_encode($metodeIds), $mediaStr, $sumberStr,
-                    $primaryLampiranPath, $lampiranJson, $statusInit
+                    $primaryLampiranPath, $lampiranJson, $namaBab, $statusInit
                 ]);
                 $newId = (int)$pdo->lastInsertId();
 
@@ -2310,6 +3079,7 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
             }
 
             $pertKe = max(1, (int)($in['pertemuan_ke'] ?? $existing['pertemuan_ke']));
+            $namaBabUpd = trim((string)($in['nama_bab'] ?? ($existing['nama_bab'] ?? ''))) ?: null;
             $fase = trim((string)($in['fase'] ?? $existing['fase'])) ?: 'Fase E';
             $tahun = trim((string)($in['tahun_pelajaran'] ?? $existing['tahun_pelajaran'])) ?: $defaultTahunAktif;
             $semester = trim((string)($in['semester'] ?? $existing['semester'])) ?: $defaultSemAktif;
@@ -2339,6 +3109,7 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
             $primaryMetode = !empty($metodeIds) ? $metodeIds[0] : null;
             $primaryAtp = null;
             $primaryItp = null;
+            $resolvedBabIdUpd = !empty($existing['id_bab']) ? (int)$existing['id_bab'] : null;
             if ($primaryTp) {
                 $sA = $pdo->prepare("SELECT id FROM atp WHERE id_tp = ? ORDER BY urutan ASC, id ASC LIMIT 1");
                 $sA->execute([$primaryTp]);
@@ -2346,6 +3117,24 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
                 $sI = $pdo->prepare("SELECT id FROM itp WHERE id_tp = ? ORDER BY urutan ASC, id ASC LIMIT 1");
                 $sI->execute([$primaryTp]);
                 $primaryItp = $sI->fetchColumn() ?: null;
+
+                $sBabTp = $pdo->prepare("SELECT t.id_bab, t.materi_pokok, b.nama_bab FROM tp t LEFT JOIN bab_materi b ON t.id_bab = b.id WHERE t.id = ? LIMIT 1");
+                $sBabTp->execute([$primaryTp]);
+                $tpBabRow = $sBabTp->fetch(PDO::FETCH_ASSOC);
+                if ($tpBabRow) {
+                    $tpBabNama = trim((string)($tpBabRow['nama_bab'] ?: ($tpBabRow['materi_pokok'] ?? '')));
+                    if ($tpBabNama !== '') {
+                        $namaBabUpd = $tpBabNama;
+                        $resolvedBabIdUpd = !empty($tpBabRow['id_bab']) ? (int)$tpBabRow['id_bab'] : $resolvedBabIdUpd;
+                    }
+                }
+            }
+            if (!$resolvedBabIdUpd && !empty($namaBabUpd)) {
+                $br = resolveOrCreateBab($pdo, (int)$existing['id_kelas_mata_pelajaran'], $primaryCp, $namaBabUpd);
+                if ($br['id'] > 0) {
+                    $resolvedBabIdUpd = $br['id'];
+                    $namaBabUpd = $br['nama_bab'];
+                }
             }
 
             $mediaStr = trim((string)($in['media_pembelajaran'] ?? ''));
@@ -2356,7 +3145,7 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
 
             $updSql = "
                 UPDATE modul_ajar SET
-                    id_cp = ?, id_tp = ?, id_atp = ?, id_itp = ?, id_model_pembelajaran = ?, id_metode_pembelajaran = ?, id_materi = ?,
+                    id_bab = ?, id_cp = ?, id_tp = ?, id_atp = ?, id_itp = ?, id_model_pembelajaran = ?, id_metode_pembelajaran = ?, id_materi = ?,
                     pertemuan_ke = ?, judul_modul = ?, fase = ?, alokasi_waktu = ?,
                     tahun_pelajaran = ?, semester = ?, tanggal = ?, jam_mulai = ?, jam_selesai = ?,
                     alokasi_per_jp = ?, jumlah_jp = ?, durasi_pembukaan = ?, durasi_inti = ?, durasi_penutup = ?,
@@ -2367,11 +3156,11 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
                     refleksi_guru_siswa = ?, refleksi_guru = ?, refleksi_siswa = ?,
                     lkpd = ?, bahan_bacaan = ?, glosarium = ?, daftar_pustaka = ?,
                     cp_ids_json = ?, tp_ids_json = ?, tp_custom = ?, itp_custom = ?, atp_custom = ?,
-                    model_ids_json = ?, metode_ids_json = ?, media_pembelajaran = ?, sumber_belajar = ?
+                    model_ids_json = ?, metode_ids_json = ?, media_pembelajaran = ?, sumber_belajar = ?, nama_bab = ?
                 WHERE id = ?
             ";
             $pdo->prepare($updSql)->execute([
-                $primaryCp, $primaryTp, $primaryAtp, $primaryItp, $primaryModel, $primaryMetode, $idMateri,
+                $resolvedBabIdUpd, $primaryCp, $primaryTp, $primaryAtp, $primaryItp, $primaryModel, $primaryMetode, $idMateri,
                 $pertKe, $judul, $fase, $alokasiStr,
                 $tahun, $semester, $tanggal, $jamMulai, $jamSelesai,
                 $alokasiPerJp, $jumlahJp, $durPembukaan, $durInti, $durPenutup,
@@ -2382,7 +3171,7 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
                 $refGabung, $refGuru, $refSiswa,
                 trim((string)($in['lkpd'] ?? '')), trim((string)($in['bahan_bacaan'] ?? '')), trim((string)($in['glosarium'] ?? '')), $sumberStr,
                 json_encode($cpIds), json_encode($tpIds), $tpCustomVal, trim((string)($in['itp_custom'] ?? '')), trim((string)($in['atp_custom'] ?? '')),
-                json_encode($modelIds), json_encode($metodeIds), $mediaStr, $sumberStr,
+                json_encode($modelIds), json_encode($metodeIds), $mediaStr, $sumberStr, $namaBabUpd,
                 $id
             ]);
 
@@ -2910,6 +3699,16 @@ include BASE_PATH . '/includes/sidebar.php';
                     </div>
                     <div class="ma-subhead-actions">
                         <select class="ilmuna-select" id="meetSiblingSwitch" title="Ganti Rombel Kelas"></select>
+                        <?php if ($canManageTp): ?>
+                        <button type="button" class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" onclick="MA.openAtpSettingsModal(MA.state.activeKmpId)" title="Atur Format, Semester, Kata Kunci, P5 &amp; Glosarium Khusus ATP (Terpisah dari Modul Ajar)">
+                            <iconify-icon icon="solar:settings-bold"></iconify-icon>
+                            <span>Pengaturan ATP</span>
+                        </button>
+                        <?php endif; ?>
+                        <button type="button" class="ilmuna-btn ilmuna-btn--sky ilmuna-btn--sm" onclick="MA.downloadAtpPdfBlob(MA.state.activeKmpId, this)" title="Unduh Dokumen Alur &amp; Tujuan Pembelajaran (ATP) PDF">
+                            <iconify-icon icon="solar:download-minimalistic-bold"></iconify-icon>
+                            <span>Unduh ATP PDF</span>
+                        </button>
                         <?php if ($canManageModul): ?>
                         <button type="button" class="ilmuna-btn ilmuna-btn--teal ilmuna-btn--sm" onclick="MA.openCreateWizard(MA.state.activeKmpId)">
                             <iconify-icon icon="solar:add-circle-bold"></iconify-icon>
@@ -2971,6 +3770,25 @@ include BASE_PATH . '/includes/sidebar.php';
                 </div>
 
                 <div id="maDetailContainer" class="ma-detail-layout"></div>
+            </div>
+
+            <!-- SUB-VIEW D: PRATINJAU MODUL AJAR DEEP LEARNING PER BAB (GABUNGAN SEMUA PERTEMUAN) -->
+            <div id="maViewBabDetail" style="display:none;">
+                <div class="ma-subhead-bar">
+                    <div class="ma-subhead-left">
+                        <button type="button" class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" onclick="MA.backToMeetings()">
+                            <iconify-icon icon="solar:arrow-left-bold"></iconify-icon>
+                            <span>Kembali ke Daftar Bab</span>
+                        </button>
+                        <div class="ma-subhead-info">
+                            <h2 class="ma-subhead-title" id="babDetTitle">Modul Ajar Deep Learning Per Bab</h2>
+                            <div class="ma-subhead-meta" id="babDetSubMeta"></div>
+                        </div>
+                    </div>
+                    <div class="ma-subhead-actions" id="babDetTopActions"></div>
+                </div>
+
+                <div id="maBabDetailContainer" class="ma-detail-layout"></div>
             </div>
 
         </section>
@@ -3059,6 +3877,14 @@ include BASE_PATH . '/includes/sidebar.php';
                         <select class="ilmuna-select" id="tpCpFilter">
                             <option value="">Semua CP</option>
                         </select>
+                        <button type="button" class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" onclick="MA.openAtpSettingsModal(null)" title="Pengaturan Khusus Dokumen ATP (Terpisah dari Modul Ajar)">
+                            <iconify-icon icon="solar:settings-bold"></iconify-icon>
+                            <span>Pengaturan ATP</span>
+                        </button>
+                        <button type="button" class="ilmuna-btn ilmuna-btn--sky ilmuna-btn--sm" onclick="MA.downloadAtpPdfBlob(null, this)" title="Unduh Dokumen Alur dan Tujuan Pembelajaran (ATP) Format Resmi PDF">
+                            <iconify-icon icon="solar:download-minimalistic-bold"></iconify-icon>
+                            <span>Unduh ATP PDF</span>
+                        </button>
                         <button type="button" class="ilmuna-btn ilmuna-btn--teal ilmuna-btn--sm" onclick="MA.openTpModal()">
                             <iconify-icon icon="solar:add-circle-bold"></iconify-icon>
                             <span>Buat TP &amp; ATP Baru</span>
@@ -3145,6 +3971,16 @@ include BASE_PATH . '/includes/sidebar.php';
                             <select class="ma-select" id="wizTpSelect" onchange="MA.onWizTpSelectChange()">
                                 <option value="">-- Pilih CP terlebih dahulu --</option>
                             </select>
+                        </div>
+
+                        <!-- BAB / LINGKUP MATERI OTOMATIS DARI TP -->
+                        <div class="ma-field ma-field--full">
+                            <div class="ma-label-row">
+                                <label class="ma-label">Bab / Lingkup Materi (Otomatis dari TP)</label>
+                                <span class="ma-tag ma-tag--teal">1 Bab Menaungi Beberapa TP &amp; Pertemuan</span>
+                            </div>
+                            <input type="text" class="ma-input" id="wizNamaBab" list="wizBabSuggestions" readonly placeholder="Otomatis terisi dari Materi Pokok / Lingkup Materi pada TP yang dipilih">
+                            <datalist id="wizBabSuggestions"></datalist>
                         </div>
 
                         <!-- INFO KUOTA PERTEMUAN CP & TP DARI PROTA/PROSEM -->
@@ -3611,8 +4447,13 @@ include BASE_PATH . '/includes/sidebar.php';
                         <input type="number" class="ma-input" id="tpFormJp" value="4" min="1" max="40">
                     </div>
                     <div class="ma-field ma-field--full">
-                        <label class="ma-label">Materi Pokok / Lingkup Materi</label>
-                        <input type="text" class="ma-input" id="tpFormMateri" placeholder="Contoh: Berpikir Kritis & Semangat Mencintai IPTEK">
+                        <div class="ma-label-row">
+                            <label class="ma-label">Bab / Materi Pokok / Lingkup Materi <span class="req">*</span></label>
+                            <span class="ma-tag ma-tag--teal">1 Bab bisa memuat banyak TP (otomatis jadi Modul Per Bab)</span>
+                        </div>
+                        <input type="text" class="ma-input" id="tpFormMateri" list="tpBabSuggestions" required placeholder="Ketik Bab baru atau pilih Bab yang sudah ada (mis: Bab 1 Sabar dalam Musibah dan Ujian)">
+                        <datalist id="tpBabSuggestions"></datalist>
+                        <div id="tpBabQuickPills" class="ma-chip-row" style="margin-top:6px;"></div>
                     </div>
                     <div class="ma-field ma-field--full">
                         <label class="ma-label">Uraian Tujuan Pembelajaran (TP) <span class="req">*</span></label>
@@ -3684,6 +4525,88 @@ include BASE_PATH . '/includes/sidebar.php';
                 <button type="submit" class="ilmuna-btn ilmuna-btn--teal">
                     <iconify-icon icon="solar:diskette-bold"></iconify-icon>
                     <span>Simpan</span>
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+<?php endif; ?>
+
+<!-- ==========================================================================
+     MODAL 5B: PENGATURAN KHUSUS DOKUMEN ATP (TERPISAH DARI MODUL AJAR)
+     ========================================================================== -->
+<?php if ($canManageTp): ?>
+<div class="ilm-modal-backdrop" id="modalAtpSettings" aria-hidden="true">
+    <div class="ilm-modal-dialog" style="max-width:920px;">
+        <div class="ilm-modal-header">
+            <div class="ilm-modal-header__brand">
+                <div class="ilm-modal-header__icon">
+                    <iconify-icon icon="solar:settings-bold"></iconify-icon>
+                </div>
+                <div>
+                    <h3 class="ilm-modal-header__title">Pengaturan Khusus Alur &amp; Tujuan Pembelajaran (ATP)</h3>
+                    <p class="ilm-modal-header__subtitle" id="atpSetSubtitle">Pengaturan ini khusus untuk dokumen ATP dan terpisah sepenuhnya dari Modul Ajar</p>
+                </div>
+            </div>
+            <button type="button" class="ilm-modal-close" onclick="closeIlmunaModal('modalAtpSettings')" aria-label="Tutup">
+                <iconify-icon icon="solar:close-circle-bold"></iconify-icon>
+            </button>
+        </div>
+        <form id="formAtpSettings" onsubmit="MA.submitAtpSettings(event, false)">
+            <div class="ilm-modal-body" style="max-height:74vh;overflow-y:auto;">
+                <input type="hidden" id="atpSetKmpId" value="0">
+                <div class="ma-section-card" style="margin-bottom:14px;">
+                    <div class="ma-section-card__head">
+                        <h4 class="ma-section-card__title" style="font-size:14px;"><span class="ma-section-icon"><iconify-icon icon="solar:document-text-bold"></iconify-icon></span> A. Identitas &amp; Pengaturan Umum Dokumen ATP</h4>
+                    </div>
+                    <div class="ma-section-card__body">
+                        <div class="ma-form-grid">
+                            <div class="ma-field">
+                                <label class="ma-label">Pilih Kelas &amp; Mata Pelajaran</label>
+                                <select class="ma-select" id="atpSetKmpSelect" onchange="MA.loadAtpSettingsForKmp(this.value)"></select>
+                            </div>
+                            <div class="ma-field">
+                                <label class="ma-label">Tahun Penyusunan ATP</label>
+                                <input type="text" class="ma-input" id="atpSetTahun" placeholder="2026/2027">
+                            </div>
+                            <div class="ma-field">
+                                <label class="ma-label">Jenjang Sekolah</label>
+                                <input type="text" class="ma-input" id="atpSetJenjang" placeholder="SMA / MA / SMK">
+                            </div>
+                            <div class="ma-field">
+                                <label class="ma-label">Nomor SK Capaian Pembelajaran</label>
+                                <input type="text" class="ma-input" id="atpSetNomorCp" placeholder="Nomor : 32 Tahun 2024">
+                            </div>
+                            <div class="ma-field">
+                                <label class="ma-label">Beban Belajar (JP per Pekan)</label>
+                                <input type="number" class="ma-input" id="atpSetJpPekan" min="1" max="20" value="3">
+                            </div>
+                            <div class="ma-field ma-field--full">
+                                <label class="ma-label">Ringkasan Capaian Pembelajaran Fase (Paragraf Pengantar ATP)</label>
+                                <textarea class="ma-textarea" id="atpSetCpUmum" placeholder="Contoh: Pada akhir Fase F, peserta didik mampu memahami beberapa ayat Al-Qur'an dan hadis..."></textarea>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="ma-section-card" style="margin-bottom:0;">
+                    <div class="ma-section-card__head">
+                        <h4 class="ma-section-card__title" style="font-size:14px;"><span class="ma-section-icon"><iconify-icon icon="solar:layers-minimalistic-bold"></iconify-icon></span> B. Pengaturan ATP Per Bab (Semester, Pekan, Kata Kunci, Alur CP, P5 &amp; Glosarium)</h4>
+                    </div>
+                    <div class="ma-section-card__body" id="atpSetBabsContainer">
+                        <div class="ma-selected-empty">Memuat daftar Bab / Lingkup Materi...</div>
+                    </div>
+                </div>
+            </div>
+            <div class="ilm-modal-footer">
+                <button type="button" class="ilmuna-btn ilmuna-btn--light-outline" onclick="closeIlmunaModal('modalAtpSettings')">Batal</button>
+                <button type="button" class="ilmuna-btn ilmuna-btn--sky" id="btnAtpSetSaveDownload" onclick="MA.submitAtpSettings(null, true)">
+                    <iconify-icon icon="solar:download-minimalistic-bold"></iconify-icon>
+                    <span>Simpan &amp; Unduh ATP PDF</span>
+                </button>
+                <button type="submit" class="ilmuna-btn ilmuna-btn--teal" id="btnAtpSetSave">
+                    <iconify-icon icon="solar:diskette-bold"></iconify-icon>
+                    <span>Simpan Pengaturan ATP</span>
                 </button>
             </div>
         </form>
