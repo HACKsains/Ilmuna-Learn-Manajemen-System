@@ -456,6 +456,12 @@ function ilmuna_render_modul_ajar_pdf_html(array $data) {
     $sintaksList = $data['sintaks_list'] ?? [];
     $meta        = ilmuna_ma_extract_school_meta($data);
 
+    $pertList    = (!empty($modul['pertemuan_list']) && is_array($modul['pertemuan_list'])) ? $modul['pertemuan_list'] : [];
+    $isMultiPert = count($pertList) > 1;
+    $pertLabel   = !empty($modul['pertemuan_label']) ? (string)$modul['pertemuan_label'] : ('Pertemuan ke-' . (int)($modul['pertemuan_ke'] ?? 1));
+    $totalJpShow = (int)($modul['total_jp_all'] ?? ($modul['jumlah_jp'] ?? 2));
+    $totalMntShow = (int)($modul['total_menit_all'] ?? ($modul['total_menit'] ?? 90));
+
     $jamMulaiClean   = trim((string)($modul['jam_mulai'] ?? ''));
     $jamSelesaiClean = trim((string)($modul['jam_selesai'] ?? ''));
     $jamStr = '';
@@ -507,7 +513,7 @@ function ilmuna_render_modul_ajar_pdf_html(array $data) {
         <div class="doc-meta-pills">
             <span class="doc-pill"><?= htmlspecialchars($modul['nama_mata_pelajaran'] ?? '-', ENT_QUOTES, 'UTF-8') ?></span>
             <span class="doc-pill">Kelas <?= htmlspecialchars($modul['nama_kelas'] ?? '-', ENT_QUOTES, 'UTF-8') ?> (<?= htmlspecialchars($modul['fase'] ?? 'Fase E', ENT_QUOTES, 'UTF-8') ?>)</span>
-            <span class="doc-pill doc-pill--gold">Pertemuan ke-<?= (int)($modul['pertemuan_ke'] ?? 1) ?></span>
+            <span class="doc-pill doc-pill--gold"><?= htmlspecialchars($pertLabel, ENT_QUOTES, 'UTF-8') ?><?= $isMultiPert ? ' (' . count($pertList) . ' Pertemuan)' : '' ?></span>
             <span class="doc-pill"><?= htmlspecialchars($modul['tahun_pelajaran'] ?? '2026/2027', ENT_QUOTES, 'UTF-8') ?> &bull; <?= htmlspecialchars($modul['semester'] ?? 'Ganjil', ENT_QUOTES, 'UTF-8') ?></span>
         </div>
     </div>
@@ -526,8 +532,27 @@ function ilmuna_render_modul_ajar_pdf_html(array $data) {
             <tr><td class="k">Tahun Pelajaran / Semester</td><td class="c">:</td><td class="v"><?= htmlspecialchars($modul['tahun_pelajaran'] ?? '2026/2027', ENT_QUOTES, 'UTF-8') ?> &bull; Semester <?= htmlspecialchars($modul['semester'] ?? 'Ganjil', ENT_QUOTES, 'UTF-8') ?></td></tr>
             <tr><td class="k">Guru Penyusun</td><td class="c">:</td><td class="v"><?= $meta['nama_guru'] ?></td></tr>
             <tr><td class="k">Nama Modul Ajar</td><td class="c">:</td><td class="v"><strong style="color:#1D3B5E;"><?= htmlspecialchars($modul['judul_modul'] ?? '-', ENT_QUOTES, 'UTF-8') ?></strong></td></tr>
+            <?php if ($isMultiPert): ?>
+            <tr><td class="k">Rangkaian Pertemuan</td><td class="c">:</td><td class="v"><span class="pill pill--teal"><?= count($pertList) ?> Pertemuan</span> &bull; <?= htmlspecialchars($pertLabel, ENT_QUOTES, 'UTF-8') ?></td></tr>
+            <tr>
+                <td class="k">Jadwal Per Pertemuan</td>
+                <td class="c">:</td>
+                <td class="v">
+                    <?php foreach ($pertList as $pt):
+                        $pTgl = ilmuna_ma_indo_date($pt['tanggal'] ?? null, true);
+                        $pJam = (!empty($pt['jam_mulai']) ? ($pt['jam_mulai'] . (!empty($pt['jam_selesai']) ? '-' . $pt['jam_selesai'] : '') . ' WIB') : '');
+                        $pJp  = (int)($pt['jumlah_jp'] ?? 2);
+                        $pMnt = (int)($pt['total_menit'] ?? ($pJp * (int)($pt['alokasi_per_jp'] ?? 45)));
+                    ?>
+                        <div style="margin-bottom:2px;"><strong>Pertemuan <?= (int)$pt['pertemuan_ke'] ?>:</strong> <?= htmlspecialchars($pTgl, ENT_QUOTES, 'UTF-8') ?><?= $pJam !== '' ? ' (' . htmlspecialchars($pJam, ENT_QUOTES, 'UTF-8') . ')' : '' ?> &bull; <?= $pJp ?> JP (<?= $pMnt ?> mnt)</div>
+                    <?php endforeach; ?>
+                </td>
+            </tr>
+            <tr><td class="k">Total Alokasi Waktu</td><td class="c">:</td><td class="v"><span class="pill pill--gold"><?= $totalJpShow ?> JP (<?= $totalMntShow ?> Menit Total)</span></td></tr>
+            <?php else: ?>
             <tr><td class="k">Tanggal &amp; Jam Pelaksanaan</td><td class="c">:</td><td class="v"><?= $tglJamDisplay ?></td></tr>
             <tr><td class="k">Alokasi Waktu</td><td class="c">:</td><td class="v"><span class="pill pill--gold"><?= (int)($modul['jumlah_jp'] ?? 2) ?> JP &times; <?= (int)($modul['alokasi_per_jp'] ?? 45) ?> Menit (<?= (int)($modul['total_menit'] ?? 90) ?> Menit)</span></td></tr>
+            <?php endif; ?>
             <tr><td class="k">Target Peserta Didik</td><td class="c">:</td><td class="v"><?= htmlspecialchars(ilmuna_ma_val($modul, 'target_peserta_didik', 'Peserta Didik Reguler / Tipikal'), ENT_QUOTES, 'UTF-8') ?></td></tr>
             <tr><td class="k">Model Pembelajaran</td><td class="c">:</td><td class="v"><strong style="color:#0D7A87;"><?= htmlspecialchars(!empty($modelNames) ? implode(', ', $modelNames) : '-', ENT_QUOTES, 'UTF-8') ?></strong></td></tr>
             <tr><td class="k">Metode Pembelajaran</td><td class="c">:</td><td class="v"><?= htmlspecialchars(!empty($metodeNames) ? implode(', ', $metodeNames) : '-', ENT_QUOTES, 'UTF-8') ?></td></tr>
@@ -552,6 +577,44 @@ function ilmuna_render_modul_ajar_pdf_html(array $data) {
             <?php else: ?>-<?php endif; ?>
         </div>
     </div>
+    <?php if ($isMultiPert): ?>
+    <div class="sub-sec sub-sec--teal">
+        <div class="sub-title"><span class="sub-let">B</span><span>Tujuan Pembelajaran (TP), ATP &amp; ITP Per Pertemuan</span></div>
+        <div class="sub-body">
+            <?php foreach ($pertList as $pIdx => $pt):
+                $pNo  = (int)($pt['pertemuan_ke'] ?? ($pIdx + 1));
+                $pJp  = (int)($pt['jumlah_jp'] ?? 2);
+                $pPer = (int)($pt['alokasi_per_jp'] ?? 45);
+                $pTps = $pt['tp_rows_resolved'] ?? [];
+            ?>
+            <div class="bab-tp-group">
+                <div class="bab-tp-head">Pertemuan ke-<?= $pNo ?> (<?= $pJp ?> JP &times; <?= $pPer ?> Menit &bull; <?= count($pTps) ?> TP)</div>
+                <?php if (!empty($pTps)): ?>
+                    <ul class="bab-bullet-list">
+                        <?php foreach ($pTps as $t): ?>
+                            <li>
+                                <?php if (!empty($t['kode_tp'])): ?><span class="tag-inline tag-inline--teal">TP <?= htmlspecialchars((string)$t['kode_tp'], ENT_QUOTES, 'UTF-8') ?></span><?php endif; ?>
+                                <?= nl2br(htmlspecialchars((string)($t['tp'] ?? ''), ENT_QUOTES, 'UTF-8')) ?>
+                            </li>
+                        <?php endforeach; ?>
+                    </ul>
+                <?php elseif (!empty($pt['tp_custom'])): ?>
+                    <div><?= nl2br(htmlspecialchars((string)$pt['tp_custom'], ENT_QUOTES, 'UTF-8')) ?></div>
+                <?php else: ?>
+                    <div>-</div>
+                <?php endif; ?>
+                <?php if (!empty($pt['atp_custom'])): ?>
+                    <div style="margin-top:3px;"><strong>ATP:</strong> <?= nl2br(htmlspecialchars((string)$pt['atp_custom'], ENT_QUOTES, 'UTF-8')) ?></div>
+                <?php endif; ?>
+                <?php if (!empty($pt['itp_custom'])): ?>
+                    <div style="margin-top:3px;"><strong>ITP:</strong> <?= nl2br(htmlspecialchars((string)$pt['itp_custom'], ENT_QUOTES, 'UTF-8')) ?></div>
+                <?php endif; ?>
+            </div>
+            <?php endforeach; ?>
+        </div>
+    </div>
+    <?php $iiNextLet = 'C'; ?>
+    <?php else: ?>
     <div class="sub-sec sub-sec--teal">
         <div class="sub-title"><span class="sub-let">B</span><span>Tujuan Pembelajaran (TP)</span></div>
         <div class="sub-body">
@@ -575,22 +638,127 @@ function ilmuna_render_modul_ajar_pdf_html(array $data) {
         <div class="sub-title"><span class="sub-let">D</span><span>Indikator Ketercapaian Tujuan Pembelajaran (ITP)</span></div>
         <div class="sub-body"><?= htmlspecialchars(ilmuna_ma_val($modul, 'itp_custom'), ENT_QUOTES, 'UTF-8') ?></div>
     </div>
+    <?php $iiNextLet = 'E'; ?>
+    <?php endif; ?>
     <div class="sub-sec sub-sec--gold">
-        <div class="sub-title"><span class="sub-let">E</span><span>Pemahaman Bermakna</span></div>
+        <div class="sub-title"><span class="sub-let"><?= $iiNextLet++ ?></span><span>Pemahaman Bermakna</span></div>
         <div class="sub-body"><?= htmlspecialchars(ilmuna_ma_val($modul, 'pemahaman_bermakna'), ENT_QUOTES, 'UTF-8') ?></div>
     </div>
     <div class="sub-sec sub-sec--gold">
-        <div class="sub-title"><span class="sub-let">F</span><span>Pertanyaan Pemantik</span></div>
+        <div class="sub-title"><span class="sub-let"><?= $iiNextLet++ ?></span><span>Pertanyaan Pemantik</span></div>
         <div class="sub-body"><?= htmlspecialchars(ilmuna_ma_val($modul, 'pertanyaan_pemantik'), ENT_QUOTES, 'UTF-8') ?></div>
     </div>
     <?php if (!empty($modul['persiapan_pembelajaran'])): ?>
     <div class="sub-sec sub-sec--sky">
-        <div class="sub-title"><span class="sub-let">G</span><span>Persiapan Pembelajaran</span></div>
+        <div class="sub-title"><span class="sub-let"><?= $iiNextLet++ ?></span><span>Persiapan Pembelajaran</span></div>
         <div class="sub-body"><?= htmlspecialchars((string)$modul['persiapan_pembelajaran'], ENT_QUOTES, 'UTF-8') ?></div>
     </div>
     <?php endif; ?>
 
-    <div class="sec-head"><span class="sec-num">III</span><span>Skenario Kegiatan Pembelajaran</span></div>
+    <div class="sec-head"><span class="sec-num">III</span><span>Skenario Kegiatan Pembelajaran<?= $isMultiPert ? ' (' . count($pertList) . ' Pertemuan)' : '' ?></span></div>
+    <?php if ($isMultiPert): ?>
+    <table class="grid" style="margin-bottom:10px;">
+        <colgroup><col style="width:16%;"><col style="width:26%;"><col style="width:22%;"><col style="width:36%;"></colgroup>
+        <thead>
+            <tr>
+                <th>Pertemuan</th>
+                <th>Model Pembelajaran</th>
+                <th>Metode Pembelajaran</th>
+                <th>Sintaks Terpadu</th>
+            </tr>
+        </thead>
+        <tbody>
+            <?php foreach ($pertList as $pIdx => $pt):
+                $pNo = (int)($pt['pertemuan_ke'] ?? ($pIdx + 1));
+                $pMNames = $pt['model_names'] ?? [];
+                $pMtNames = $pt['metode_names'] ?? [];
+                $pSx = $pt['sintaks_list'] ?? [];
+                $sxSummary = [];
+                foreach ($pSx as $st) {
+                    $sxSummary[] = (int)($st['tahap_ke'] ?? (count($sxSummary) + 1)) . '. ' . (string)($st['nama_fase'] ?? '');
+                }
+            ?>
+            <tr>
+                <td><strong>Pertemuan <?= $pNo ?></strong><br><span style="font-size:7.6pt;color:#64748B;"><?= (int)($pt['jumlah_jp'] ?? 2) ?> JP (<?= (int)($pt['total_menit'] ?? 90) ?> mnt)</span></td>
+                <td><strong style="color:#1D3B5E;"><?= htmlspecialchars(!empty($pMNames) ? implode(', ', $pMNames) : '-', ENT_QUOTES, 'UTF-8') ?></strong></td>
+                <td><?= htmlspecialchars(!empty($pMtNames) ? implode(', ', $pMtNames) : '-', ENT_QUOTES, 'UTF-8') ?></td>
+                <td style="font-size:8pt;"><?= !empty($sxSummary) ? htmlspecialchars(implode(' → ', $sxSummary), ENT_QUOTES, 'UTF-8') : '-' ?></td>
+            </tr>
+            <?php endforeach; ?>
+        </tbody>
+    </table>
+
+    <?php foreach ($pertList as $pIdx => $pt):
+        $pNo   = (int)($pt['pertemuan_ke'] ?? ($pIdx + 1));
+        $pJp   = (int)($pt['jumlah_jp'] ?? 2);
+        $pPer  = (int)($pt['alokasi_per_jp'] ?? 45);
+        $pTot  = (int)($pt['total_menit'] ?? ($pJp * $pPer));
+        $pTgl  = ilmuna_ma_indo_date($pt['tanggal'] ?? null, true);
+        $pJam  = (!empty($pt['jam_mulai']) ? (' (' . $pt['jam_mulai'] . (!empty($pt['jam_selesai']) ? ' - ' . $pt['jam_selesai'] : '') . ' WIB)') : '');
+        $pMNames  = $pt['model_names'] ?? [];
+        $pMtNames = $pt['metode_names'] ?? [];
+        $pSx      = $pt['sintaks_list'] ?? [];
+    ?>
+    <div class="bab-meet-head">
+        <div class="bab-meet-head-top">
+            <div class="bab-meet-head-title">Pertemuan ke-<?= $pNo ?></div>
+            <div class="bab-meet-head-alok"><?= $pJp ?> JP &times; <?= $pPer ?> Menit (<?= $pTot ?> mnt)</div>
+        </div>
+        <?php if ($pTgl !== '-'): ?>
+        <div class="bab-meet-head-sub">Jadwal: <?= htmlspecialchars($pTgl . $pJam, ENT_QUOTES, 'UTF-8') ?></div>
+        <?php endif; ?>
+    </div>
+    <?php if (!empty($pMNames) || !empty($pMtNames) || !empty($pSx)): ?>
+    <div class="bab-pedag-box">
+        <div class="bab-pedag-row"><span class="bab-pedag-k">Model Pembelajaran:</span> <?= htmlspecialchars(!empty($pMNames) ? implode(', ', $pMNames) : '-', ENT_QUOTES, 'UTF-8') ?> &nbsp;|&nbsp; <span class="bab-pedag-k">Metode Pembelajaran:</span> <?= htmlspecialchars(!empty($pMtNames) ? implode(', ', $pMtNames) : '-', ENT_QUOTES, 'UTF-8') ?></div>
+        <?php if (!empty($pSx)): ?>
+        <div class="bab-pedag-row"><span class="bab-pedag-k"><?= htmlspecialchars((string)($pt['merged_pedagogy_title'] ?? 'Sintaks Terpadu'), ENT_QUOTES, 'UTF-8') ?>:</span></div>
+        <ol class="bab-sintaks-list">
+            <?php foreach ($pSx as $st): ?>
+                <li><strong><?= htmlspecialchars((string)($st['nama_fase'] ?? 'Tahap'), ENT_QUOTES, 'UTF-8') ?></strong><?php if (!empty($st['aktivitas_guru'])): ?>: <?= htmlspecialchars((string)$st['aktivitas_guru'], ENT_QUOTES, 'UTF-8') ?><?php endif; ?></li>
+            <?php endforeach; ?>
+        </ol>
+        <?php endif; ?>
+    </div>
+    <?php endif; ?>
+    <table class="grid">
+        <colgroup><col style="width:20%;"><col style="width:66%;"><col style="width:14%;"></colgroup>
+        <thead>
+            <tr>
+                <th>Tahap Kegiatan</th>
+                <th>Uraian Aktivitas Pembelajaran (Pertemuan <?= $pNo ?>)</th>
+                <th style="text-align:center;">Alokasi</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><span class="stage-chip stage-chip--buka">1. Pendahuluan</span></td>
+                <td class="text-justify"><?= htmlspecialchars(ilmuna_ma_val($pt, 'kegiatan_pendahuluan'), ENT_QUOTES, 'UTF-8') ?></td>
+                <td style="text-align:center;"><span class="pill pill--sky"><?= (int)($pt['durasi_pembukaan'] ?? 15) ?> Menit</span></td>
+            </tr>
+            <tr>
+                <td><span class="stage-chip stage-chip--inti">2. Kegiatan Inti</span></td>
+                <td class="text-justify"><?= htmlspecialchars(ilmuna_ma_val($pt, 'kegiatan_inti'), ENT_QUOTES, 'UTF-8') ?></td>
+                <td style="text-align:center;"><span class="pill pill--teal"><?= (int)($pt['durasi_inti'] ?? 60) ?> Menit</span></td>
+            </tr>
+            <tr>
+                <td><span class="stage-chip stage-chip--tutup">3. Penutup</span></td>
+                <td class="text-justify"><?= htmlspecialchars(ilmuna_ma_val($pt, 'kegiatan_penutup'), ENT_QUOTES, 'UTF-8') ?></td>
+                <td style="text-align:center;"><span class="pill pill--gold"><?= (int)($pt['durasi_penutup'] ?? 15) ?> Menit</span></td>
+            </tr>
+        </tbody>
+        <tfoot>
+            <tr>
+                <td colspan="2" style="text-align:right;">Subtotal Pertemuan ke-<?= $pNo ?> (<?= $pJp ?> JP &times; <?= $pPer ?> Menit)</td>
+                <td style="text-align:center;"><?= $pTot ?> Menit</td>
+            </tr>
+        </tfoot>
+    </table>
+    <?php endforeach; ?>
+    <div style="background:#F0FDFA;border:1.5px solid #0D7A87;border-radius:6px;padding:6px 10px;font-size:9pt;font-weight:800;color:#0F766E;text-align:right;margin-bottom:10px;">
+        Total Keseluruhan Modul: <?= count($pertList) ?> Pertemuan &bull; <?= $totalJpShow ?> JP (<?= $totalMntShow ?> Menit)
+    </div>
+    <?php else: ?>
     <?php if (!empty($sintaksList)): ?>
     <div class="bab-pedag-box">
         <div class="bab-pedag-row"><span class="bab-pedag-k">Model &amp; Metode:</span> <?= htmlspecialchars(!empty($modelNames) ? implode(', ', $modelNames) : '-', ENT_QUOTES, 'UTF-8') ?> &bull; <?= htmlspecialchars(!empty($metodeNames) ? implode(', ', $metodeNames) : '-', ENT_QUOTES, 'UTF-8') ?></div>
@@ -639,6 +807,7 @@ function ilmuna_render_modul_ajar_pdf_html(array $data) {
             </tr>
         </tfoot>
     </table>
+    <?php endif; ?>
 
     <div class="sec-head"><span class="sec-num">IV</span><span>Asesmen, Pengayaan &amp; Refleksi</span></div>
     <?php $ivNo = 'A'; ?>
@@ -716,10 +885,27 @@ function ilmuna_render_laporan_modul_pdf_html(array $data) {
         'sebagian'   => ['label' => 'Terlaksana Sebagian', 'bg' => '#FEF3C7', 'color' => '#B45309', 'score' => 50],
         'belum'      => ['label' => 'Belum Terlaksana', 'bg' => '#F1F5F9', 'color' => '#475569', 'score' => 0],
     ];
-    $stP = $statusMap[$modul['status_pembukaan'] ?? 'belum'] ?? $statusMap['belum'];
-    $stI = $statusMap[$modul['status_inti'] ?? 'belum'] ?? $statusMap['belum'];
-    $stN = $statusMap[$modul['status_penutup'] ?? 'belum'] ?? $statusMap['belum'];
-    $avgPct = (int)round(($stP['score'] + $stI['score'] + $stN['score']) / 3);
+    $pertList    = (!empty($modul['pertemuan_list']) && is_array($modul['pertemuan_list'])) ? $modul['pertemuan_list'] : [];
+    $isMultiPert = count($pertList) > 1;
+    $pertLabel   = !empty($modul['pertemuan_label']) ? (string)$modul['pertemuan_label'] : ('Pertemuan ke-' . (int)($modul['pertemuan_ke'] ?? 1));
+
+    if ($isMultiPert) {
+        $sumScore = 0;
+        $cntSlots = 0;
+        foreach ($pertList as $pt) {
+            $sB = $statusMap[strtolower((string)($pt['status_pembukaan'] ?? 'belum'))] ?? $statusMap['belum'];
+            $sI = $statusMap[strtolower((string)($pt['status_inti'] ?? 'belum'))] ?? $statusMap['belum'];
+            $sT = $statusMap[strtolower((string)($pt['status_penutup'] ?? 'belum'))] ?? $statusMap['belum'];
+            $sumScore += $sB['score'] + $sI['score'] + $sT['score'];
+            $cntSlots += 3;
+        }
+        $avgPct = $cntSlots > 0 ? (int)round($sumScore / $cntSlots) : 0;
+    } else {
+        $stP = $statusMap[strtolower((string)($modul['status_pembukaan'] ?? 'belum'))] ?? $statusMap['belum'];
+        $stI = $statusMap[strtolower((string)($modul['status_inti'] ?? 'belum'))] ?? $statusMap['belum'];
+        $stN = $statusMap[strtolower((string)($modul['status_penutup'] ?? 'belum'))] ?? $statusMap['belum'];
+        $avgPct = (int)round(($stP['score'] + $stI['score'] + $stN['score']) / 3);
+    }
     $lampiranHtml = ilmuna_ma_render_qr_attachments_html($modul['lampiran'] ?? []);
 
     ob_start();
@@ -755,6 +941,7 @@ function ilmuna_render_laporan_modul_pdf_html(array $data) {
         <div class="doc-meta-pills">
             <span class="doc-pill"><?= htmlspecialchars($modul['nama_mata_pelajaran'] ?? '-', ENT_QUOTES, 'UTF-8') ?></span>
             <span class="doc-pill">Kelas <?= htmlspecialchars($modul['nama_kelas'] ?? '-', ENT_QUOTES, 'UTF-8') ?> (<?= htmlspecialchars($modul['fase'] ?? 'Fase E', ENT_QUOTES, 'UTF-8') ?>)</span>
+            <span class="doc-pill"><?= htmlspecialchars($pertLabel, ENT_QUOTES, 'UTF-8') ?><?= $isMultiPert ? ' (' . count($pertList) . ' Pertemuan)' : '' ?></span>
             <span class="doc-pill doc-pill--gold">Capaian <?= $avgPct ?>%</span>
         </div>
     </div>
@@ -770,7 +957,10 @@ function ilmuna_render_laporan_modul_pdf_html(array $data) {
             <tr><td class="k">Mata Pelajaran</td><td class="c">:</td><td class="v"><?= htmlspecialchars($modul['nama_mata_pelajaran'] ?? '-', ENT_QUOTES, 'UTF-8') ?></td></tr>
             <tr><td class="k">Kelas / Fase</td><td class="c">:</td><td class="v"><span class="pill pill--navy"><?= htmlspecialchars($modul['nama_kelas'] ?? '-', ENT_QUOTES, 'UTF-8') ?></span> <span class="pill pill--teal"><?= htmlspecialchars($modul['fase'] ?? 'Fase E', ENT_QUOTES, 'UTF-8') ?></span></td></tr>
             <tr><td class="k">Tahun Pelajaran / Semester</td><td class="c">:</td><td class="v"><?= htmlspecialchars($modul['tahun_pelajaran'] ?? '2026/2027', ENT_QUOTES, 'UTF-8') ?> &bull; Semester <?= htmlspecialchars($modul['semester'] ?? 'Ganjil', ENT_QUOTES, 'UTF-8') ?></td></tr>
+            <tr><td class="k">Rangkaian Pertemuan</td><td class="c">:</td><td class="v"><?= htmlspecialchars($pertLabel, ENT_QUOTES, 'UTF-8') ?><?= $isMultiPert ? ' (' . count($pertList) . ' Pertemuan)' : '' ?></td></tr>
+            <?php if (!$isMultiPert): ?>
             <tr><td class="k">Tanggal Pelaksanaan</td><td class="c">:</td><td class="v"><?= ilmuna_ma_indo_date($modul['tanggal'] ?? null, true) ?></td></tr>
+            <?php endif; ?>
             <tr><td class="k">Nama Modul Ajar</td><td class="c">:</td><td class="v"><strong style="color:#1D3B5E;"><?= htmlspecialchars($modul['judul_modul'] ?? '-', ENT_QUOTES, 'UTF-8') ?></strong></td></tr>
             <tr><td class="k">Status Pertemuan</td><td class="c">:</td><td class="v"><span class="pill <?= (($modul['meeting_status'] ?? '') === 'final') ? 'pill--gold' : 'pill--teal' ?>"><?= (($modul['meeting_status'] ?? '') === 'final') ? 'FINAL (TERKUNCI)' : 'BERJALAN' ?></span></td></tr>
             <tr><td class="k">Capaian Keterlaksanaan</td><td class="c">:</td><td class="v"><span class="pill pill--green"><?= $avgPct ?>%</span></td></tr>
@@ -778,6 +968,54 @@ function ilmuna_render_laporan_modul_pdf_html(array $data) {
     </div>
 
     <div class="sec-head"><span class="sec-num">II</span><span>Rincian Keterlaksanaan Tahapan Kegiatan</span></div>
+    <?php if ($isMultiPert): ?>
+        <?php foreach ($pertList as $pIdx => $pt):
+            $pNo = (int)($pt['pertemuan_ke'] ?? ($pIdx + 1));
+            $pTgl = ilmuna_ma_indo_date($pt['tanggal'] ?? null, true);
+            $sB = $statusMap[strtolower((string)($pt['status_pembukaan'] ?? 'belum'))] ?? $statusMap['belum'];
+            $sI = $statusMap[strtolower((string)($pt['status_inti'] ?? 'belum'))] ?? $statusMap['belum'];
+            $sT = $statusMap[strtolower((string)($pt['status_penutup'] ?? 'belum'))] ?? $statusMap['belum'];
+            $pPct = (int)round(($sB['score'] + $sI['score'] + $sT['score']) / 3);
+        ?>
+        <div class="bab-meet-head">
+            <div class="bab-meet-head-top">
+                <div class="bab-meet-head-title">Pertemuan ke-<?= $pNo ?><?= $pTgl !== '-' ? ' &bull; ' . htmlspecialchars($pTgl, ENT_QUOTES, 'UTF-8') : '' ?></div>
+                <div class="bab-meet-head-alok">Capaian <?= $pPct ?>%</div>
+            </div>
+        </div>
+        <table class="grid">
+            <colgroup><col style="width:22%;"><col style="width:12%;"><col style="width:21%;"><col style="width:45%;"></colgroup>
+            <thead>
+                <tr>
+                    <th>Tahapan Kegiatan</th>
+                    <th style="text-align:center;">Durasi</th>
+                    <th style="text-align:center;">Status</th>
+                    <th>Catatan Evaluasi / Kendala Guru</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td><span class="stage-chip stage-chip--buka">1. Pembukaan</span></td>
+                    <td style="text-align:center;"><span class="pill pill--sky"><?= (int)($pt['durasi_pembukaan'] ?? 15) ?> Mnt</span></td>
+                    <td style="text-align:center;"><span class="badge" style="background:<?= $sB['bg'] ?>;color:<?= $sB['color'] ?>;"><?= $sB['label'] ?></span></td>
+                    <td class="text-justify"><?= htmlspecialchars(ilmuna_ma_val($pt, 'catatan_pembukaan'), ENT_QUOTES, 'UTF-8') ?></td>
+                </tr>
+                <tr>
+                    <td><span class="stage-chip stage-chip--inti">2. Kegiatan Inti</span></td>
+                    <td style="text-align:center;"><span class="pill pill--teal"><?= (int)($pt['durasi_inti'] ?? 60) ?> Mnt</span></td>
+                    <td style="text-align:center;"><span class="badge" style="background:<?= $sI['bg'] ?>;color:<?= $sI['color'] ?>;"><?= $sI['label'] ?></span></td>
+                    <td class="text-justify"><?= htmlspecialchars(ilmuna_ma_val($pt, 'catatan_inti'), ENT_QUOTES, 'UTF-8') ?></td>
+                </tr>
+                <tr>
+                    <td><span class="stage-chip stage-chip--tutup">3. Penutup</span></td>
+                    <td style="text-align:center;"><span class="pill pill--gold"><?= (int)($pt['durasi_penutup'] ?? 15) ?> Mnt</span></td>
+                    <td style="text-align:center;"><span class="badge" style="background:<?= $sT['bg'] ?>;color:<?= $sT['color'] ?>;"><?= $sT['label'] ?></span></td>
+                    <td class="text-justify"><?= htmlspecialchars(ilmuna_ma_val($pt, 'catatan_penutup'), ENT_QUOTES, 'UTF-8') ?></td>
+                </tr>
+            </tbody>
+        </table>
+        <?php endforeach; ?>
+    <?php else: ?>
     <table class="grid">
         <colgroup>
             <col style="width:22%;">
@@ -814,6 +1052,7 @@ function ilmuna_render_laporan_modul_pdf_html(array $data) {
             </tr>
         </tbody>
     </table>
+    <?php endif; ?>
 
     <div class="sec-head"><span class="sec-num">III</span><span>Refleksi Pembelajaran</span></div>
     <div class="sub-sec sub-sec--sky"><div class="sub-title"><span class="sub-let">A</span><span>Refleksi Guru</span></div><div class="sub-body"><?= htmlspecialchars(ilmuna_ma_val($modul, 'refleksi_guru'), ENT_QUOTES, 'UTF-8') ?></div></div>

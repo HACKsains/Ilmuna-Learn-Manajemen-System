@@ -224,7 +224,63 @@
         };
     }
 
-    function computeAutoModulTitle(pertemuanKe, cpIds, cpCatalog, tpIds, tpCatalog, tpCustom) {
+    function formatPertemuanLabelJS(nums) {
+        const clean = [];
+        (nums || []).forEach(function (n) {
+            const v = parseInt(n, 10);
+            if (v > 0 && clean.indexOf(v) === -1) clean.push(v);
+        });
+        clean.sort(function (a, b) { return a - b; });
+        if (!clean.length) return 'Pertemuan ke-1';
+        if (clean.length === 1) return 'Pertemuan ke-' + clean[0];
+        let isContig = true;
+        for (let i = 1; i < clean.length; i++) {
+            if (clean[i] !== clean[i - 1] + 1) { isContig = false; break; }
+        }
+        if (isContig) return 'Pertemuan ' + clean[0] + '–' + clean[clean.length - 1];
+        return 'Pertemuan ' + clean.join(', ');
+    }
+
+    function createEmptyPertemuanObj(pertKe, defaults) {
+        const d = defaults || {};
+        const perJp = Math.max(10, parseInt(d.alokasi_per_jp, 10) || 45);
+        const jmlJp = Math.max(1, parseInt(d.jumlah_jp, 10) || 2);
+        const total = perJp * jmlJp;
+        const b = Math.round(total * 0.15);
+        const i = Math.round(total * 0.70);
+        const t = Math.max(5, total - b - i);
+        return {
+            id: 0,
+            pertemuan_ke: Math.max(1, parseInt(pertKe, 10) || 1),
+            id_jadwal_pelajaran: 0,
+            id_prosem_detail: 0,
+            tanggal: d.tanggal || '',
+            jam_mulai: d.jam_mulai || '07:30',
+            jam_selesai: d.jam_selesai || '09:00',
+            alokasi_per_jp: perJp,
+            jumlah_jp: jmlJp,
+            durasi_pembukaan: b,
+            durasi_inti: i,
+            durasi_penutup: t,
+            tp_ids: [],
+            tp_custom: '',
+            atp_custom: '',
+            itp_custom: '',
+            model_ids: Array.isArray(d.model_ids) ? d.model_ids.slice() : [],
+            metode_ids: Array.isArray(d.metode_ids) ? d.metode_ids.slice() : [],
+            kegiatan_pendahuluan: '',
+            kegiatan_inti: '',
+            kegiatan_penutup: '',
+            status_pembukaan: 'belum',
+            status_inti: 'belum',
+            status_penutup: 'belum',
+            catatan_pembukaan: '',
+            catatan_inti: '',
+            catatan_penutup: ''
+        };
+    }
+
+    function computeAutoModulTitle(pertemuanKe, cpIds, cpCatalog, tpIds, tpCatalog, tpCustom, pertemuanNumbers) {
         const pert = Math.max(1, parseInt(pertemuanKe, 10) || 1);
         const cpLabels = [];
         (cpIds || []).forEach(function (cid) {
@@ -239,11 +295,15 @@
         });
 
         const tpLabels = [];
+        const tpCodes = [];
+        const tpBabs = [];
         (tpIds || []).forEach(function (tid) {
             const t = (tpCatalog || []).find(function (x) { return Number(x.id) === Number(tid); });
             if (!t) return;
             const kode = (t.kode_tp || '').trim();
-            const materi = (t.materi_pokok || '').trim();
+            const materi = (t.bab_nama || t.materi_pokok || '').trim();
+            if (kode && tpCodes.indexOf(kode) === -1) tpCodes.push(kode);
+            if (materi && tpBabs.indexOf(materi) === -1) tpBabs.push(materi);
             let lbl = '';
             if (kode && materi) lbl = 'TP ' + kode + ' (' + materi + ')';
             else if (materi) lbl = materi;
@@ -255,14 +315,27 @@
             if (lbl && tpLabels.indexOf(lbl) === -1) tpLabels.push(lbl);
         });
 
-        if (!tpLabels.length && tpCustom && String(tpCustom).trim()) {
+        let tpSummary = '';
+        if (tpCodes.length > 1) {
+            const shownCodes = tpCodes.slice(0, 4).join(', ') + (tpCodes.length > 4 ? ' +' + (tpCodes.length - 4) : '');
+            tpSummary = 'TP ' + shownCodes + (tpBabs.length ? ' (' + tpBabs[0] + ')' : '');
+        } else if (tpLabels.length) {
+            tpSummary = tpLabels.join(', ');
+        } else if (tpCustom && String(tpCustom).trim()) {
             const line = String(tpCustom).trim().split(/\r?\n/)[0].replace(/\s+/g, ' ').trim();
-            if (line) tpLabels.push(line.length > 60 ? (line.slice(0, 57) + '...') : line);
+            if (line) tpSummary = line.length > 60 ? (line.slice(0, 57) + '...') : line;
         }
 
-        const parts = ['Modul Pertemuan ' + pert];
+        let pertLabel = 'Modul Pertemuan ' + pert;
+        if (Array.isArray(pertemuanNumbers) && pertemuanNumbers.length > 1) {
+            pertLabel = 'Modul ' + formatPertemuanLabelJS(pertemuanNumbers);
+        } else if (Array.isArray(pertemuanNumbers) && pertemuanNumbers.length === 1) {
+            pertLabel = 'Modul Pertemuan ' + Math.max(1, parseInt(pertemuanNumbers[0], 10) || pert);
+        }
+
+        const parts = [pertLabel];
         if (cpLabels.length) parts.push(cpLabels.join(', '));
-        if (tpLabels.length) parts.push(tpLabels.join(', '));
+        if (tpSummary) parts.push(tpSummary);
         let title = parts.join(' - ');
         if (title.length > 245) title = title.slice(0, 242) + '...';
         return title;
@@ -346,7 +419,7 @@
             tpCpOptions: [],
             tpBabList: [],
 
-            // Wizard state (Single CP -> Single TP -> Slot Pertemuan PROTA/PROSEM/Kaldik/Jadwal)
+            // Wizard state (1 Modul Ajar bisa >1 Pertemuan, tiap pertemuan Multi-TP Checklist)
             wizStep: 1,
             wizKmpId: 0,
             wizCpList: [],
@@ -354,9 +427,17 @@
             wizSlots: [],
             wizSelectedCpId: 0,
             wizSelectedTpId: 0,
+            wizSelectedTpIds: [],
             wizSelectedModelIds: [],
             wizSelectedMetodeIds: [],
+            wizPertemuanList: [],
+            wizActivePertIdx: 0,
+            wizNextPertDefault: 1,
             quickReturnToWizard: false,
+
+            // Detail editor multi-pertemuan state
+            detPertemuanList: [],
+            detActivePertIdx: 0,
 
             popupTargetId: null,
             popupReadOnly: false
@@ -383,8 +464,11 @@
                 await this.openKmpMeetings(createKmpId);
                 await this.openCreateWizard(createKmpId);
                 if (createPert > 0) {
-                    const pEl = document.getElementById('wizPertemuan');
-                    if (pEl) pEl.value = String(createPert);
+                    const pEl = document.getElementById('wizPertemuanKe');
+                    if (pEl) {
+                        pEl.value = String(createPert);
+                        this.onWizPertemuanKeInput();
+                    }
                 }
                 return;
             }
@@ -767,11 +851,15 @@
                 const info = d.kmp_info;
                 document.getElementById('meetHeadTitle').innerHTML =
                     esc(info.nama_mata_pelajaran) + ' <span class="ma-tag ma-tag--teal">' + esc(info.nama_kelas) + '</span> <span class="ma-tag ma-tag--navy">' + esc(info.fase) + '</span>';
+                let totalPertKmp = 0;
+                (d.modul_list || []).forEach(function (it) {
+                    totalPertKmp += Math.max(1, Number(it.jumlah_pertemuan || (Array.isArray(it.pertemuan_list) ? it.pertemuan_list.length : 1)));
+                });
                 document.getElementById('meetHeadMeta').innerHTML =
                     '<span><iconify-icon icon="solar:user-speak-bold"></iconify-icon> ' + esc(info.nama_guru) + '</span>' +
                     '<span><iconify-icon icon="solar:diploma-verified-bold"></iconify-icon> ' + d.cp_count + ' CP</span>' +
                     (CFG.canManageTp ? '<span><iconify-icon icon="solar:target-bold"></iconify-icon> ' + d.tp_count + ' TP</span>' : '') +
-                    '<span><iconify-icon icon="solar:book-bookmark-bold"></iconify-icon> ' + d.modul_list.length + ' Pertemuan</span>';
+                    '<span><iconify-icon icon="solar:book-bookmark-bold"></iconify-icon> ' + d.modul_list.length + ' Modul (' + totalPertKmp + ' Pertemuan)</span>';
 
                 const sibSel = document.getElementById('meetSiblingSwitch');
                 if (sibSel) {
@@ -881,35 +969,41 @@
 
                 let totalJpBab = 0;
                 let totalMntBab = 0;
+                let totalPertBab = 0;
                 grp.items.forEach(function (it) {
-                    totalJpBab += Number(it.jumlah_jp || 2);
-                    totalMntBab += Number(it.total_menit || 90);
+                    totalJpBab += Number(it.total_jp_all || it.jumlah_jp || 2);
+                    totalMntBab += Number(it.total_menit_all || it.total_menit || 90);
+                    totalPertBab += Math.max(1, Number(it.jumlah_pertemuan || (Array.isArray(it.pertemuan_list) ? it.pertemuan_list.length : 1)));
                 });
 
-                // Ringkasan otomatis per pertemuan: Model, Metode, Sintaks
+                // Ringkasan otomatis per pertemuan (expand multi-pertemuan dalam 1 modul): Model, Metode, Sintaks, TP
                 let summaryHtml = '<div class="ma-bab-summary-list">';
                 grp.items.forEach(function (m) {
-                    const modelsArr = Array.isArray(m.model_names) && m.model_names.length
-                        ? m.model_names
-                        : (m.primary_model_name ? [m.primary_model_name] : []);
-                    const metodesArr = Array.isArray(m.metode_names) && m.metode_names.length
-                        ? m.metode_names
-                        : (m.primary_metode_name ? [m.primary_metode_name] : []);
-                    const sintaksArr = Array.isArray(m.sintaks_list) ? m.sintaks_list : [];
-                    const sintaksStr = sintaksArr.length
-                        ? sintaksArr.map(function (st) { return (st.tahap_ke ? st.tahap_ke + '. ' : '') + st.nama_fase; }).join(' → ')
-                        : 'Mengikuti skenario kegiatan pertemuan';
+                    const subPerts = (Array.isArray(m.pertemuan_list) && m.pertemuan_list.length) ? m.pertemuan_list : [m];
+                    subPerts.forEach(function (sp) {
+                        const modelsArr = Array.isArray(sp.model_names) && sp.model_names.length
+                            ? sp.model_names
+                            : (Array.isArray(m.model_names) && m.model_names.length ? m.model_names : (m.primary_model_name ? [m.primary_model_name] : []));
+                        const metodesArr = Array.isArray(sp.metode_names) && sp.metode_names.length
+                            ? sp.metode_names
+                            : (Array.isArray(m.metode_names) && m.metode_names.length ? m.metode_names : (m.primary_metode_name ? [m.primary_metode_name] : []));
+                        const sintaksArr = Array.isArray(sp.sintaks_list) && sp.sintaks_list.length ? sp.sintaks_list : (Array.isArray(m.sintaks_list) ? m.sintaks_list : []);
+                        const sintaksStr = sintaksArr.length
+                            ? sintaksArr.map(function (st) { return (st.tahap_ke ? st.tahap_ke + '. ' : '') + st.nama_fase; }).join(' → ')
+                            : 'Mengikuti skenario kegiatan pertemuan';
+                        const tpCntSp = Array.isArray(sp.tp_ids) ? sp.tp_ids.length : (Array.isArray(m.tp_ids) ? m.tp_ids.length : 0);
 
-                    summaryHtml += '<div class="ma-bab-summary-row" onclick="MA.openModulDetail(' + m.id + ')">' +
-                        '<span class="ma-bab-summary-pert">Pertemuan ' + esc(m.pertemuan_ke) + '</span>' +
-                        '<div class="ma-bab-summary-info">' +
-                        '<div class="ma-bab-summary-ped">' +
-                        '<span class="ma-bab-ped-pill ma-bab-ped-pill--model"><iconify-icon icon="solar:layers-minimalistic-bold"></iconify-icon> <strong>Model:</strong> ' + esc(modelsArr.length ? modelsArr.join(', ') : '-') + '</span>' +
-                        '<span class="ma-bab-ped-pill ma-bab-ped-pill--metode"><iconify-icon icon="solar:check-circle-bold"></iconify-icon> <strong>Metode:</strong> ' + esc(metodesArr.length ? metodesArr.join(', ') : '-') + '</span>' +
-                        '</div>' +
-                        '<div class="ma-bab-summary-sintaks"><iconify-icon icon="solar:routing-2-bold"></iconify-icon> <span><strong>Sintaks:</strong> ' + esc(sintaksStr) + '</span></div>' +
-                        '</div>' +
-                        '</div>';
+                        summaryHtml += '<div class="ma-bab-summary-row" onclick="MA.openModulDetail(' + m.id + ')">' +
+                            '<span class="ma-bab-summary-pert">Pertemuan ' + esc(sp.pertemuan_ke || m.pertemuan_ke) + (tpCntSp > 1 ? ' • ' + tpCntSp + ' TP' : '') + '</span>' +
+                            '<div class="ma-bab-summary-info">' +
+                            '<div class="ma-bab-summary-ped">' +
+                            '<span class="ma-bab-ped-pill ma-bab-ped-pill--model"><iconify-icon icon="solar:layers-minimalistic-bold"></iconify-icon> <strong>Model:</strong> ' + esc(modelsArr.length ? modelsArr.join(', ') : '-') + '</span>' +
+                            '<span class="ma-bab-ped-pill ma-bab-ped-pill--metode"><iconify-icon icon="solar:check-circle-bold"></iconify-icon> <strong>Metode:</strong> ' + esc(metodesArr.length ? metodesArr.join(', ') : '-') + '</span>' +
+                            '</div>' +
+                            '<div class="ma-bab-summary-sintaks"><iconify-icon icon="solar:routing-2-bold"></iconify-icon> <span><strong>Sintaks:</strong> ' + esc(sintaksStr) + '</span></div>' +
+                            '</div>' +
+                            '</div>';
+                    });
                 });
                 summaryHtml += '</div>';
 
@@ -922,7 +1016,7 @@
                     '<div class="ma-bab-group__eyebrow">MODUL AJAR PER BAB &bull; BAB ' + (bIdx + 1) + '</div>' +
                     '<h3 class="ma-bab-group__title">' + esc(grp.label) + '</h3>' +
                     '<div class="ma-bab-group__meta">' +
-                    '<span class="ma-tag ma-tag--navy"><iconify-icon icon="solar:calendar-mark-bold"></iconify-icon> ' + grp.items.length + ' Pertemuan</span>' +
+                    '<span class="ma-tag ma-tag--navy"><iconify-icon icon="solar:calendar-mark-bold"></iconify-icon> ' + totalPertBab + ' Pertemuan</span>' +
                     '<span class="ma-tag ma-tag--teal"><iconify-icon icon="solar:clock-circle-bold"></iconify-icon> ' + totalJpBab + ' JP (' + totalMntBab + ' Menit)</span>' +
                     '</div>' +
                     '</div>' +
@@ -970,7 +1064,7 @@
                         }
                     }
                     if (CFG.canManageModul) {
-                        rightActions += '<button type="button" class="ilmuna-btn-icon" title="Duplikasi Pertemuan" onclick="MA.duplicateModul(' + m.id + ')"><iconify-icon icon="solar:copy-bold"></iconify-icon></button>';
+                        rightActions += '<button type="button" class="ilmuna-btn-icon" title="Duplikasi Modul" onclick="MA.duplicateModul(' + m.id + ')"><iconify-icon icon="solar:copy-bold"></iconify-icon></button>';
                         if (isDraft) {
                             rightActions += '<button type="button" class="ilmuna-btn-icon ilmuna-btn-icon--del" title="Hapus Modul Ajar" onclick="MA.deleteModul(' + m.id + ')"><iconify-icon icon="solar:trash-bin-trash-bold"></iconify-icon></button>';
                         }
@@ -978,19 +1072,26 @@
 
                     const mModels = (Array.isArray(m.model_names) && m.model_names.length) ? m.model_names.join(', ') : (m.primary_model_name || '');
                     const mMetodes = (Array.isArray(m.metode_names) && m.metode_names.length) ? m.metode_names.join(', ') : (m.primary_metode_name || '');
+                    const pertLabel = m.pertemuan_label || ('Pertemuan ke-' + m.pertemuan_ke);
+                    const jmlPert = Math.max(1, Number(m.jumlah_pertemuan || (Array.isArray(m.pertemuan_list) ? m.pertemuan_list.length : 1)));
+                    const jpShow = Number(m.total_jp_all || m.jumlah_jp || 2);
+                    const mntShow = Number(m.total_menit_all || m.total_menit || 90);
+                    const tpCnt = Array.isArray(m.tp_ids) ? m.tp_ids.length : 0;
 
                     html += '<div class="ma-meeting-card">' +
                         '<div class="ma-meeting-card__top">' +
-                        '<span class="ma-pertemuan-badge"><iconify-icon icon="solar:calendar-mark-bold"></iconify-icon> Pertemuan ke-' + m.pertemuan_ke + '</span>' +
+                        '<span class="ma-pertemuan-badge"><iconify-icon icon="solar:calendar-mark-bold"></iconify-icon> ' + esc(pertLabel) + '</span>' +
                         stBadge +
                         '</div>' +
                         '<h3 class="ma-meeting-title" onclick="MA.openModulDetail(' + m.id + ')">' + esc(m.judul_modul) + '</h3>' +
                         '<div class="ma-meeting-meta-row">' +
                         '<span class="ma-meeting-meta-item"><iconify-icon icon="solar:calendar-bold"></iconify-icon> ' + formatDateIndo(m.tanggal) + (m.jam_mulai ? ' (' + esc(m.jam_mulai) + '-' + esc(m.jam_selesai || '') + ')' : '') + '</span>' +
-                        '<span class="ma-meeting-meta-item"><iconify-icon icon="solar:clock-circle-bold"></iconify-icon> ' + m.jumlah_jp + ' JP (' + m.total_menit + ' mnt)</span>' +
+                        '<span class="ma-meeting-meta-item"><iconify-icon icon="solar:clock-circle-bold"></iconify-icon> ' + jpShow + ' JP (' + mntShow + ' mnt)</span>' +
                         '<span class="ma-meeting-meta-item"><iconify-icon icon="solar:bookmark-bold"></iconify-icon> ' + esc(m.tahun_pelajaran) + ' &bull; ' + esc(m.semester) + '</span>' +
                         '</div>' +
                         '<div class="ma-meeting-tags">' +
+                        (jmlPert > 1 ? '<span class="ma-tag ma-tag--teal"><iconify-icon icon="solar:layers-minimalistic-bold"></iconify-icon> ' + jmlPert + ' Pertemuan</span>' : '') +
+                        (tpCnt > 0 ? '<span class="ma-tag"><iconify-icon icon="solar:target-bold"></iconify-icon> ' + tpCnt + ' TP</span>' : '') +
                         (mModels ? '<span class="ma-tag ma-tag--navy">' + esc(mModels) + '</span>' : '') +
                         (mMetodes ? '<span class="ma-tag ma-tag--teal">' + esc(mMetodes) + '</span>' : '') +
                         (m.lampiran && m.lampiran.length ? '<span class="ma-tag"><iconify-icon icon="solar:qr-code-bold"></iconify-icon> ' + m.lampiran.length + ' Lampiran QR</span>' : '') +
@@ -1451,9 +1552,13 @@
 
                 let html = '<div class="ma-meeting-grid">';
                 list.forEach(function (m) {
+                    const pLbl = m.pertemuan_label || ('Pertemuan ke-' + m.pertemuan_ke);
+                    const jmlPert = Math.max(1, Number(m.jumlah_pertemuan || (Array.isArray(m.pertemuan_list) ? m.pertemuan_list.length : 1)));
+                    const jpShow = Number(m.total_jp_all || m.jumlah_jp || 2);
+                    const mntShow = Number(m.total_menit_all || m.total_menit || 90);
                     html += '<div class="ma-meeting-card">' +
                         '<div class="ma-meeting-card__top">' +
-                        '<span class="ma-pertemuan-badge"><iconify-icon icon="solar:calendar-mark-bold"></iconify-icon> Pertemuan ke-' + m.pertemuan_ke + '</span>' +
+                        '<span class="ma-pertemuan-badge"><iconify-icon icon="solar:calendar-mark-bold"></iconify-icon> ' + esc(pLbl) + (jmlPert > 1 ? ' (' + jmlPert + ' Pert)' : '') + '</span>' +
                         '<span class="ma-status-pill ma-status-pill--archived"><iconify-icon icon="solar:archive-bold"></iconify-icon> Diarsipkan</span>' +
                         '</div>' +
                         '<h3 class="ma-meeting-title" onclick="MA.openArsipDetail(' + m.id + ')">' + esc(m.judul_modul) + '</h3>' +
@@ -1464,7 +1569,7 @@
                         '</div>' +
                         '<div class="ma-meeting-meta-row">' +
                         '<span class="ma-meeting-meta-item"><iconify-icon icon="solar:calendar-bold"></iconify-icon> ' + formatDateIndo(m.tanggal) + '</span>' +
-                        '<span class="ma-meeting-meta-item"><iconify-icon icon="solar:clock-circle-bold"></iconify-icon> ' + m.jumlah_jp + ' JP (' + m.total_menit + ' mnt)</span>' +
+                        '<span class="ma-meeting-meta-item"><iconify-icon icon="solar:clock-circle-bold"></iconify-icon> ' + jpShow + ' JP (' + mntShow + ' mnt)</span>' +
                         '<span class="ma-meeting-meta-item"><iconify-icon icon="solar:bookmark-bold"></iconify-icon> ' + esc(m.tahun_pelajaran) + ' &bull; ' + esc(m.semester) + '</span>' +
                         '</div>' +
                         '<div class="ma-meeting-card__foot">' +
@@ -1526,6 +1631,81 @@
         /* ======================================================================
          * SUB-VIEW C: DETAIL & EDITOR MODUL AJAR (ADMIN READ-ONLY + UNLOCK + PDF | GURU FULL)
          * ====================================================================== */
+        cloneModulPertemuanList(m) {
+            const rawList = (m && Array.isArray(m.pertemuan_list) && m.pertemuan_list.length)
+                ? m.pertemuan_list
+                : [m || {}];
+            return rawList.map(function (p, idx) {
+                const perJp = Math.max(10, parseInt(p.alokasi_per_jp || (m && m.alokasi_per_jp) || 45, 10) || 45);
+                const jmlJp = Math.max(1, parseInt(p.jumlah_jp || (m && m.jumlah_jp) || 2, 10) || 2);
+                return {
+                    id: Number(p.id || 0),
+                    pertemuan_ke: Math.max(1, parseInt(p.pertemuan_ke || (idx + 1), 10) || (idx + 1)),
+                    id_jadwal_pelajaran: Number(p.id_jadwal_pelajaran || 0),
+                    id_prosem_detail: Number(p.id_prosem_detail || 0),
+                    tanggal: p.tanggal || '',
+                    jam_mulai: p.jam_mulai || '07:30',
+                    jam_selesai: p.jam_selesai || '09:00',
+                    alokasi_per_jp: perJp,
+                    jumlah_jp: jmlJp,
+                    durasi_pembukaan: parseInt(p.durasi_pembukaan, 10) || 0,
+                    durasi_inti: parseInt(p.durasi_inti, 10) || 0,
+                    durasi_penutup: parseInt(p.durasi_penutup, 10) || 0,
+                    tp_ids: Array.isArray(p.tp_ids) ? p.tp_ids.map(Number).filter(Boolean) : [],
+                    tp_custom: p.tp_custom || '',
+                    atp_custom: p.atp_custom || '',
+                    itp_custom: p.itp_custom || '',
+                    model_ids: Array.isArray(p.model_ids) ? p.model_ids.map(Number).filter(Boolean) : [],
+                    metode_ids: Array.isArray(p.metode_ids) ? p.metode_ids.map(Number).filter(Boolean) : [],
+                    kegiatan_pendahuluan: p.kegiatan_pendahuluan || '',
+                    kegiatan_inti: p.kegiatan_inti || '',
+                    kegiatan_penutup: p.kegiatan_penutup || '',
+                    status_pembukaan: p.status_pembukaan || 'belum',
+                    status_inti: p.status_inti || 'belum',
+                    status_penutup: p.status_penutup || 'belum',
+                    catatan_pembukaan: p.catatan_pembukaan || '',
+                    catatan_inti: p.catatan_inti || '',
+                    catatan_penutup: p.catatan_penutup || ''
+                };
+            });
+        },
+
+        getActiveDetPert() {
+            if (!Array.isArray(this.state.detPertemuanList) || !this.state.detPertemuanList.length) {
+                const m = this.state.activeDetail && this.state.activeDetail.modul;
+                this.state.detPertemuanList = this.cloneModulPertemuanList(m);
+                this.state.detActivePertIdx = 0;
+            }
+            if (this.state.detActivePertIdx < 0 || this.state.detActivePertIdx >= this.state.detPertemuanList.length) {
+                this.state.detActivePertIdx = 0;
+            }
+            return this.state.detPertemuanList[this.state.detActivePertIdx];
+        },
+
+        syncDomToActiveDetPert() {
+            const p = this.getActiveDetPert();
+            if (!p) return;
+            const elVal = function (id, fb) {
+                const el = document.getElementById(id);
+                return el ? el.value : fb;
+            };
+            if (document.getElementById('detPertemuan')) p.pertemuan_ke = Math.max(1, parseInt(elVal('detPertemuan', String(p.pertemuan_ke)), 10) || 1);
+            if (document.getElementById('detTanggal')) p.tanggal = String(elVal('detTanggal', '') || '').trim();
+            if (document.getElementById('detJamMulai')) p.jam_mulai = String(elVal('detJamMulai', '07:30') || '').trim();
+            if (document.getElementById('detJamSelesai')) p.jam_selesai = String(elVal('detJamSelesai', '09:00') || '').trim();
+            if (document.getElementById('detPerJp')) p.alokasi_per_jp = Math.max(10, parseInt(elVal('detPerJp', '45'), 10) || 45);
+            if (document.getElementById('detJmlJp')) p.jumlah_jp = Math.max(1, parseInt(elVal('detJmlJp', '2'), 10) || 2);
+            if (document.getElementById('detDurBuka')) p.durasi_pembukaan = Math.max(0, parseInt(elVal('detDurBuka', '14'), 10) || 0);
+            if (document.getElementById('detDurInti')) p.durasi_inti = Math.max(0, parseInt(elVal('detDurInti', '63'), 10) || 0);
+            if (document.getElementById('detDurTutup')) p.durasi_penutup = Math.max(0, parseInt(elVal('detDurTutup', '13'), 10) || 0);
+            if (document.getElementById('detTpCustom')) p.tp_custom = String(elVal('detTpCustom', '') || '').trim();
+            if (document.getElementById('detAtpCustom')) p.atp_custom = String(elVal('detAtpCustom', '') || '').trim();
+            if (document.getElementById('detItpCustom')) p.itp_custom = String(elVal('detItpCustom', '') || '').trim();
+            if (document.getElementById('detKegBuka')) p.kegiatan_pendahuluan = String(elVal('detKegBuka', '') || '').trim();
+            if (document.getElementById('detKegInti')) p.kegiatan_inti = String(elVal('detKegInti', '') || '').trim();
+            if (document.getElementById('detKegTutup')) p.kegiatan_penutup = String(elVal('detKegTutup', '') || '').trim();
+        },
+
         async openModulDetail(id, startEdit, preserveScroll) {
             const keepScroll = !!preserveScroll && this.state.activeSubView === 'detail';
             const prevY = keepScroll ? window.scrollY : 0;
@@ -1539,6 +1719,8 @@
                 const res = await apiGet('get_modul_detail', { id: id });
                 this.state.activeDetail = res.data;
                 this.state.activeKmpId = Number(res.data.modul.id_kelas_mata_pelajaran);
+                this.state.detPertemuanList = this.cloneModulPertemuanList(res.data.modul);
+                this.state.detActivePertIdx = 0;
                 if (!CFG.canManageModul || res.data.modul.status !== 'Draft' || res.data.modul.meeting_status === 'final') {
                     this.state.detailEditMode = false;
                 }
@@ -1588,6 +1770,360 @@
             }
         },
 
+        renderDetPertemuanTabs() {
+            const list = this.state.detPertemuanList || [];
+            const activeIdx = this.state.detActivePertIdx || 0;
+            let totalJp = 0;
+            list.forEach(function (it) { totalJp += Math.max(1, parseInt(it.jumlah_jp, 10) || 2); });
+            const pill = document.getElementById('detPertSummaryPill');
+            if (pill) pill.textContent = list.length + ' Pertemuan • Total ' + totalJp + ' JP';
+
+            const cont = document.getElementById('detPertemuanTabs');
+            if (!cont) return;
+            cont.innerHTML = list.map(function (it, idx) {
+                const isAct = idx === activeIdx;
+                const tpCnt = Array.isArray(it.tp_ids) ? it.tp_ids.length : 0;
+                const delBtn = list.length > 1
+                    ? '<span class="ma-pert-tab__del" role="button" tabindex="0" title="Hapus Pertemuan" onclick="MA.removeDetPertemuan(' + idx + ', event)">&times;</span>'
+                    : '';
+                return '<button type="button" class="ma-pert-tab' + (isAct ? ' is-active' : '') + '" onclick="MA.switchDetPertemuan(' + idx + ')">' +
+                    '<span>Pertemuan ' + esc(it.pertemuan_ke || (idx + 1)) + '</span>' +
+                    '<span class="ma-pert-tab__badge' + (tpCnt === 0 ? ' is-warn' : '') + '">' + tpCnt + ' TP</span>' +
+                    delBtn +
+                    '</button>';
+            }).join('') +
+                '<button type="button" class="ma-pert-add-btn" onclick="MA.addDetPertemuan()">' +
+                '<iconify-icon icon="solar:add-circle-bold"></iconify-icon> Tambah Pertemuan' +
+                '</button>';
+        },
+
+        renderDetTpChecklist() {
+            const grid = document.getElementById('detTpChecklist');
+            const cntEl = document.getElementById('detTpCount');
+            const d = this.state.activeDetail;
+            if (!grid || !d) return;
+            const p = this.getActiveDetPert();
+            const cpId = document.getElementById('detCpSelect') ? Number(document.getElementById('detCpSelect').value) : ((d.modul.cp_ids && d.modul.cp_ids[0]) ? Number(d.modul.cp_ids[0]) : 0);
+            const q = (document.getElementById('detTpSearch') ? document.getElementById('detTpSearch').value : '').trim().toLowerCase();
+            const allTps = cpId
+                ? (d.tp_list || []).filter(function (t) { return Number(t.id_cp) === cpId; })
+                : (d.tp_list || []);
+            const selIds = (p && Array.isArray(p.tp_ids)) ? p.tp_ids : [];
+            if (cntEl) cntEl.textContent = selIds.length + ' TP dipilih / ' + allTps.length;
+            if (!allTps.length) {
+                grid.innerHTML = '<div style="grid-column:1/-1;font-size:12.5px;color:#64748B;padding:12px;text-align:center;">Belum ada TP untuk CP terpilih.</div>';
+                return;
+            }
+            const filtered = allTps.filter(function (t) {
+                if (!q) return true;
+                const hay = ((t.kode_tp || '') + ' ' + (t.bab_nama || t.materi_pokok || '') + ' ' + (t.tp || '')).toLowerCase();
+                return hay.indexOf(q) !== -1;
+            });
+            if (!filtered.length) {
+                grid.innerHTML = '<div style="grid-column:1/-1;font-size:12.5px;color:#64748B;padding:12px;text-align:center;">Tidak ada TP yang cocok dengan pencarian "' + esc(q) + '".</div>';
+                return;
+            }
+            grid.innerHTML = filtered.map(function (t) {
+                const isChk = selIds.indexOf(Number(t.id)) !== -1;
+                const babLbl = (t.bab_nama || t.materi_pokok || '').trim();
+                return '<label class="ma-check-card' + (isChk ? ' is-checked' : '') + '">' +
+                    '<input type="checkbox" class="det-tp-chk" value="' + t.id + '"' + (isChk ? ' checked' : '') + ' onchange="MA.onDetTpToggle(' + t.id + ', this)">' +
+                    '<div class="ma-check-card__body">' +
+                    '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:2px;">' +
+                    '<span class="ma-check-card__title" style="margin-bottom:0;">' + esc(t.kode_tp ? ('TP ' + t.kode_tp) : ('TP #' + t.id)) + (babLbl ? ' • ' + esc(babLbl) : '') + '</span>' +
+                    '<span style="font-size:10.5px;font-weight:700;color:#0D7A87;background:rgba(13,122,135,0.09);padding:1px 7px;border-radius:999px;">' + (t.alokasi_jam || 2) + ' JP</span>' +
+                    '</div>' +
+                    '<span class="ma-check-card__desc">' + esc(t.tp || '') + '</span>' +
+                    '</div>' +
+                    '</label>';
+            }).join('');
+        },
+
+        renderDetActivePertEditor() {
+            const wrap = document.getElementById('detActivePertEditor');
+            if (!wrap) return;
+            const p = this.getActiveDetPert();
+            if (!p) return;
+            const totalMnt = (Number(p.alokasi_per_jp) || 45) * (Number(p.jumlah_jp) || 2);
+            const sumDur = (Number(p.durasi_pembukaan) || 0) + (Number(p.durasi_inti) || 0) + (Number(p.durasi_penutup) || 0);
+            const durExceeded = sumDur > totalMnt;
+
+            const modelHtml = (this.state.models || []).map(function (mod) {
+                const chk = (p.model_ids || []).indexOf(Number(mod.id)) !== -1;
+                return '<label class="ma-check-card' + (chk ? ' is-checked' : '') + '">' +
+                    '<input type="checkbox" class="det-model-chk" value="' + mod.id + '"' + (chk ? ' checked' : '') + ' onchange="MA.onDetModelToggle(' + mod.id + ', this)">' +
+                    '<div class="ma-check-card__body"><span class="ma-check-card__title">' + esc(mod.nama_model) + '</span><span class="ma-check-card__desc">' + esc((mod.deskripsi || '').slice(0, 85)) + '</span></div>' +
+                    '</label>';
+            }).join('');
+
+            const metodeHtml = (this.state.metodes || []).map(function (mt) {
+                const chk = (p.metode_ids || []).indexOf(Number(mt.id)) !== -1;
+                return '<label class="ma-check-card' + (chk ? ' is-checked' : '') + '">' +
+                    '<input type="checkbox" class="det-metode-chk" value="' + mt.id + '"' + (chk ? ' checked' : '') + ' onchange="MA.onDetMetodeToggle(' + mt.id + ', this)">' +
+                    '<div class="ma-check-card__body"><span class="ma-check-card__title">' + esc(mt.nama_metode) + '</span></div>' +
+                    '</label>';
+            }).join('');
+
+            wrap.innerHTML =
+                '<div class="ma-form-grid ma-form-grid--3" style="margin-bottom:14px;">' +
+                '<div class="ma-field"><label class="ma-label">Pertemuan Ke- <span class="req">*</span></label><input type="number" class="ma-input" id="detPertemuan" value="' + esc(p.pertemuan_ke) + '" min="1" oninput="MA.onDetPertemuanKeInput()"></div>' +
+                '<div class="ma-field"><label class="ma-label">Tanggal Pelaksanaan</label><input type="text" class="ma-input" id="detTanggal" data-ilm-calendar="date" value="' + esc(p.tanggal || '') + '"></div>' +
+                '<div class="ma-field"><label class="ma-label">Jam Mulai &ndash; Selesai</label><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;"><input type="time" class="ma-input" id="detJamMulai" value="' + esc(p.jam_mulai || '07:30') + '"><input type="time" class="ma-input" id="detJamSelesai" value="' + esc(p.jam_selesai || '09:00') + '"></div></div>' +
+                '</div>' +
+
+                // Multi-TP Checklist per Pertemuan
+                '<div class="ma-field ma-field--full" style="margin-bottom:14px;">' +
+                '<div class="ma-label-row">' +
+                '<label class="ma-label">Tujuan Pembelajaran (TP) Pertemuan ke-' + esc(p.pertemuan_ke) + ' (Checklist — Bisa &gt;1 TP) <span class="req">*</span></label>' +
+                '<span class="ma-tag ma-tag--navy" id="detTpCount">0 TP dipilih</span>' +
+                '</div>' +
+                '<div class="ma-tp-checklist-toolbar">' +
+                '<input type="text" class="ma-input" id="detTpSearch" placeholder="Cari kode TP, materi pokok / bab, atau deskripsi TP..." oninput="MA.renderDetTpChecklist()">' +
+                '<button type="button" class="ma-expand-btn" onclick="MA.selectAllDetTp()"><iconify-icon icon="solar:checklist-bold"></iconify-icon> Pilih Semua</button>' +
+                '<button type="button" class="ma-expand-btn" onclick="MA.clearAllDetTp()"><iconify-icon icon="solar:restart-bold"></iconify-icon> Reset</button>' +
+                '</div>' +
+                '<div class="ma-check-grid ma-check-grid--scroll" id="detTpChecklist" style="max-height:220px;"></div>' +
+                '</div>' +
+
+                '<div class="ma-form-grid" style="margin-bottom:14px;">' +
+                '<div class="ma-field"><div class="ma-label-row"><label class="ma-label">Alur Tujuan Pembelajaran (ATP — Pertemuan Ini)</label><button type="button" class="ma-expand-btn" onclick="MA.openTextPopup(\'Alur Tujuan Pembelajaran (ATP)\',\'detAtpCustom\',false)"><iconify-icon icon="solar:maximize-square-bold"></iconify-icon> Perbesar</button></div><textarea class="ma-textarea" id="detAtpCustom">' + esc(p.atp_custom || '') + '</textarea></div>' +
+                '<div class="ma-field"><div class="ma-label-row"><label class="ma-label">Indikator Ketercapaian (ITP — Pertemuan Ini)</label><button type="button" class="ma-expand-btn" onclick="MA.openTextPopup(\'Indikator Ketercapaian (ITP)\',\'detItpCustom\',false)"><iconify-icon icon="solar:maximize-square-bold"></iconify-icon> Perbesar</button></div><textarea class="ma-textarea" id="detItpCustom">' + esc(p.itp_custom || '') + '</textarea></div>' +
+                '<textarea id="detTpCustom" style="display:none;">' + esc(p.tp_custom || '') + '</textarea>' +
+                '</div>' +
+
+                // Model & Metode per Pertemuan
+                '<div class="ma-field ma-field--full" style="margin-bottom:14px;">' +
+                '<div class="ma-label-row" style="margin-bottom:6px;">' +
+                '<label class="ma-label">Model Pembelajaran (Pertemuan ke-' + esc(p.pertemuan_ke) + ')</label>' +
+                '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
+                '<button type="button" class="ma-expand-btn" onclick="MA.copyDetPedagogyToAll()"><iconify-icon icon="solar:copy-bold"></iconify-icon> Salin ke Semua Pertemuan</button>' +
+                '<button type="button" class="ma-expand-btn" onclick="MA.applySintaksToDetail()"><iconify-icon icon="solar:magic-stick-3-bold"></iconify-icon> Terapkan Sintaks ke Kegiatan</button>' +
+                '</div>' +
+                '</div>' +
+                '<div class="ma-check-grid ma-check-grid--scroll" style="max-height:210px;">' + modelHtml + '</div>' +
+                '</div>' +
+                '<div class="ma-field ma-field--full" style="margin-bottom:14px;">' +
+                '<label class="ma-label">Metode Pembelajaran (Pertemuan ke-' + esc(p.pertemuan_ke) + ')</label>' +
+                '<div class="ma-check-grid ma-check-grid--scroll" style="max-height:190px;">' + metodeHtml + '</div>' +
+                '</div>' +
+
+                // Alokasi Waktu & Skenario Kegiatan per Pertemuan
+                '<div class="ma-form-grid ma-form-grid--4" style="margin-bottom:12px;">' +
+                '<div class="ma-field"><label class="ma-label">Menit / JP</label><input type="number" class="ma-input" id="detPerJp" value="' + esc(p.alokasi_per_jp) + '" oninput="MA.recalcDetDuration(true)"></div>' +
+                '<div class="ma-field"><label class="ma-label">Jumlah JP</label><input type="number" class="ma-input" id="detJmlJp" value="' + esc(p.jumlah_jp) + '" oninput="MA.recalcDetDuration(true)"></div>' +
+                '<div class="ma-field"><label class="ma-label">Pembukaan (mnt)</label><input type="number" class="ma-input" id="detDurBuka" value="' + esc(p.durasi_pembukaan) + '" oninput="MA.recalcDetDuration(false)"></div>' +
+                '<div class="ma-field"><label class="ma-label">Inti / Penutup (mnt)</label><div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;"><input type="number" class="ma-input" id="detDurInti" value="' + esc(p.durasi_inti) + '" oninput="MA.recalcDetDuration(false)"><input type="number" class="ma-input" id="detDurTutup" value="' + esc(p.durasi_penutup) + '" oninput="MA.recalcDetDuration(false)"></div></div>' +
+                '</div>' +
+                '<div class="ma-duration-box' + (durExceeded ? ' is-exceeded' : '') + '" id="detDurationSummary" style="margin-bottom:14px;">' +
+                '<span>Alokasi Pertemuan ke-' + esc(p.pertemuan_ke) + ': <strong>' + totalMnt + ' Menit</strong> (' + esc(p.jumlah_jp) + ' JP &times; ' + esc(p.alokasi_per_jp) + ' mnt)</span>' +
+                '<span>Terpakai: <strong>' + sumDur + ' Menit</strong>' + (durExceeded ? ' — Melebihi Alokasi!' : '') + '</span>' +
+                '</div>' +
+                '<div class="ma-form-grid">' +
+                '<div class="ma-field ma-field--full"><div class="ma-label-row"><label class="ma-label">Kegiatan Pendahuluan / Pembukaan (Pertemuan ke-' + esc(p.pertemuan_ke) + ')</label><button type="button" class="ma-expand-btn" onclick="MA.openTextPopup(\'Kegiatan Pendahuluan\',\'detKegBuka\',false)"><iconify-icon icon="solar:maximize-square-bold"></iconify-icon> Perbesar</button></div><textarea class="ma-textarea" id="detKegBuka">' + esc(p.kegiatan_pendahuluan || '') + '</textarea></div>' +
+                '<div class="ma-field ma-field--full"><div class="ma-label-row"><label class="ma-label">Kegiatan Inti (Pertemuan ke-' + esc(p.pertemuan_ke) + ')</label><button type="button" class="ma-expand-btn" onclick="MA.openTextPopup(\'Kegiatan Inti\',\'detKegInti\',false)"><iconify-icon icon="solar:maximize-square-bold"></iconify-icon> Perbesar</button></div><textarea class="ma-textarea ma-textarea--lg" id="detKegInti">' + esc(p.kegiatan_inti || '') + '</textarea></div>' +
+                '<div class="ma-field ma-field--full"><div class="ma-label-row"><label class="ma-label">Kegiatan Penutup (Pertemuan ke-' + esc(p.pertemuan_ke) + ')</label><button type="button" class="ma-expand-btn" onclick="MA.openTextPopup(\'Kegiatan Penutup\',\'detKegTutup\',false)"><iconify-icon icon="solar:maximize-square-bold"></iconify-icon> Perbesar</button></div><textarea class="ma-textarea" id="detKegTutup">' + esc(p.kegiatan_penutup || '') + '</textarea></div>' +
+                '</div>';
+
+            this.renderDetTpChecklist();
+            this.renderDetPertemuanTabs();
+            if (window.IlmunaCalendar && typeof window.IlmunaCalendar.bind === 'function') {
+                window.IlmunaCalendar.bind('#detTanggal', false, 'date');
+                window.IlmunaCalendar.bind('#detJamMulai, #detJamSelesai', true, 'time');
+            }
+        },
+
+        switchDetPertemuan(idx) {
+            const list = this.state.detPertemuanList || [];
+            if (idx < 0 || idx >= list.length || idx === this.state.detActivePertIdx) return;
+            this.syncDomToActiveDetPert();
+            this.state.detActivePertIdx = idx;
+            this.renderDetActivePertEditor();
+        },
+
+        addDetPertemuan() {
+            this.syncDomToActiveDetPert();
+            const list = this.state.detPertemuanList || [];
+            let maxP = 0;
+            list.forEach(function (it) {
+                const pk = parseInt(it.pertemuan_ke, 10) || 0;
+                if (pk > maxP) maxP = pk;
+            });
+            const prev = list[this.state.detActivePertIdx] || list[list.length - 1] || {};
+            const nextP = createEmptyPertemuanObj(maxP + 1, {
+                jam_mulai: prev.jam_mulai || '07:30',
+                jam_selesai: prev.jam_selesai || '09:00',
+                alokasi_per_jp: prev.alokasi_per_jp || 45,
+                jumlah_jp: prev.jumlah_jp || 2
+            });
+            list.push(nextP);
+            this.state.detActivePertIdx = list.length - 1;
+            this.renderDetActivePertEditor();
+            this.updateDetailAutoTitle();
+            notify('info', 'Pertemuan ke-' + nextP.pertemuan_ke + ' ditambahkan. Silakan centang minimal 1 TP dan isi kegiatannya.');
+        },
+
+        removeDetPertemuan(idx, ev) {
+            if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+            const list = this.state.detPertemuanList || [];
+            if (list.length <= 1) {
+                notify('warning', 'Minimal harus ada 1 pertemuan dalam modul ajar.');
+                return;
+            }
+            this.syncDomToActiveDetPert();
+            list.splice(idx, 1);
+            if (this.state.detActivePertIdx >= list.length) {
+                this.state.detActivePertIdx = list.length - 1;
+            }
+            this.renderDetActivePertEditor();
+            this.updateDetailAutoTitle();
+        },
+
+        async copyDetPedagogyToAll() {
+            this.syncDomToActiveDetPert();
+            const list = this.state.detPertemuanList || [];
+            if (list.length <= 1) {
+                notify('info', 'Saat ini baru ada 1 pertemuan di modul ajar ini.');
+                return;
+            }
+            const cur = this.getActiveDetPert();
+            if (!cur.model_ids.length && !cur.metode_ids.length) {
+                notify('warning', 'Pilih minimal 1 Model atau Metode pada pertemuan aktif terlebih dahulu.');
+                return;
+            }
+            let tpl = null;
+            try {
+                const res = await apiPost('merge_pedagogy', { model_ids: cur.model_ids, metode_ids: cur.metode_ids });
+                tpl = res.data || null;
+            } catch (e) {}
+            list.forEach(function (it, i) {
+                if (i === this.state.detActivePertIdx) return;
+                it.model_ids = cur.model_ids.slice();
+                it.metode_ids = cur.metode_ids.slice();
+                if (tpl) {
+                    if (!it.kegiatan_pendahuluan) it.kegiatan_pendahuluan = tpl.pembukaan || '';
+                    if (!it.kegiatan_inti) it.kegiatan_inti = tpl.inti || '';
+                    if (!it.kegiatan_penutup) it.kegiatan_penutup = tpl.penutup || '';
+                }
+            }, this);
+            notify('success', 'Model & Metode pertemuan ini disalin ke seluruh ' + list.length + ' pertemuan.');
+        },
+
+        onDetPertemuanKeInput() {
+            const p = this.getActiveDetPert();
+            const val = Math.max(1, parseInt(document.getElementById('detPertemuan').value, 10) || 1);
+            if (p) p.pertemuan_ke = val;
+            this.renderDetPertemuanTabs();
+            this.updateDetailAutoTitle();
+        },
+
+        syncDetTpTextFromChecked() {
+            const d = this.state.activeDetail;
+            const p = this.getActiveDetPert();
+            if (!d || !p) return;
+            const tpRows = [];
+            (p.tp_ids || []).forEach(function (tid) {
+                const f = (d.tp_list || []).find(function (t) { return Number(t.id) === Number(tid); });
+                if (f) tpRows.push(f);
+            });
+            const tpLines = [], atpLines = [], itpLines = [];
+            let firstBab = '';
+            tpRows.forEach(function (t) {
+                tpLines.push((t.kode_tp ? '[' + t.kode_tp + '] ' : '') + (t.tp || ''));
+                if (!firstBab) firstBab = (t.bab_nama || t.materi_pokok || '').trim();
+                const pref = tpRows.length > 1 && t.kode_tp ? ('[TP ' + t.kode_tp + '] ') : '';
+                (t.atp_list || []).forEach(function (a) { atpLines.push('• ' + pref + a.atp); });
+                (t.itp_list || []).forEach(function (i) { itpLines.push((i.kode_itp ? '[' + i.kode_itp + '] ' : '• ') + pref + i.itp); });
+            });
+            p.tp_custom = tpLines.join('\n');
+            p.atp_custom = atpLines.join('\n');
+            p.itp_custom = itpLines.join('\n');
+            if (document.getElementById('detTpCustom')) document.getElementById('detTpCustom').value = p.tp_custom;
+            if (document.getElementById('detAtpCustom')) document.getElementById('detAtpCustom').value = p.atp_custom;
+            if (document.getElementById('detItpCustom')) document.getElementById('detItpCustom').value = p.itp_custom;
+            const babInp = document.getElementById('detNamaBab');
+            if (babInp && firstBab && !babInp.value.trim()) babInp.value = firstBab;
+        },
+
+        onDetTpToggle(tpId, chkEl) {
+            const p = this.getActiveDetPert();
+            if (!p) return;
+            const id = Number(tpId);
+            const list = (p.tp_ids || []).slice();
+            const idx = list.indexOf(id);
+            if (chkEl && chkEl.checked) {
+                if (idx === -1) list.push(id);
+            } else {
+                if (idx !== -1) list.splice(idx, 1);
+            }
+            if (chkEl && chkEl.closest('.ma-check-card')) {
+                chkEl.closest('.ma-check-card').classList.toggle('is-checked', !!chkEl.checked);
+            }
+            p.tp_ids = list;
+            this.syncDetTpTextFromChecked();
+            this.renderDetTpChecklist();
+            this.renderDetPertemuanTabs();
+            this.updateDetailAutoTitle();
+        },
+
+        selectAllDetTp() {
+            const d = this.state.activeDetail;
+            const p = this.getActiveDetPert();
+            if (!d || !p) return;
+            const cpId = document.getElementById('detCpSelect') ? Number(document.getElementById('detCpSelect').value) : 0;
+            const allTps = cpId
+                ? (d.tp_list || []).filter(function (t) { return Number(t.id_cp) === cpId; })
+                : (d.tp_list || []);
+            p.tp_ids = allTps.map(function (t) { return Number(t.id); });
+            this.syncDetTpTextFromChecked();
+            this.renderDetTpChecklist();
+            this.renderDetPertemuanTabs();
+            this.updateDetailAutoTitle();
+        },
+
+        clearAllDetTp() {
+            const p = this.getActiveDetPert();
+            if (!p) return;
+            p.tp_ids = [];
+            this.syncDetTpTextFromChecked();
+            this.renderDetTpChecklist();
+            this.renderDetPertemuanTabs();
+            this.updateDetailAutoTitle();
+        },
+
+        onDetModelToggle(modelId, chkEl) {
+            const p = this.getActiveDetPert();
+            if (!p) return;
+            const id = Number(modelId);
+            const list = (p.model_ids || []).slice();
+            const idx = list.indexOf(id);
+            if (chkEl && chkEl.checked) {
+                if (idx === -1) list.push(id);
+            } else {
+                if (idx !== -1) list.splice(idx, 1);
+            }
+            if (chkEl && chkEl.closest('.ma-check-card')) {
+                chkEl.closest('.ma-check-card').classList.toggle('is-checked', !!chkEl.checked);
+            }
+            p.model_ids = list;
+        },
+
+        onDetMetodeToggle(metodeId, chkEl) {
+            const p = this.getActiveDetPert();
+            if (!p) return;
+            const id = Number(metodeId);
+            const list = (p.metode_ids || []).slice();
+            const idx = list.indexOf(id);
+            if (chkEl && chkEl.checked) {
+                if (idx === -1) list.push(id);
+            } else {
+                if (idx !== -1) list.splice(idx, 1);
+            }
+            if (chkEl && chkEl.closest('.ma-check-card')) {
+                chkEl.closest('.ma-check-card').classList.toggle('is-checked', !!chkEl.checked);
+            }
+            p.metode_ids = list;
+        },
+
         renderDetailView() {
             const d = this.state.activeDetail;
             if (!d || !d.modul) return;
@@ -1599,6 +2135,11 @@
             const ed = CFG.canManageModul && this.state.detailEditMode && isDraft;
             const dis = ed ? '' : ' disabled';
 
+            const pertList = (Array.isArray(m.pertemuan_list) && m.pertemuan_list.length) ? m.pertemuan_list : [m];
+            const pertLabel = m.pertemuan_label || ('Pertemuan ke-' + m.pertemuan_ke);
+            const totalJpAll = Number(m.total_jp_all || m.jumlah_jp || 2);
+            const totalMntAll = Number(m.total_menit_all || m.total_menit || 90);
+
             let stBadge = '<span class="ma-status-pill ma-status-pill--draft"><iconify-icon icon="solar:pen-bold"></iconify-icon> Draft</span>';
             if (isArchived) stBadge = '<span class="ma-status-pill ma-status-pill--archived"><iconify-icon icon="solar:archive-bold"></iconify-icon> Diarsipkan</span>';
             else if (isFinal) stBadge = '<span class="ma-status-pill ma-status-pill--final"><iconify-icon icon="solar:lock-bold"></iconify-icon> Final (Terkunci)</span>';
@@ -1609,10 +2150,10 @@
                 '<span><iconify-icon icon="solar:book-2-bold"></iconify-icon> ' + esc(m.nama_mata_pelajaran) + '</span>' +
                 '<span><iconify-icon icon="solar:buildings-2-bold"></iconify-icon> ' + esc(m.nama_kelas) + ' (' + esc(m.fase) + ')</span>' +
                 '<span><iconify-icon icon="solar:user-speak-bold"></iconify-icon> ' + esc(m.nama_guru) + '</span>' +
-                '<span><iconify-icon icon="solar:clock-circle-bold"></iconify-icon> ' + m.jumlah_jp + ' JP &times; ' + m.alokasi_per_jp + ' mnt = ' + m.total_menit + ' Menit</span>';
+                '<span><iconify-icon icon="solar:calendar-mark-bold"></iconify-icon> ' + esc(pertLabel) + (pertList.length > 1 ? ' (' + pertList.length + ' Pertemuan)' : '') + '</span>' +
+                '<span><iconify-icon icon="solar:clock-circle-bold"></iconify-icon> ' + totalJpAll + ' JP (' + totalMntAll + ' Menit)</span>';
 
             let actHtml = '';
-
             if (CFG.canManageModul) {
                 if (isDraft) {
                     if (ed) {
@@ -1623,12 +2164,10 @@
                         actHtml += '<button type="button" class="ilmuna-btn ilmuna-btn--teal ilmuna-btn--sm" onclick="MA.togglePublishModul(' + m.id + ')"><iconify-icon icon="solar:rocket-2-bold"></iconify-icon> Terbitkan (Publish)</button>';
                     }
                 } else if (isPub) {
-                    // Guru tidak dapat mengembalikan ke Draft setelah diterbitkan; hanya dapat melakukan Finalisasi
                     actHtml += '<button type="button" class="ilmuna-btn ilmuna-btn--gold ilmuna-btn--sm" onclick="MA.finalizeModul(' + m.id + ')"><iconify-icon icon="solar:lock-keyhole-bold"></iconify-icon> Finalisasi</button>';
                 }
             }
 
-            // Admin: Published -> HANYA Kembalikan ke Draft | Final -> Kembalikan ke Guru (Terbitkan) + Arsipkan | Archived -> Keluarkan dari Arsip
             if (CFG.canUnlockFinal) {
                 if (isPub) {
                     actHtml += '<button type="button" class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" onclick="MA.reopenToDraftModul(' + m.id + ', true)"><iconify-icon icon="solar:undo-left-bold"></iconify-icon> Kembalikan ke Draft</button>';
@@ -1667,87 +2206,12 @@
                 bannerHtml = '<div class="ma-alert-banner ma-alert-banner--teal"><div class="ma-alert-banner__body"><iconify-icon icon="solar:check-circle-bold"></iconify-icon><div><p class="ma-alert-banner__title">Modul Diterbitkan — Catat Status Keterlaksanaan di Bawah</p><p class="ma-alert-banner__desc">Modul yang sudah diterbitkan tidak dapat dikembalikan ke Draft secara mandiri (hanya Admin yang dapat membukanya kembali ke Draft). Simpan keterlaksanaan KBM lalu klik <strong>"Finalisasi"</strong> bila selesai.</p></div></div></div>';
             }
 
-            // Single Dropdown CP & Single Dropdown TP pada Detail!
             const primaryCpId = (m.cp_ids && m.cp_ids[0]) ? Number(m.cp_ids[0]) : 0;
-            const primaryTpId = (m.tp_ids && m.tp_ids[0]) ? Number(m.tp_ids[0]) : 0;
-
+            const primaryCpObj = (d.cp_list || []).find(function (c) { return Number(c.id) === primaryCpId; });
             const cpOptsHtml = '<option value="0">-- Pilih CP --</option>' + (d.cp_list || []).map(function (c) {
                 const lbl = (c.nama_elemen ? '[' + c.nama_elemen + '] ' : '') + String(c.cp || '').slice(0, 100);
                 return '<option value="' + c.id + '"' + (Number(c.id) === primaryCpId ? ' selected' : '') + '>' + esc(lbl) + '</option>';
             }).join('');
-
-            const filteredDetTps = primaryCpId
-                ? (d.tp_list || []).filter(function (t) { return Number(t.id_cp) === primaryCpId; })
-                : (d.tp_list || []);
-            const tpOptsHtml = '<option value="0">-- Pilih TP --</option>' + filteredDetTps.map(function (t) {
-                const lbl = (t.kode_tp ? '[' + t.kode_tp + '] ' : '') + (t.materi_pokok ? t.materi_pokok + ' — ' : '') + String(t.tp || '').slice(0, 90);
-                return '<option value="' + t.id + '"' + (Number(t.id) === primaryTpId ? ' selected' : '') + '>' + esc(lbl) + '</option>';
-            }).join('');
-
-            const showSelectedOnly = (!CFG.canManageModul || !isDraft || !ed);
-            const selectedModels = this.state.models.filter(function (mod) {
-                return m.model_ids.indexOf(Number(mod.id)) !== -1;
-            });
-            const selectedMetodes = this.state.metodes.filter(function (mt) {
-                return m.metode_ids.indexOf(Number(mt.id)) !== -1;
-            });
-
-            let modelMetodeSectionHtml = '';
-            if (showSelectedOnly) {
-                const selModelCards = selectedModels.length
-                    ? '<div class="ma-selected-list">' + selectedModels.map(function (mod) {
-                        return '<div class="ma-selected-card ma-selected-card--model">' +
-                            '<div class="ma-selected-card__icon"><iconify-icon icon="solar:layers-minimalistic-bold"></iconify-icon></div>' +
-                            '<div class="ma-selected-card__body">' +
-                            '<div class="ma-selected-card__title">' + esc(mod.nama_model) + '</div>' +
-                            (mod.deskripsi ? '<div class="ma-selected-card__desc">' + esc(mod.deskripsi) + '</div>' : '') +
-                            '</div>' +
-                            '</div>';
-                    }).join('') + '</div>'
-                    : '<div class="ma-selected-empty">Belum ada model pembelajaran dipilih.</div>';
-
-                const selMetodeCards = selectedMetodes.length
-                    ? '<div class="ma-selected-list">' + selectedMetodes.map(function (mt) {
-                        return '<div class="ma-selected-card ma-selected-card--metode">' +
-                            '<div class="ma-selected-card__icon"><iconify-icon icon="solar:check-circle-bold"></iconify-icon></div>' +
-                            '<div class="ma-selected-card__body">' +
-                            '<div class="ma-selected-card__title">' + esc(mt.nama_metode) + '</div>' +
-                            (mt.deskripsi ? '<div class="ma-selected-card__desc">' + esc(mt.deskripsi) + '</div>' : '') +
-                            '</div>' +
-                            '</div>';
-                    }).join('') + '</div>'
-                    : '<div class="ma-selected-empty">Belum ada metode pembelajaran dipilih.</div>';
-
-                modelMetodeSectionHtml =
-                    '<div class="ma-field">' +
-                    '<div class="ma-label-row"><label class="ma-label">Model Pembelajaran Dipilih</label><span class="ma-tag ma-tag--navy">' + selectedModels.length + ' Dipilih</span></div>' +
-                    selModelCards +
-                    '</div>' +
-                    '<div class="ma-field">' +
-                    '<div class="ma-label-row"><label class="ma-label">Metode Pembelajaran Dipilih</label><span class="ma-tag ma-tag--teal">' + selectedMetodes.length + ' Dipilih</span></div>' +
-                    selMetodeCards +
-                    '</div>';
-            } else {
-                const modelHtml = this.state.models.map(function (mod) {
-                    const chk = m.model_ids.indexOf(Number(mod.id)) !== -1;
-                    return '<label class="ma-check-card' + (chk ? ' is-checked' : '') + '">' +
-                        '<input type="checkbox" class="det-model-chk" value="' + mod.id + '"' + (chk ? ' checked' : '') + dis + ' onchange="this.closest(\'.ma-check-card\').classList.toggle(\'is-checked\', this.checked)">' +
-                        '<div class="ma-check-card__body"><span class="ma-check-card__title">' + esc(mod.nama_model) + '</span><span class="ma-check-card__desc">' + esc((mod.deskripsi || '').slice(0, 85)) + '</span></div>' +
-                        '</label>';
-                }).join('');
-
-                const metodeHtml = this.state.metodes.map(function (mt) {
-                    const chk = m.metode_ids.indexOf(Number(mt.id)) !== -1;
-                    return '<label class="ma-check-card' + (chk ? ' is-checked' : '') + '">' +
-                        '<input type="checkbox" class="det-metode-chk" value="' + mt.id + '"' + (chk ? ' checked' : '') + dis + ' onchange="this.closest(\'.ma-check-card\').classList.toggle(\'is-checked\', this.checked)">' +
-                        '<div class="ma-check-card__body"><span class="ma-check-card__title">' + esc(mt.nama_metode) + '</span></div>' +
-                        '</label>';
-                }).join('');
-
-                modelMetodeSectionHtml =
-                    '<div class="ma-field ma-field--full"><label class="ma-label">Model Pembelajaran</label><div class="ma-check-grid">' + modelHtml + '</div></div>' +
-                    '<div class="ma-field ma-field--full"><label class="ma-label">Metode Pembelajaran</label><div class="ma-check-grid">' + metodeHtml + '</div></div>';
-            }
 
             const materiOpts = '<option value="">-- Tidak ditautkan --</option>' + this.state.materiList.map(function (mt) {
                 return '<option value="' + mt.id + '"' + (Number(m.id_materi) === Number(mt.id) ? ' selected' : '') + '>' + esc(mt.judul_materi) + '</option>';
@@ -1757,27 +2221,194 @@
                 return '<option value="' + esc(t) + '"' + (m.tahun_pelajaran === t ? ' selected' : '') + '>' + esc(t) + '</option>';
             }).join('');
 
+            // SECTION 2: Keterlaksanaan per pertemuan
             const execDisabled = !(CFG.canManageModul && isPub);
             const buildExecCard = function (key, title, curStatus, curNote, dur) {
+                const normSt = String(curStatus || 'belum').toLowerCase();
                 const mkBtn = function (val, lbl) {
-                    const cls = curStatus === val ? (' is-' + val) : '';
+                    const cls = normSt === val ? (' is-' + val) : '';
                     return '<button type="button" class="ma-exec-opt' + cls + '" data-exec-key="' + key + '" data-exec-val="' + val + '"' +
                         (execDisabled ? ' disabled' : ' onclick="MA.selectExecStatus(\'' + key + '\',\'' + val + '\')"') + '>' + lbl + '</button>';
                 };
                 return '<div class="ma-exec-card">' +
-                    '<div class="ma-exec-card__title"><span>' + title + '</span><span class="ma-tag">' + dur + ' mnt</span></div>' +
-                    '<input type="hidden" id="execStatus_' + key + '" value="' + esc(curStatus) + '">' +
+                    '<div class="ma-exec-card__title"><span>' + title + '</span><span class="ma-tag">' + (dur || 0) + ' mnt</span></div>' +
+                    '<input type="hidden" id="execStatus_' + key + '" value="' + esc(normSt) + '">' +
                     '<div class="ma-exec-radio-row">' + mkBtn('belum', 'Belum') + mkBtn('sebagian', 'Sebagian') + mkBtn('terlaksana', 'Terlaksana') + '</div>' +
                     '<textarea class="ma-textarea" id="execNote_' + key + '" style="min-height:74px;" placeholder="Catatan pelaksanaan / kendala..."' + (execDisabled ? ' disabled' : '') + '>' + esc(curNote || '') + '</textarea>' +
                     '</div>';
             };
 
-            // Lampiran Grid dengan LIVE QR CODE tiap berkas/link!
+            let execBodyHtml = '';
+            if (pertList.length === 1) {
+                const p0 = pertList[0];
+                execBodyHtml = '<div class="ma-exec-grid">' +
+                    buildExecCard('0_pembukaan', 'Pembukaan / Pendahuluan', p0.status_pembukaan || m.status_pembukaan, p0.catatan_pembukaan || m.catatan_pembukaan, p0.durasi_pembukaan || m.durasi_pembukaan) +
+                    buildExecCard('0_inti', 'Kegiatan Inti', p0.status_inti || m.status_inti, p0.catatan_inti || m.catatan_inti, p0.durasi_inti || m.durasi_inti) +
+                    buildExecCard('0_penutup', 'Penutup', p0.status_penutup || m.status_penutup, p0.catatan_penutup || m.catatan_penutup, p0.durasi_penutup || m.durasi_penutup) +
+                    '</div>';
+            } else {
+                execBodyHtml = pertList.map(function (pt, idx) {
+                    return '<div class="ma-exec-pert-group">' +
+                        '<div class="ma-exec-pert-group__head">' +
+                        '<span><iconify-icon icon="solar:calendar-mark-bold" style="color:#0D7A87;vertical-align:middle;"></iconify-icon> Pertemuan ke-' + esc(pt.pertemuan_ke) + (pt.tanggal ? ' &bull; ' + formatDateIndo(pt.tanggal) : '') + '</span>' +
+                        '<span class="ma-tag ma-tag--teal">' + esc(pt.jumlah_jp || 2) + ' JP (' + esc(pt.total_menit || ((pt.jumlah_jp || 2) * (pt.alokasi_per_jp || 45))) + ' mnt)</span>' +
+                        '</div>' +
+                        '<div class="ma-exec-grid">' +
+                        buildExecCard(idx + '_pembukaan', 'Pembukaan / Pendahuluan', pt.status_pembukaan, pt.catatan_pembukaan, pt.durasi_pembukaan) +
+                        buildExecCard(idx + '_inti', 'Kegiatan Inti', pt.status_inti, pt.catatan_inti, pt.durasi_inti) +
+                        buildExecCard(idx + '_penutup', 'Penutup', pt.status_penutup, pt.catatan_penutup, pt.durasi_penutup) +
+                        '</div>' +
+                        '</div>';
+                }).join('');
+            }
+
+            // SECTION 3: CP + DAFTAR PERTEMUAN (EDIT MODE = TAB EDITOR | VIEW MODE = RINGKASAN + KARTU PER PERTEMUAN)
+            const self = this;
+            let section3BodyHtml = '';
+            if (ed) {
+                section3BodyHtml =
+                    '<div class="ma-field ma-field--full" style="margin-bottom:14px;">' +
+                    '<label class="ma-label">Capaian Pembelajaran (CP) — Berlaku untuk Modul Ini</label>' +
+                    '<select class="ma-select" id="detCpSelect" onchange="MA.onDetailCpSelectChange()">' + cpOptsHtml + '</select>' +
+                    '</div>' +
+                    '<div class="ma-pert-panel" style="margin-bottom:16px;">' +
+                    '<div class="ma-pert-panel__head">' +
+                    '<div>' +
+                    '<div class="ma-pert-panel__title"><iconify-icon icon="solar:layers-minimalistic-bold"></iconify-icon><span>Kelola Pertemuan dalam Modul Ajar Ini</span></div>' +
+                    '<div class="ma-pert-panel__sub">Tambah atau pilih tab pertemuan untuk menyunting daftar TP (checklist &gt;1 TP), jadwal, Model, Metode &amp; Skenario Kegiatannya.</div>' +
+                    '</div>' +
+                    '<span class="ma-tag ma-tag--navy" id="detPertSummaryPill">' + this.state.detPertemuanList.length + ' Pertemuan</span>' +
+                    '</div>' +
+                    '<div class="ma-pert-tabs" id="detPertemuanTabs"></div>' +
+                    '</div>' +
+                    '<div id="detActivePertEditor"></div>';
+            } else {
+                const cpCardHtml = primaryCpObj
+                    ? '<div style="background:#F8FAFC;border:1px solid #E2E8F0;border-left:4px solid #1D3B5E;border-radius:11px;padding:11px 14px;margin-bottom:14px;font-size:13px;line-height:1.55;color:#1E293B;">' +
+                      '<div style="font-size:11.5px;font-weight:800;color:#1D3B5E;text-transform:uppercase;margin-bottom:4px;">Capaian Pembelajaran (CP)' + (primaryCpObj.nama_elemen ? ' &mdash; Elemen ' + esc(primaryCpObj.nama_elemen) : '') + '</div>' +
+                      nl2brEsc(primaryCpObj.cp || '-') +
+                      '</div>'
+                    : '';
+
+                let overviewTableHtml = '';
+                if (pertList.length > 1) {
+                    overviewTableHtml =
+                        '<div class="ma-overview-table-wrap">' +
+                        '<table class="ma-overview-table">' +
+                        '<thead><tr><th style="width:14%;">Pertemuan</th><th style="width:24%;">TP Terkait</th><th style="width:20%;">Model</th><th style="width:18%;">Metode</th><th style="width:24%;">Sintaks Utama</th></tr></thead>' +
+                        '<tbody>' +
+                        pertList.map(function (pt) {
+                            const tpRows = Array.isArray(pt.tp_rows_resolved) ? pt.tp_rows_resolved : [];
+                            const tpLbl = tpRows.length
+                                ? tpRows.map(function (t) { return t.kode_tp ? ('TP ' + t.kode_tp) : String(t.tp || '').slice(0, 35); }).join(', ')
+                                : (pt.tp_custom ? String(pt.tp_custom).slice(0, 50) : '-');
+                            const mNames = Array.isArray(pt.model_names) && pt.model_names.length ? pt.model_names.join(', ') : '-';
+                            const mtNames = Array.isArray(pt.metode_names) && pt.metode_names.length ? pt.metode_names.join(', ') : '-';
+                            const sxArr = Array.isArray(pt.sintaks_list) ? pt.sintaks_list : [];
+                            const sxStr = sxArr.length ? sxArr.map(function (s) { return (s.tahap_ke ? s.tahap_ke + '. ' : '') + s.nama_fase; }).join(' → ') : '-';
+                            return '<tr>' +
+                                '<td><strong>Pertemuan ' + esc(pt.pertemuan_ke) + '</strong><div style="font-size:11px;color:#64748B;">' + esc(pt.jumlah_jp || 2) + ' JP (' + esc(pt.total_menit || 90) + ' mnt)</div></td>' +
+                                '<td>' + esc(tpLbl) + '</td>' +
+                                '<td>' + esc(mNames) + '</td>' +
+                                '<td>' + esc(mtNames) + '</td>' +
+                                '<td>' + esc(sxStr) + '</td>' +
+                                '</tr>';
+                        }).join('') +
+                        '</tbody></table></div>';
+                }
+
+                const pertCardsHtml = pertList.map(function (pt) {
+                    const tpRows = Array.isArray(pt.tp_rows_resolved) ? pt.tp_rows_resolved : [];
+                    const pModelIds = Array.isArray(pt.model_ids) ? pt.model_ids.map(Number) : [];
+                    const pMetodeIds = Array.isArray(pt.metode_ids) ? pt.metode_ids.map(Number) : [];
+                    const selModels = (self.state.models || []).filter(function (mod) { return pModelIds.indexOf(Number(mod.id)) !== -1; });
+                    const selMetodes = (self.state.metodes || []).filter(function (mt) { return pMetodeIds.indexOf(Number(mt.id)) !== -1; });
+                    const sxArr = Array.isArray(pt.sintaks_list) ? pt.sintaks_list : [];
+
+                    let tpBlockHtml = '';
+                    if (tpRows.length) {
+                        tpBlockHtml = '<div style="display:flex;flex-direction:column;gap:6px;">' +
+                            tpRows.map(function (t) {
+                                return '<div style="background:#F0FDFA;border:1px solid #CCFBF1;border-left:3px solid #0D7A87;border-radius:9px;padding:8px 11px;font-size:12.8px;color:#0F172A;line-height:1.5;">' +
+                                    (t.kode_tp ? '<span class="ma-tag ma-tag--teal" style="margin-right:6px;">TP ' + esc(t.kode_tp) + '</span>' : '') +
+                                    esc(t.tp || '') +
+                                    '</div>';
+                            }).join('') + '</div>';
+                    } else if (pt.tp_custom) {
+                        tpBlockHtml = '<div style="font-size:13px;color:#1E293B;line-height:1.55;">' + nl2brEsc(pt.tp_custom) + '</div>';
+                    } else {
+                        tpBlockHtml = '<div class="ma-selected-empty">Belum ada TP terpilih.</div>';
+                    }
+
+                    const selModelCards = selModels.length
+                        ? '<div class="ma-selected-list">' + selModels.map(function (mod) {
+                            return '<div class="ma-selected-card ma-selected-card--model">' +
+                                '<div class="ma-selected-card__icon"><iconify-icon icon="solar:layers-minimalistic-bold"></iconify-icon></div>' +
+                                '<div class="ma-selected-card__body"><div class="ma-selected-card__title">' + esc(mod.nama_model) + '</div>' +
+                                (mod.deskripsi ? '<div class="ma-selected-card__desc">' + esc(mod.deskripsi) + '</div>' : '') +
+                                '</div></div>';
+                        }).join('') + '</div>'
+                        : '<div class="ma-selected-empty">Belum ada model dipilih.</div>';
+
+                    const selMetodeCards = selMetodes.length
+                        ? '<div class="ma-selected-list">' + selMetodes.map(function (mt) {
+                            return '<div class="ma-selected-card ma-selected-card--metode">' +
+                                '<div class="ma-selected-card__icon"><iconify-icon icon="solar:check-circle-bold"></iconify-icon></div>' +
+                                '<div class="ma-selected-card__body"><div class="ma-selected-card__title">' + esc(mt.nama_metode) + '</div>' +
+                                (mt.deskripsi ? '<div class="ma-selected-card__desc">' + esc(mt.deskripsi) + '</div>' : '') +
+                                '</div></div>';
+                        }).join('') + '</div>'
+                        : '<div class="ma-selected-empty">Belum ada metode dipilih.</div>';
+
+                    const sintaksHtml = sxArr.length
+                        ? '<div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:11px;padding:11px 13px;">' +
+                          '<div style="font-size:11.5px;font-weight:800;color:#0D7A87;text-transform:uppercase;margin-bottom:6px;"><iconify-icon icon="solar:routing-2-bold" style="vertical-align:middle;"></iconify-icon> ' + esc(pt.merged_pedagogy_title || 'Sintaks Terpadu (Otomatis Dilebur)') + '</div>' +
+                          '<ol class="ma-sintaks-ol">' + sxArr.map(function (st) {
+                              return '<li><strong>' + esc(st.nama_fase || ('Tahap ' + st.tahap_ke)) + '</strong>' +
+                                  (st.aktivitas_guru ? '<div class="ma-sintaks-sub"><span>Guru:</span> ' + esc(st.aktivitas_guru) + '</div>' : '') +
+                                  (st.aktivitas_siswa ? '<div class="ma-sintaks-sub"><span>Siswa:</span> ' + esc(st.aktivitas_siswa) + '</div>' : '') +
+                                  '</li>';
+                          }).join('') + '</ol></div>'
+                        : '';
+
+                    const pTotalMnt = pt.total_menit || ((Number(pt.jumlah_jp) || 2) * (Number(pt.alokasi_per_jp) || 45));
+                    return '<div class="ma-det-pert-card">' +
+                        '<div class="ma-det-pert-card__head">' +
+                        '<div>' +
+                        '<div class="ma-det-pert-card__title">Pertemuan ke-' + esc(pt.pertemuan_ke) + '</div>' +
+                        '<div class="ma-det-pert-card__meta">' +
+                        (pt.tanggal ? formatDateIndo(pt.tanggal) + (pt.jam_mulai ? ' (' + esc(pt.jam_mulai) + '-' + esc(pt.jam_selesai || '') + ')' : '') + ' &bull; ' : '') +
+                        esc(pt.jumlah_jp || 2) + ' JP &times; ' + esc(pt.alokasi_per_jp || 45) + ' mnt = ' + pTotalMnt + ' Menit' +
+                        '</div>' +
+                        '</div>' +
+                        '<span class="ma-tag" style="background:rgba(255,255,255,0.18);color:#FFFFFF;border-color:rgba(255,255,255,0.28);">' + tpRows.length + ' TP &bull; Buka ' + esc(pt.durasi_pembukaan || 0) + 'm / Inti ' + esc(pt.durasi_inti || 0) + 'm / Tutup ' + esc(pt.durasi_penutup || 0) + 'm</span>' +
+                        '</div>' +
+                        '<div class="ma-det-pert-card__body">' +
+                        '<div><label class="ma-label" style="margin-bottom:6px;display:block;">Tujuan Pembelajaran (TP) Pertemuan Ini (' + tpRows.length + ')</label>' + tpBlockHtml + '</div>' +
+                        ((pt.atp_custom || pt.itp_custom)
+                            ? '<div class="ma-form-grid">' +
+                              '<div class="ma-field"><label class="ma-label">Alur Tujuan Pembelajaran (ATP)</label><div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:10px 12px;font-size:12.8px;line-height:1.55;color:#1E293B;">' + (pt.atp_custom ? nl2brEsc(pt.atp_custom) : '-') + '</div></div>' +
+                              '<div class="ma-field"><label class="ma-label">Indikator Ketercapaian (ITP)</label><div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:10px 12px;font-size:12.8px;line-height:1.55;color:#1E293B;">' + (pt.itp_custom ? nl2brEsc(pt.itp_custom) : '-') + '</div></div>' +
+                              '</div>'
+                            : '') +
+                        '<div class="ma-form-grid">' +
+                        '<div class="ma-field"><div class="ma-label-row"><label class="ma-label">Model Pembelajaran Dipilih</label><span class="ma-tag ma-tag--navy">' + selModels.length + ' Dipilih</span></div>' + selModelCards + '</div>' +
+                        '<div class="ma-field"><div class="ma-label-row"><label class="ma-label">Metode Pembelajaran Dipilih</label><span class="ma-tag ma-tag--teal">' + selMetodes.length + ' Dipilih</span></div>' + selMetodeCards + '</div>' +
+                        '</div>' +
+                        sintaksHtml +
+                        '<div class="ma-bab-stages" style="padding:0;">' +
+                        '<div class="ma-bab-stage"><div class="ma-bab-stage__head"><span>A. Kegiatan Pendahuluan / Pembukaan</span><span class="ma-tag">' + esc(pt.durasi_pembukaan || 0) + ' Menit</span></div><div class="ma-bab-stage__body">' + (pt.kegiatan_pendahuluan ? nl2brEsc(pt.kegiatan_pendahuluan) : '-') + '</div></div>' +
+                        '<div class="ma-bab-stage ma-bab-stage--inti"><div class="ma-bab-stage__head"><span>B. Kegiatan Inti</span><span class="ma-tag ma-tag--teal">' + esc(pt.durasi_inti || 0) + ' Menit</span></div><div class="ma-bab-stage__body">' + (pt.kegiatan_inti ? nl2brEsc(pt.kegiatan_inti) : '-') + '</div></div>' +
+                        '<div class="ma-bab-stage"><div class="ma-bab-stage__head"><span>C. Kegiatan Penutup</span><span class="ma-tag">' + esc(pt.durasi_penutup || 0) + ' Menit</span></div><div class="ma-bab-stage__body">' + (pt.kegiatan_penutup ? nl2brEsc(pt.kegiatan_penutup) : '-') + '</div></div>' +
+                        '</div>' +
+                        '</div>' +
+                        '</div>';
+                }).join('');
+
+                section3BodyHtml = cpCardHtml + overviewTableHtml + pertCardsHtml;
+            }
+
             const attHtml = this.buildLampiranHtml(m);
-
-            const sumDur = Number(m.durasi_pembukaan) + Number(m.durasi_inti) + Number(m.durasi_penutup);
-            const durExceeded = sumDur > Number(m.total_menit);
-
             const canUploadAtt = (CFG.canManageModul && !isFinal);
             const uploadToolsHtml = canUploadAtt
                 ? '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
@@ -1787,97 +2418,54 @@
                 : '';
 
             document.getElementById('maDetailContainer').innerHTML = bannerHtml +
-                // SECTION 1: INFORMASI PERTEMUAN
+                // SECTION 1: INFORMASI DASAR MODUL
                 '<div class="ma-section-card">' +
-                '<div class="ma-section-card__head"><h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:calendar-mark-bold"></iconify-icon></span> 1. Informasi Dasar &amp; Jadwal Pertemuan</h3></div>' +
+                '<div class="ma-section-card__head"><h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:calendar-mark-bold"></iconify-icon></span> 1. Informasi Umum &amp; Identitas Modul</h3><span class="ma-tag ma-tag--teal">' + pertList.length + ' Pertemuan &bull; ' + totalJpAll + ' JP (' + totalMntAll + ' mnt)</span></div>' +
                 '<div class="ma-section-card__body">' +
                 '<div class="ma-form-grid ma-form-grid--3">' +
-                '<div class="ma-field ma-field--full"><div class="ma-label-row"><label class="ma-label">Nama Modul Ajar (Otomatis)</label><span class="ma-tag ma-tag--teal">Modul Pertemuan (ke) - CP - TP</span></div><input type="text" class="ma-input" id="detJudul" value="' + esc(m.judul_modul) + '" readonly></div>' +
-                '<div class="ma-field ma-field--full"><div class="ma-label-row"><label class="ma-label">Nama Bab / Topik Utama (Pengelompokan Per Bab)</label><span class="ma-tag ma-tag--navy">Otomatis gabung dalam 1 Modul Per Bab</span></div><input type="text" class="ma-input" id="detNamaBab" list="wizBabSuggestions" placeholder="Contoh: Bab 1 — Sabar dalam Musibah dan Ujian (kosongkan untuk otomatis dari Materi Pokok TP)" value="' + esc(m.nama_bab || '') + '"' + dis + '></div>' +
-                '<div class="ma-field"><label class="ma-label">Pertemuan Ke-</label><input type="number" class="ma-input" id="detPertemuan" value="' + m.pertemuan_ke + '" min="1"' + dis + ' oninput="MA.updateDetailAutoTitle()"></div>' +
+                '<div class="ma-field ma-field--full"><div class="ma-label-row"><label class="ma-label">Nama Modul Ajar (Otomatis)</label><span class="ma-tag ma-tag--teal">Modul Pertemuan - CP - TP</span></div><input type="text" class="ma-input" id="detJudul" value="' + esc(m.judul_modul) + '" readonly></div>' +
+                '<div class="ma-field ma-field--full"><div class="ma-label-row"><label class="ma-label">Nama Bab / Topik Utama (Pengelompokan Per Bab)</label><span class="ma-tag ma-tag--navy">Otomatis gabung dalam 1 Modul Per Bab</span></div><input type="text" class="ma-input" id="detNamaBab" list="wizBabSuggestions" placeholder="Contoh: Bab 1 — Sabar dalam Musibah dan Ujian" value="' + esc(m.nama_bab || '') + '"' + dis + '></div>' +
                 '<div class="ma-field"><label class="ma-label">Fase</label><input type="text" class="ma-input" id="detFase" value="' + esc(m.fase) + '"' + dis + '></div>' +
                 '<div class="ma-field"><label class="ma-label">Tahun Pelajaran</label><select class="ma-select" id="detTahun"' + dis + '>' + tahunOpts + '</select></div>' +
                 '<div class="ma-field"><label class="ma-label">Semester</label><select class="ma-select" id="detSemester"' + dis + '><option value="Ganjil"' + (m.semester === 'Ganjil' ? ' selected' : '') + '>Ganjil</option><option value="Genap"' + (m.semester === 'Genap' ? ' selected' : '') + '>Genap</option></select></div>' +
-                '<div class="ma-field"><label class="ma-label">Tanggal Pelaksanaan</label><input type="text" class="ma-input" id="detTanggal" data-ilm-calendar="date" value="' + esc(m.tanggal || '') + '"' + dis + '></div>' +
-                '<div class="ma-field"><label class="ma-label">Jam Mulai &ndash; Selesai</label><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;"><input type="time" class="ma-input" id="detJamMulai" value="' + esc(m.jam_mulai || '') + '"' + dis + '><input type="time" class="ma-input" id="detJamSelesai" value="' + esc(m.jam_selesai || '') + '"' + dis + '></div></div>' +
                 '<div class="ma-field"><label class="ma-label">Target Peserta Didik</label><input type="text" class="ma-input" id="detTargetDidik" value="' + esc(m.target_peserta_didik || '') + '"' + dis + '></div>' +
                 '<div class="ma-field" style="grid-column:span 2;"><label class="ma-label">Tautan Bank Materi (Opsional)</label><select class="ma-select" id="detMateriId"' + dis + '>' + materiOpts + '</select></div>' +
                 '</div>' +
                 '</div>' +
                 '</div>' +
 
-                // SECTION 2: STATUS KETERLAKSANAAN
+                // SECTION 2: STATUS KETERLAKSANAAN PER PERTEMUAN
                 '<div class="ma-section-card">' +
                 '<div class="ma-section-card__head">' +
-                '<h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:checklist-minimalistic-bold"></iconify-icon></span> 2. Status Keterlaksanaan Kegiatan KBM</h3>' +
+                '<h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:checklist-minimalistic-bold"></iconify-icon></span> 2. Status Keterlaksanaan Kegiatan KBM' + (pertList.length > 1 ? ' (' + pertList.length + ' Pertemuan)' : '') + '</h3>' +
                 (!execDisabled ? '<button type="button" class="ilmuna-btn ilmuna-btn--teal ilmuna-btn--sm" onclick="MA.saveKeterlaksanaan(' + m.id + ')"><iconify-icon icon="solar:diskette-bold"></iconify-icon> Simpan Keterlaksanaan</button>' : '<span class="ma-tag">' + (isFinal ? 'Terkunci (Final)' : (!CFG.canManageModul ? 'Pantauan Admin' : 'Terbitkan (Publish) modul untuk mengisi')) + '</span>') +
                 '</div>' +
-                '<div class="ma-section-card__body"><div class="ma-exec-grid">' +
-                buildExecCard('pembukaan', 'Pembukaan / Pendahuluan', m.status_pembukaan, m.catatan_pembukaan, m.durasi_pembukaan) +
-                buildExecCard('inti', 'Kegiatan Inti', m.status_inti, m.catatan_inti, m.durasi_inti) +
-                buildExecCard('penutup', 'Penutup', m.status_penutup, m.catatan_penutup, m.durasi_penutup) +
-                '</div></div>' +
+                '<div class="ma-section-card__body">' + execBodyHtml + '</div>' +
                 '</div>' +
 
-                // SECTION 3: CP -> TP -> ATP -> ITP (SINGLE DROPDOWN)
+                // SECTION 3: CP + RANGKAIAN PERTEMUAN (MULTI-TP CHECKLIST, MODEL, METODE, SINTAKS & KEGIATAN)
                 '<div class="ma-section-card">' +
-                '<div class="ma-section-card__head"><h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:target-bold"></iconify-icon></span> 3. Capaian &amp; Tujuan Pembelajaran (CP &rarr; TP &rarr; ATP &rarr; ITP)</h3></div>' +
-                '<div class="ma-section-card__body">' +
-                '<div class="ma-form-grid">' +
-                '<div class="ma-field ma-field--full"><label class="ma-label">Capaian Pembelajaran (CP)</label><select class="ma-select" id="detCpSelect"' + dis + ' onchange="MA.onDetailCpSelectChange()">' + cpOptsHtml + '</select></div>' +
-                '<div class="ma-field ma-field--full"><label class="ma-label">Tujuan Pembelajaran (TP)</label><select class="ma-select" id="detTpSelect"' + dis + ' onchange="MA.onDetailTpSelectChange()">' + tpOptsHtml + '</select></div>' +
-                '<div class="ma-field"><div class="ma-label-row"><label class="ma-label">Alur Tujuan Pembelajaran (ATP)</label><button type="button" class="ma-expand-btn" onclick="MA.openTextPopup(\'Alur Tujuan Pembelajaran (ATP)\',\'detAtpCustom\',' + (!ed) + ')"><iconify-icon icon="solar:maximize-square-bold"></iconify-icon> Perbesar</button></div><textarea class="ma-textarea" id="detAtpCustom"' + dis + '>' + esc(m.atp_custom || '') + '</textarea></div>' +
-                '<div class="ma-field"><div class="ma-label-row"><label class="ma-label">Indikator Ketercapaian (ITP)</label><button type="button" class="ma-expand-btn" onclick="MA.openTextPopup(\'Indikator Ketercapaian (ITP)\',\'detItpCustom\',' + (!ed) + ')"><iconify-icon icon="solar:maximize-square-bold"></iconify-icon> Perbesar</button></div><textarea class="ma-textarea" id="detItpCustom"' + dis + '>' + esc(m.itp_custom || '') + '</textarea></div>' +
-                '<textarea id="detTpCustom" style="display:none;">' + esc(m.tp_custom || '') + '</textarea>' +
-                '</div>' +
-                '</div>' +
+                '<div class="ma-section-card__head"><h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:target-bold"></iconify-icon></span> 3. Capaian Pembelajaran, Rangkaian Pertemuan, Multi-TP &amp; Skenario KBM</h3></div>' +
+                '<div class="ma-section-card__body">' + section3BodyHtml + '</div>' +
                 '</div>' +
 
-                // SECTION 4: KOMPONEN PEMBELAJARAN
+                // SECTION 4: MEDIA, SUMBER BELAJAR, PEMAHAMAN BERMAKNA, PEMANTIK & PERSIAPAN (UMUM MODUL)
                 '<div class="ma-section-card">' +
-                '<div class="ma-section-card__head">' +
-                '<h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:layers-minimalistic-bold"></iconify-icon></span> 4. Model, Metode, Media &amp; Sumber Belajar</h3>' +
-                (ed ? '<button type="button" class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" onclick="MA.applySintaksToDetail()"><iconify-icon icon="solar:magic-stick-3-bold"></iconify-icon> Terapkan Sintaks Model ke Kegiatan</button>' : '') +
-                '</div>' +
+                '<div class="ma-section-card__head"><h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:clipboard-list-bold"></iconify-icon></span> 4. Media, Sumber Belajar, Pemantik &amp; Persiapan Pembelajaran</h3></div>' +
                 '<div class="ma-section-card__body">' +
                 '<div class="ma-form-grid">' +
-                modelMetodeSectionHtml +
                 '<div class="ma-field"><label class="ma-label">Media &amp; Sarana Prasarana</label><textarea class="ma-textarea" id="detMedia"' + dis + '>' + esc(m.media_pembelajaran || '') + '</textarea></div>' +
                 '<div class="ma-field"><label class="ma-label">Sumber Belajar / Daftar Pustaka</label><textarea class="ma-textarea" id="detSumber"' + dis + '>' + esc(m.sumber_belajar || '') + '</textarea></div>' +
-                '</div>' +
-                '</div>' +
-                '</div>' +
-
-                // SECTION 5: PEMANTIK & KEGIATAN PEMBELAJARAN
-                '<div class="ma-section-card">' +
-                '<div class="ma-section-card__head"><h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:clipboard-list-bold"></iconify-icon></span> 5. Pemantik, Alokasi Waktu &amp; Skenario Kegiatan</h3></div>' +
-                '<div class="ma-section-card__body">' +
-                '<div class="ma-form-grid" style="margin-bottom:14px;">' +
                 '<div class="ma-field"><div class="ma-label-row"><label class="ma-label">Pemahaman Bermakna</label><button type="button" class="ma-expand-btn" onclick="MA.openTextPopup(\'Pemahaman Bermakna\',\'detPemahaman\',' + (!ed) + ')"><iconify-icon icon="solar:maximize-square-bold"></iconify-icon> Perbesar</button></div><textarea class="ma-textarea" id="detPemahaman"' + dis + '>' + esc(m.pemahaman_bermakna || '') + '</textarea></div>' +
                 '<div class="ma-field"><div class="ma-label-row"><label class="ma-label">Pertanyaan Pemantik</label><button type="button" class="ma-expand-btn" onclick="MA.openTextPopup(\'Pertanyaan Pemantik\',\'detPemantik\',' + (!ed) + ')"><iconify-icon icon="solar:maximize-square-bold"></iconify-icon> Perbesar</button></div><textarea class="ma-textarea" id="detPemantik"' + dis + '>' + esc(m.pertanyaan_pemantik || '') + '</textarea></div>' +
-                '</div>' +
-                '<div class="ma-form-grid ma-form-grid--4" style="margin-bottom:12px;">' +
-                '<div class="ma-field"><label class="ma-label">Menit / JP</label><input type="number" class="ma-input" id="detPerJp" value="' + m.alokasi_per_jp + '"' + dis + ' oninput="MA.recalcDetDuration(true)"></div>' +
-                '<div class="ma-field"><label class="ma-label">Jumlah JP</label><input type="number" class="ma-input" id="detJmlJp" value="' + m.jumlah_jp + '"' + dis + ' oninput="MA.recalcDetDuration(true)"></div>' +
-                '<div class="ma-field"><label class="ma-label">Pembukaan (mnt)</label><input type="number" class="ma-input" id="detDurBuka" value="' + m.durasi_pembukaan + '"' + dis + ' oninput="MA.recalcDetDuration(false)"></div>' +
-                '<div class="ma-field"><label class="ma-label">Inti / Penutup (mnt)</label><div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;"><input type="number" class="ma-input" id="detDurInti" value="' + m.durasi_inti + '"' + dis + ' oninput="MA.recalcDetDuration(false)"><input type="number" class="ma-input" id="detDurTutup" value="' + m.durasi_penutup + '"' + dis + ' oninput="MA.recalcDetDuration(false)"></div></div>' +
-                '</div>' +
-                '<div class="ma-duration-box' + (durExceeded ? ' is-exceeded' : '') + '" id="detDurationSummary" style="margin-bottom:14px;">' +
-                '<span>Total Alokasi: <strong>' + m.total_menit + ' Menit</strong> (' + m.jumlah_jp + ' JP &times; ' + m.alokasi_per_jp + ' mnt)</span>' +
-                '<span>Terpakai: <strong>' + sumDur + ' Menit</strong>' + (durExceeded ? ' — Melebihi Alokasi!' : '') + '</span>' +
-                '</div>' +
-                '<div class="ma-form-grid">' +
                 '<div class="ma-field ma-field--full"><label class="ma-label">Persiapan Pembelajaran</label><textarea class="ma-textarea" id="detPersiapan"' + dis + '>' + esc(m.persiapan_pembelajaran || '') + '</textarea></div>' +
-                '<div class="ma-field ma-field--full"><div class="ma-label-row"><label class="ma-label">Kegiatan Pendahuluan / Pembukaan</label><button type="button" class="ma-expand-btn" onclick="MA.openTextPopup(\'Kegiatan Pendahuluan\',\'detKegBuka\',' + (!ed) + ')"><iconify-icon icon="solar:maximize-square-bold"></iconify-icon> Perbesar</button></div><textarea class="ma-textarea" id="detKegBuka"' + dis + '>' + esc(m.kegiatan_pendahuluan || '') + '</textarea></div>' +
-                '<div class="ma-field ma-field--full"><div class="ma-label-row"><label class="ma-label">Kegiatan Inti</label><button type="button" class="ma-expand-btn" onclick="MA.openTextPopup(\'Kegiatan Inti\',\'detKegInti\',' + (!ed) + ')"><iconify-icon icon="solar:maximize-square-bold"></iconify-icon> Perbesar</button></div><textarea class="ma-textarea ma-textarea--lg" id="detKegInti"' + dis + '>' + esc(m.kegiatan_inti || '') + '</textarea></div>' +
-                '<div class="ma-field ma-field--full"><div class="ma-label-row"><label class="ma-label">Kegiatan Penutup</label><button type="button" class="ma-expand-btn" onclick="MA.openTextPopup(\'Kegiatan Penutup\',\'detKegTutup\',' + (!ed) + ')"><iconify-icon icon="solar:maximize-square-bold"></iconify-icon> Perbesar</button></div><textarea class="ma-textarea" id="detKegTutup"' + dis + '>' + esc(m.kegiatan_penutup || '') + '</textarea></div>' +
                 '</div>' +
                 '</div>' +
                 '</div>' +
 
-                // SECTION 6: ASESMEN, P5-PPRA & REFLEKSI
+                // SECTION 5: ASESMEN, P5-PPRA & REFLEKSI
                 '<div class="ma-section-card">' +
-                '<div class="ma-section-card__head"><h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:medal-star-circle-bold"></iconify-icon></span> 6. Asesmen, Profil Pelajar Pancasila &amp; Refleksi</h3></div>' +
+                '<div class="ma-section-card__head"><h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:medal-star-circle-bold"></iconify-icon></span> 5. Asesmen, Profil Pelajar Pancasila &amp; Refleksi</h3></div>' +
                 '<div class="ma-section-card__body">' +
                 '<div class="ma-form-grid">' +
                 '<div class="ma-field ma-field--full"><label class="ma-label">Profil Pelajar Pancasila &amp; Rahmatan Lil Alamin</label><textarea class="ma-textarea" id="detP5"' + dis + '>' + esc(m.profil_pelajar_pancasila || '') + '</textarea></div>' +
@@ -1891,10 +2479,10 @@
                 '</div>' +
                 '</div>' +
 
-                // SECTION 7: LKPD, GLOSARIUM & MULTI-LAMPIRAN + QR CODE
+                // SECTION 6: LKPD, GLOSARIUM & MULTI-LAMPIRAN + QR CODE
                 '<div class="ma-section-card">' +
                 '<div class="ma-section-card__head">' +
-                '<h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:qr-code-bold"></iconify-icon></span> 7. LKPD, Glosarium &amp; Lampiran Digital (QR Code)</h3>' +
+                '<h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:qr-code-bold"></iconify-icon></span> 6. LKPD, Glosarium &amp; Lampiran Digital (QR Code)</h3>' +
                 uploadToolsHtml +
                 '</div>' +
                 '<div class="ma-section-card__body">' +
@@ -1908,14 +2496,18 @@
                 '</div>' +
                 '</div>' +
 
-                // SECTION 8: EKOSISTEM KBM TERINTEGRASI (PRESENSI, TUGAS & PROYEK)
+                // SECTION 7: EKOSISTEM KBM TERINTEGRASI (PRESENSI, TUGAS & PROYEK)
                 (function () {
                     const tugasList = d.tugas_list || [];
                     const proyekList = d.proyek_list || [];
                     const qBase = '?id_kelas=' + encodeURIComponent(m.id_kelas || 0) + '&id_kmp=' + encodeURIComponent(m.id_kelas_mata_pelajaran || 0);
-                    const urlAbsensi = CFG.baseUrl + '/dashboard/guru/absensi' + qBase + '&pertemuan=' + encodeURIComponent(m.pertemuan_ke || 1);
                     const urlTugas = CFG.baseUrl + '/dashboard/guru/tugas' + qBase + '&id_modul_ajar=' + encodeURIComponent(m.id);
                     const urlProyek = CFG.baseUrl + '/dashboard/guru/proyek' + qBase + '&id_modul_ajar=' + encodeURIComponent(m.id);
+
+                    const absensiBtns = pertList.slice(0, 4).map(function (pt) {
+                        const uAbs = CFG.baseUrl + '/dashboard/guru/absensi' + qBase + '&pertemuan=' + encodeURIComponent(pt.pertemuan_ke || 1);
+                        return '<a class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" href="' + esc(uAbs) + '"><iconify-icon icon="solar:user-check-bold"></iconify-icon> Presensi P' + esc(pt.pertemuan_ke) + '</a>';
+                    }).join('');
 
                     const tugasHtml = tugasList.length
                         ? tugasList.map(function (t) {
@@ -1937,9 +2529,9 @@
 
                     return '<div class="ma-section-card">' +
                         '<div class="ma-section-card__head">' +
-                        '<h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:link-circle-bold"></iconify-icon></span> 8. Integrasi KBM (Presensi, Tugas &amp; Proyek P5)</h3>' +
+                        '<h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:link-circle-bold"></iconify-icon></span> 7. Integrasi KBM (Presensi, Tugas &amp; Proyek P5)</h3>' +
                         '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
-                        '<a class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" href="' + esc(urlAbsensi) + '"><iconify-icon icon="solar:user-check-bold"></iconify-icon> Presensi Pertemuan ' + esc(m.pertemuan_ke) + '</a>' +
+                        absensiBtns +
                         '<a class="ilmuna-btn ilmuna-btn--light-outline ilmuna-btn--sm" href="' + esc(urlTugas) + '"><iconify-icon icon="solar:clipboard-text-bold"></iconify-icon> Kelola Tugas</a>' +
                         '<a class="ilmuna-btn ilmuna-btn--teal ilmuna-btn--sm" href="' + esc(urlProyek) + '"><iconify-icon icon="solar:rocket-2-bold"></iconify-icon> Kelola Proyek &amp; P5</a>' +
                         '</div>' +
@@ -1953,14 +2545,16 @@
                         '</div>';
                 })();
 
-            if (window.IlmunaCalendar && typeof window.IlmunaCalendar.bind === 'function' && ed) {
-                window.IlmunaCalendar.bind('#detTanggal', false, 'date');
-                window.IlmunaCalendar.bind('#detJamMulai, #detJamSelesai', true, 'time');
+            if (ed) {
+                this.renderDetActivePertEditor();
             }
         },
 
         toggleDetailEdit(enable) {
             if (!CFG.canManageModul) return;
+            const m = this.state.activeDetail && this.state.activeDetail.modul;
+            this.state.detPertemuanList = this.cloneModulPertemuanList(m);
+            this.state.detActivePertIdx = 0;
             this.state.detailEditMode = !!enable;
             this.renderDetailView();
         },
@@ -1969,50 +2563,51 @@
             const d = this.state.activeDetail;
             if (!d) return;
             const cpId = Number(document.getElementById('detCpSelect').value) || 0;
-            const tpSel = document.getElementById('detTpSelect');
-            const filtered = cpId ? (d.tp_list || []).filter(function (t) { return Number(t.id_cp) === cpId; }) : (d.tp_list || []);
-            tpSel.innerHTML = '<option value="0">-- Pilih TP --</option>' + filtered.map(function (t) {
-                const lbl = (t.kode_tp ? '[' + t.kode_tp + '] ' : '') + (t.materi_pokok ? t.materi_pokok + ' — ' : '') + String(t.tp || '').slice(0, 90);
-                return '<option value="' + t.id + '">' + esc(lbl) + '</option>';
-            }).join('');
-            this.updateDetailAutoTitle();
-        },
-
-        onDetailTpSelectChange() {
-            const d = this.state.activeDetail;
-            if (!d) return;
-            const tpId = Number(document.getElementById('detTpSelect').value) || 0;
-            const found = (d.tp_list || []).find(function (t) { return Number(t.id) === tpId; });
-            if (found) {
-                document.getElementById('detTpCustom').value = (found.kode_tp ? '[' + found.kode_tp + '] ' : '') + found.tp;
-                const babInp = document.getElementById('detNamaBab');
-                if (babInp && (found.bab_nama || found.materi_pokok)) {
-                    babInp.value = found.bab_nama || found.materi_pokok || '';
-                }
-                const atps = (found.atp_list || []).map(function (a) { return '• ' + a.atp; });
-                const itps = (found.itp_list || []).map(function (i) { return (i.kode_itp ? '[' + i.kode_itp + '] ' : '• ') + i.itp; });
-                if (atps.length) document.getElementById('detAtpCustom').value = atps.join('\n');
-                if (itps.length) document.getElementById('detItpCustom').value = itps.join('\n');
-            }
+            const validTps = cpId ? (d.tp_list || []).filter(function (t) { return Number(t.id_cp) === cpId; }) : (d.tp_list || []);
+            const validSet = {};
+            validTps.forEach(function (t) { validSet[Number(t.id)] = true; });
+            (this.state.detPertemuanList || []).forEach(function (p) {
+                p.tp_ids = (p.tp_ids || []).filter(function (tid) { return !!validSet[Number(tid)]; });
+            });
+            this.renderDetTpChecklist();
+            this.renderDetPertemuanTabs();
             this.updateDetailAutoTitle();
         },
 
         updateDetailAutoTitle() {
             const d = this.state.activeDetail;
             if (!d) return;
-            const pert = document.getElementById('detPertemuan') ? document.getElementById('detPertemuan').value : (d.modul.pertemuan_ke || 1);
-            const cpId = document.getElementById('detCpSelect') ? Number(document.getElementById('detCpSelect').value) : 0;
-            const tpId = document.getElementById('detTpSelect') ? Number(document.getElementById('detTpSelect').value) : 0;
+            const cpId = document.getElementById('detCpSelect') ? Number(document.getElementById('detCpSelect').value) : ((d.modul.cp_ids && d.modul.cp_ids[0]) ? Number(d.modul.cp_ids[0]) : 0);
+            const list = this.state.detPertemuanList || [];
+            const pertNums = [];
+            const unionTpIds = [];
+            list.forEach(function (p, idx) {
+                const pk = Math.max(1, parseInt(p.pertemuan_ke, 10) || (idx + 1));
+                if (pertNums.indexOf(pk) === -1) pertNums.push(pk);
+                (p.tp_ids || []).forEach(function (tid) {
+                    const n = Number(tid);
+                    if (n > 0 && unionTpIds.indexOf(n) === -1) unionTpIds.push(n);
+                });
+            });
             const tpCustom = document.getElementById('detTpCustom') ? document.getElementById('detTpCustom').value : '';
             const jEl = document.getElementById('detJudul');
             if (jEl) {
-                jEl.value = computeAutoModulTitle(pert, cpId ? [cpId] : [], d.cp_list || [], tpId ? [tpId] : [], d.tp_list || [], tpCustom);
+                jEl.value = computeAutoModulTitle(
+                    pertNums[0] || (d.modul.pertemuan_ke || 1),
+                    cpId ? [cpId] : [],
+                    d.cp_list || [],
+                    unionTpIds,
+                    d.tp_list || [],
+                    tpCustom,
+                    pertNums
+                );
             }
         },
 
         async applySintaksToDetail() {
-            const ids = Array.from(document.querySelectorAll('.det-model-chk:checked')).map(function (c) { return Number(c.value); });
-            const metodeIds = Array.from(document.querySelectorAll('.det-metode-chk:checked')).map(function (c) { return Number(c.value); });
+            const p = this.getActiveDetPert();
+            const ids = (p && Array.isArray(p.model_ids)) ? p.model_ids : Array.from(document.querySelectorAll('.det-model-chk:checked')).map(function (c) { return Number(c.value); });
+            const metodeIds = (p && Array.isArray(p.metode_ids)) ? p.metode_ids : Array.from(document.querySelectorAll('.det-metode-chk:checked')).map(function (c) { return Number(c.value); });
             if (!ids.length && !metodeIds.length) {
                 notify('warning', 'Centang minimal 1 Model atau Metode Pembelajaran terlebih dahulu.');
                 return;
@@ -2027,116 +2622,174 @@
                 if (bEl && !bEl.value.trim()) bEl.value = tpl.pembukaan || '';
                 if (iEl) iEl.value = tpl.inti || '';
                 if (tEl && !tEl.value.trim()) tEl.value = tpl.penutup || '';
-                notify('success', 'Sintaks model & metode berhasil dilebur menjadi 1 alur terpadu ke Kegiatan Pembelajaran.');
+                this.syncDomToActiveDetPert();
+                notify('success', 'Sintaks model & metode berhasil dilebur ke Pertemuan ke-' + (p ? p.pertemuan_ke : 1) + '.');
             } catch (err) {
                 notify('error', err.message || 'Gagal melebur sintaks model & metode.');
             }
         },
 
-            recalcDetDuration(autoSplit) {
-                const perJp = Math.max(10, parseInt(document.getElementById('detPerJp').value, 10) || 45);
-                const jmlJp = Math.max(1, parseInt(document.getElementById('detJmlJp').value, 10) || 2);
-                const total = perJp * jmlJp;
-                const eB = document.getElementById('detDurBuka');
-                const eI = document.getElementById('detDurInti');
-                const eT = document.getElementById('detDurTutup');
-                if (autoSplit) {
-                    const b = Math.round(total * 0.15);
-                    const i = Math.round(total * 0.70);
-                    eB.value = b; eI.value = i; eT.value = Math.max(5, total - b - i);
-                }
-                const sum = (parseInt(eB.value, 10) || 0) + (parseInt(eI.value, 10) || 0) + (parseInt(eT.value, 10) || 0);
-                const box = document.getElementById('detDurationSummary');
-                if (box) {
-                    box.classList.toggle('is-exceeded', sum > total);
-                    box.innerHTML = '<span>Total Alokasi: <strong>' + total + ' Menit</strong> (' + jmlJp + ' JP &times; ' + perJp + ' mnt)</span>' +
-                        '<span>Terpakai: <strong>' + sum + ' Menit</strong>' + (sum > total ? ' — Melebihi Alokasi!' : '') + '</span>';
-                }
-            },
+        recalcDetDuration(autoSplit) {
+            const perJp = Math.max(10, parseInt(document.getElementById('detPerJp').value, 10) || 45);
+            const jmlJp = Math.max(1, parseInt(document.getElementById('detJmlJp').value, 10) || 2);
+            const total = perJp * jmlJp;
+            const eB = document.getElementById('detDurBuka');
+            const eI = document.getElementById('detDurInti');
+            const eT = document.getElementById('detDurTutup');
+            if (autoSplit) {
+                const b = Math.round(total * 0.15);
+                const i = Math.round(total * 0.70);
+                eB.value = b; eI.value = i; eT.value = Math.max(5, total - b - i);
+            }
+            const bVal = parseInt(eB.value, 10) || 0;
+            const iVal = parseInt(eI.value, 10) || 0;
+            const tVal = parseInt(eT.value, 10) || 0;
+            const sum = bVal + iVal + tVal;
+            const p = this.getActiveDetPert();
+            if (p) {
+                p.alokasi_per_jp = perJp;
+                p.jumlah_jp = jmlJp;
+                p.durasi_pembukaan = bVal;
+                p.durasi_inti = iVal;
+                p.durasi_penutup = tVal;
+            }
+            const box = document.getElementById('detDurationSummary');
+            if (box) {
+                box.classList.toggle('is-exceeded', sum > total);
+                box.innerHTML = '<span>Alokasi Pertemuan ke-' + esc(p ? p.pertemuan_ke : 1) + ': <strong>' + total + ' Menit</strong> (' + jmlJp + ' JP &times; ' + perJp + ' mnt)</span>' +
+                    '<span>Terpakai: <strong>' + sum + ' Menit</strong>' + (sum > total ? ' — Melebihi Alokasi!' : '') + '</span>';
+            }
+            this.renderDetPertemuanTabs();
+        },
 
         async saveDetailChanges() {
-                const m = this.state.activeDetail && this.state.activeDetail.modul;
-                if (!m) return;
-                const cpId = Number(document.getElementById('detCpSelect').value) || 0;
-                const tpId = Number(document.getElementById('detTpSelect').value) || 0;
-                try {
-                    const payload = {
-                        id: m.id,
-                        nama_bab: document.getElementById('detNamaBab') ? document.getElementById('detNamaBab').value.trim() : '',
-                        pertemuan_ke: parseInt(document.getElementById('detPertemuan').value, 10) || 1,
-                        fase: document.getElementById('detFase').value.trim(),
-                        tahun_pelajaran: document.getElementById('detTahun').value,
-                        semester: document.getElementById('detSemester').value,
-                        tanggal: document.getElementById('detTanggal').value.trim(),
-                        jam_mulai: document.getElementById('detJamMulai').value,
-                        jam_selesai: document.getElementById('detJamSelesai').value,
-                        target_peserta_didik: document.getElementById('detTargetDidik').value.trim(),
-                        id_materi: document.getElementById('detMateriId').value || 0,
-                        cp_ids: cpId ? [cpId] : [],
-                        tp_ids: tpId ? [tpId] : [],
-                        model_ids: Array.from(document.querySelectorAll('.det-model-chk:checked')).map(function (c) { return Number(c.value); }),
-                        metode_ids: Array.from(document.querySelectorAll('.det-metode-chk:checked')).map(function (c) { return Number(c.value); }),
-                        tp_custom: document.getElementById('detTpCustom').value.trim(),
-                        itp_custom: document.getElementById('detItpCustom').value.trim(),
-                        atp_custom: document.getElementById('detAtpCustom').value.trim(),
-                        media_pembelajaran: document.getElementById('detMedia').value.trim(),
-                        sumber_belajar: document.getElementById('detSumber').value.trim(),
-                        pemahaman_bermakna: document.getElementById('detPemahaman').value.trim(),
-                        pertanyaan_pemantik: document.getElementById('detPemantik').value.trim(),
-                        alokasi_per_jp: parseInt(document.getElementById('detPerJp').value, 10) || 45,
-                        jumlah_jp: parseInt(document.getElementById('detJmlJp').value, 10) || 2,
-                        durasi_pembukaan: parseInt(document.getElementById('detDurBuka').value, 10) || 15,
-                        durasi_inti: parseInt(document.getElementById('detDurInti').value, 10) || 60,
-                        durasi_penutup: parseInt(document.getElementById('detDurTutup').value, 10) || 15,
-                        persiapan_pembelajaran: document.getElementById('detPersiapan').value.trim(),
-                        kegiatan_pendahuluan: document.getElementById('detKegBuka').value.trim(),
-                        kegiatan_inti: document.getElementById('detKegInti').value.trim(),
-                        kegiatan_penutup: document.getElementById('detKegTutup').value.trim(),
-                        profil_pelajar_pancasila: document.getElementById('detP5').value.trim(),
-                        asesmen_diagnostik: document.getElementById('detAsDiag').value.trim(),
-                        asesmen_formatif: document.getElementById('detAsForm').value.trim(),
-                        asesmen_sumatif: document.getElementById('detAsSum').value.trim(),
-                        pengayaan_remedial: document.getElementById('detPengRem').value.trim(),
-                        refleksi_guru: document.getElementById('detRefGuru').value.trim(),
-                        refleksi_siswa: document.getElementById('detRefSiswa').value.trim(),
-                        lkpd: document.getElementById('detLkpd').value.trim(),
-                        bahan_bacaan: document.getElementById('detBahan').value.trim(),
-                        glosarium: document.getElementById('detGlosarium').value.trim()
-                    };
-                    const res = await apiPost('update_modul', payload);
-                    notify('success', res.message);
-                    await this.openModulDetail(m.id, false, true);
-                } catch (err) {
-                    notify('error', err.message);
+            const m = this.state.activeDetail && this.state.activeDetail.modul;
+            if (!m) return;
+            this.syncDomToActiveDetPert();
+            const list = this.state.detPertemuanList || [];
+            if (!list.length) {
+                notify('warning', 'Minimal harus ada 1 pertemuan.');
+                return;
+            }
+            for (let i = 0; i < list.length; i++) {
+                if (!Array.isArray(list[i].tp_ids) || !list[i].tp_ids.length) {
+                    this.state.detActivePertIdx = i;
+                    this.renderDetActivePertEditor();
+                    notify('warning', 'Pertemuan ke-' + (list[i].pertemuan_ke || (i + 1)) + ' belum memiliki TP terpilih. Centang minimal 1 TP.');
+                    return;
                 }
-            },
+            }
+            const cpId = Number(document.getElementById('detCpSelect').value) || 0;
+            const primaryP = list[0];
+            const unionTpIds = [];
+            const unionModelIds = [];
+            const unionMetodeIds = [];
+            list.forEach(function (p) {
+                (p.tp_ids || []).forEach(function (v) { const n = Number(v); if (n > 0 && unionTpIds.indexOf(n) === -1) unionTpIds.push(n); });
+                (p.model_ids || []).forEach(function (v) { const n = Number(v); if (n > 0 && unionModelIds.indexOf(n) === -1) unionModelIds.push(n); });
+                (p.metode_ids || []).forEach(function (v) { const n = Number(v); if (n > 0 && unionMetodeIds.indexOf(n) === -1) unionMetodeIds.push(n); });
+            });
+            try {
+                const payload = {
+                    id: m.id,
+                    nama_bab: document.getElementById('detNamaBab') ? document.getElementById('detNamaBab').value.trim() : '',
+                    pertemuan_ke: primaryP.pertemuan_ke || 1,
+                    fase: document.getElementById('detFase').value.trim(),
+                    tahun_pelajaran: document.getElementById('detTahun').value,
+                    semester: document.getElementById('detSemester').value,
+                    tanggal: primaryP.tanggal || '',
+                    jam_mulai: primaryP.jam_mulai || '07:30',
+                    jam_selesai: primaryP.jam_selesai || '09:00',
+                    target_peserta_didik: document.getElementById('detTargetDidik').value.trim(),
+                    id_materi: document.getElementById('detMateriId').value || 0,
+                    cp_ids: cpId ? [cpId] : [],
+                    tp_ids: unionTpIds,
+                    model_ids: unionModelIds,
+                    metode_ids: unionMetodeIds,
+                    pertemuan_list: list,
+                    tp_custom: primaryP.tp_custom || '',
+                    itp_custom: primaryP.itp_custom || '',
+                    atp_custom: primaryP.atp_custom || '',
+                    media_pembelajaran: document.getElementById('detMedia').value.trim(),
+                    sumber_belajar: document.getElementById('detSumber').value.trim(),
+                    pemahaman_bermakna: document.getElementById('detPemahaman').value.trim(),
+                    pertanyaan_pemantik: document.getElementById('detPemantik').value.trim(),
+                    alokasi_per_jp: primaryP.alokasi_per_jp || 45,
+                    jumlah_jp: primaryP.jumlah_jp || 2,
+                    durasi_pembukaan: primaryP.durasi_pembukaan || 14,
+                    durasi_inti: primaryP.durasi_inti || 63,
+                    durasi_penutup: primaryP.durasi_penutup || 13,
+                    persiapan_pembelajaran: document.getElementById('detPersiapan').value.trim(),
+                    kegiatan_pendahuluan: primaryP.kegiatan_pendahuluan || '',
+                    kegiatan_inti: primaryP.kegiatan_inti || '',
+                    kegiatan_penutup: primaryP.kegiatan_penutup || '',
+                    profil_pelajar_pancasila: document.getElementById('detP5').value.trim(),
+                    asesmen_diagnostik: document.getElementById('detAsDiag').value.trim(),
+                    asesmen_formatif: document.getElementById('detAsForm').value.trim(),
+                    asesmen_sumatif: document.getElementById('detAsSum').value.trim(),
+                    pengayaan_remedial: document.getElementById('detPengRem').value.trim(),
+                    refleksi_guru: document.getElementById('detRefGuru').value.trim(),
+                    refleksi_siswa: document.getElementById('detRefSiswa').value.trim(),
+                    lkpd: document.getElementById('detLkpd').value.trim(),
+                    bahan_bacaan: document.getElementById('detBahan').value.trim(),
+                    glosarium: document.getElementById('detGlosarium').value.trim()
+                };
+                const res = await apiPost('update_modul', payload);
+                notify('success', res.message);
+                await this.openModulDetail(m.id, false, true);
+            } catch (err) {
+                notify('error', err.message);
+            }
+        },
 
-            selectExecStatus(key, val) {
-                const inp = document.getElementById('execStatus_' + key);
-                if (inp) inp.value = val;
-                document.querySelectorAll('[data-exec-key="' + key + '"]').forEach(function (btn) {
-                    btn.classList.remove('is-belum', 'is-sebagian', 'is-terlaksana');
-                    if (btn.getAttribute('data-exec-val') === val) btn.classList.add('is-' + val);
-                });
-            },
+        selectExecStatus(key, val) {
+            const inp = document.getElementById('execStatus_' + key);
+            if (inp) inp.value = val;
+            document.querySelectorAll('[data-exec-key="' + key + '"]').forEach(function (btn) {
+                btn.classList.remove('is-belum', 'is-sebagian', 'is-terlaksana');
+                if (btn.getAttribute('data-exec-val') === val) btn.classList.add('is-' + val);
+            });
+        },
 
         async saveKeterlaksanaan(id) {
-                try {
-                    const res = await apiPost('save_keterlaksanaan', {
-                        id: id,
-                        status_pembukaan: document.getElementById('execStatus_pembukaan').value,
-                        status_inti: document.getElementById('execStatus_inti').value,
-                        status_penutup: document.getElementById('execStatus_penutup').value,
-                        catatan_pembukaan: document.getElementById('execNote_pembukaan').value.trim(),
-                        catatan_inti: document.getElementById('execNote_inti').value.trim(),
-                        catatan_penutup: document.getElementById('execNote_penutup').value.trim()
-                    });
-                    notify('success', res.message);
-                    await this.openModulDetail(id, false, true);
-                } catch (err) {
-                    notify('error', err.message);
-                }
-            },
+            const m = this.state.activeDetail && this.state.activeDetail.modul;
+            const pertList = (m && Array.isArray(m.pertemuan_list) && m.pertemuan_list.length) ? m.pertemuan_list : [m || {}];
+            const perList = pertList.map(function (pt, idx) {
+                const stB = document.getElementById('execStatus_' + idx + '_pembukaan');
+                const stI = document.getElementById('execStatus_' + idx + '_inti');
+                const stT = document.getElementById('execStatus_' + idx + '_penutup');
+                const ntB = document.getElementById('execNote_' + idx + '_pembukaan');
+                const ntI = document.getElementById('execNote_' + idx + '_inti');
+                const ntT = document.getElementById('execNote_' + idx + '_penutup');
+                return {
+                    id: Number(pt.id || 0),
+                    pertemuan_ke: Number(pt.pertemuan_ke || (idx + 1)),
+                    status_pembukaan: stB ? stB.value : 'belum',
+                    status_inti: stI ? stI.value : 'belum',
+                    status_penutup: stT ? stT.value : 'belum',
+                    catatan_pembukaan: ntB ? ntB.value.trim() : '',
+                    catatan_inti: ntI ? ntI.value.trim() : '',
+                    catatan_penutup: ntT ? ntT.value.trim() : ''
+                };
+            });
+            const first = perList[0] || {};
+            try {
+                const res = await apiPost('save_keterlaksanaan', {
+                    id: id,
+                    pertemuan_keterlaksanaan: perList,
+                    status_pembukaan: first.status_pembukaan || 'belum',
+                    status_inti: first.status_inti || 'belum',
+                    status_penutup: first.status_penutup || 'belum',
+                    catatan_pembukaan: first.catatan_pembukaan || '',
+                    catatan_inti: first.catatan_inti || '',
+                    catatan_penutup: first.catatan_penutup || ''
+                });
+                notify('success', res.message);
+                await this.openModulDetail(id, false, true);
+            } catch (err) {
+                notify('error', err.message);
+            }
+        },
 
         async togglePublishModul(id) {
                 const m = this.state.activeDetail && this.state.activeDetail.modul;
@@ -2249,8 +2902,214 @@
             },
 
         /* ======================================================================
-         * 6-STEP WIZARD CREATE MODUL AJAR (KHUSUS GURU — CP -> TP -> ATP/ITP -> PERTEMUAN)
+         * 6-STEP WIZARD CREATE MODUL AJAR (KHUSUS GURU — MULTI-PERTEMUAN & MULTI-TP CHECKLIST)
          * ====================================================================== */
+        getActiveWizPert() {
+                if (!Array.isArray(this.state.wizPertemuanList) || !this.state.wizPertemuanList.length) {
+                    this.state.wizPertemuanList = [createEmptyPertemuanObj(this.state.wizNextPertDefault || 1)];
+                    this.state.wizActivePertIdx = 0;
+                }
+                if (this.state.wizActivePertIdx < 0 || this.state.wizActivePertIdx >= this.state.wizPertemuanList.length) {
+                    this.state.wizActivePertIdx = 0;
+                }
+                return this.state.wizPertemuanList[this.state.wizActivePertIdx];
+            },
+
+            syncDomToActiveWizPert() {
+                const p = this.getActiveWizPert();
+                if (!p) return;
+                const valOf = function (id, fallback) {
+                    const el = document.getElementById(id);
+                    return el ? el.value : fallback;
+                };
+                p.id_jadwal_pelajaran = parseInt(valOf('wizJadwalId', '0'), 10) || 0;
+                p.id_prosem_detail = parseInt(valOf('wizProsemDetailId', '0'), 10) || 0;
+                p.pertemuan_ke = Math.max(1, parseInt(valOf('wizPertemuanKe', String(p.pertemuan_ke || 1)), 10) || 1);
+                p.tanggal = String(valOf('wizTanggal', '') || '').trim();
+                p.jam_mulai = String(valOf('wizJamMulai', '07:30') || '07:30').trim();
+                p.jam_selesai = String(valOf('wizJamSelesai', '09:00') || '09:00').trim();
+                p.alokasi_per_jp = Math.max(10, parseInt(valOf('wizAlokasiPerJp', '45'), 10) || 45);
+                p.jumlah_jp = Math.max(1, parseInt(valOf('wizJumlahJp', '2'), 10) || 2);
+                p.durasi_pembukaan = Math.max(0, parseInt(valOf('wizDurPembukaan', '14'), 10) || 0);
+                p.durasi_inti = Math.max(0, parseInt(valOf('wizDurInti', '63'), 10) || 0);
+                p.durasi_penutup = Math.max(0, parseInt(valOf('wizDurPenutup', '13'), 10) || 0);
+                p.tp_ids = (this.state.wizSelectedTpIds || []).slice();
+                p.tp_custom = String(valOf('wizTpCustom', '') || '').trim();
+                p.atp_custom = String(valOf('wizAtpCustom', '') || '').trim();
+                p.itp_custom = String(valOf('wizItpCustom', '') || '').trim();
+                p.model_ids = (this.state.wizSelectedModelIds || []).slice();
+                p.metode_ids = (this.state.wizSelectedMetodeIds || []).slice();
+                p.kegiatan_pendahuluan = String(valOf('wizKegPendahuluan', '') || '').trim();
+                p.kegiatan_inti = String(valOf('wizKegInti', '') || '').trim();
+                p.kegiatan_penutup = String(valOf('wizKegPenutup', '') || '').trim();
+            },
+
+            loadActiveWizPertToDom() {
+                const p = this.getActiveWizPert();
+                if (!p) return;
+                const setVal = function (id, val) {
+                    const el = document.getElementById(id);
+                    if (el) el.value = (val === null || val === undefined) ? '' : String(val);
+                };
+                this.state.wizSelectedTpIds = Array.isArray(p.tp_ids) ? p.tp_ids.slice() : [];
+                this.state.wizSelectedTpId = this.state.wizSelectedTpIds.length ? this.state.wizSelectedTpIds[0] : 0;
+                this.state.wizSelectedModelIds = Array.isArray(p.model_ids) ? p.model_ids.slice() : [];
+                this.state.wizSelectedMetodeIds = Array.isArray(p.metode_ids) ? p.metode_ids.slice() : [];
+
+                setVal('wizJadwalId', p.id_jadwal_pelajaran || 0);
+                setVal('wizProsemDetailId', p.id_prosem_detail || 0);
+                setVal('wizPertemuanKe', p.pertemuan_ke || 1);
+                setVal('wizTanggal', p.tanggal || '');
+                setVal('wizJamMulai', p.jam_mulai || '07:30');
+                setVal('wizJamSelesai', p.jam_selesai || '09:00');
+                setVal('wizAlokasiPerJp', p.alokasi_per_jp || 45);
+                setVal('wizJumlahJp', p.jumlah_jp || 2);
+                setVal('wizDurPembukaan', p.durasi_pembukaan);
+                setVal('wizDurInti', p.durasi_inti);
+                setVal('wizDurPenutup', p.durasi_penutup);
+                setVal('wizTpCustom', p.tp_custom || '');
+                setVal('wizAtpCustom', p.atp_custom || '');
+                setVal('wizItpCustom', p.itp_custom || '');
+                setVal('wizKegPendahuluan', p.kegiatan_pendahuluan || '');
+                setVal('wizKegInti', p.kegiatan_inti || '');
+                setVal('wizKegPenutup', p.kegiatan_penutup || '');
+
+                this.renderWizPertemuanTabs();
+                this.renderWizTpChecklist();
+                this.renderWizardModelGrid();
+                this.renderWizardMetodeGrid();
+                this.renderWizSintaksPreview();
+                this.renderWizMetodePreview();
+                this.recalcWizDuration(false);
+                this.updateWizAutoTitle();
+            },
+
+            renderWizPertemuanTabs() {
+                const list = this.state.wizPertemuanList || [];
+                const activeIdx = this.state.wizActivePertIdx || 0;
+                const activePert = list[activeIdx] || { pertemuan_ke: 1, tp_ids: [] };
+
+                let totalJpAll = 0;
+                list.forEach(function (item) { totalJpAll += Math.max(1, parseInt(item.jumlah_jp, 10) || 2); });
+
+                const summaryPill = document.getElementById('wizPertSummaryPill');
+                if (summaryPill) {
+                    summaryPill.textContent = list.length + ' Pertemuan • Total ' + totalJpAll + ' JP';
+                }
+                const pertLbl = 'Pertemuan ke-' + (activePert.pertemuan_ke || (activeIdx + 1));
+                ['wizActivePertBadge1', 'wizActivePertBadge2', 'wizActivePertBadge4'].forEach(function (bid) {
+                    const bEl = document.getElementById(bid);
+                    if (bEl) bEl.textContent = pertLbl;
+                });
+
+                const tabsHtml = list.map(function (item, idx) {
+                    const isAct = idx === activeIdx;
+                    const tpCnt = Array.isArray(item.tp_ids) ? item.tp_ids.length : 0;
+                    const delBtn = list.length > 1
+                        ? '<span class="ma-pert-tab__del" role="button" tabindex="0" title="Hapus Pertemuan ini" onclick="MA.removeWizPertemuan(' + idx + ', event)">&times;</span>'
+                        : '';
+                    return '<button type="button" class="ma-pert-tab' + (isAct ? ' is-active' : '') + '" onclick="MA.switchWizPertemuan(' + idx + ')">' +
+                        '<span>Pertemuan ' + esc(item.pertemuan_ke || (idx + 1)) + '</span>' +
+                        '<span class="ma-pert-tab__badge' + (tpCnt === 0 ? ' is-warn' : '') + '">' + tpCnt + ' TP</span>' +
+                        delBtn +
+                        '</button>';
+                }).join('') +
+                    '<button type="button" class="ma-pert-add-btn" onclick="MA.addWizPertemuan()">' +
+                    '<iconify-icon icon="solar:add-circle-bold"></iconify-icon> Tambah Pertemuan' +
+                    '</button>';
+
+                ['wizPertemuanTabs', 'wizPertemuanTabsStep2', 'wizPertemuanTabsStep4'].forEach(function (cid) {
+                    const cont = document.getElementById(cid);
+                    if (cont) cont.innerHTML = tabsHtml;
+                });
+            },
+
+        async switchWizPertemuan(idx) {
+                const list = this.state.wizPertemuanList || [];
+                if (idx < 0 || idx >= list.length || idx === this.state.wizActivePertIdx) return;
+                this.syncDomToActiveWizPert();
+                this.state.wizActivePertIdx = idx;
+                this.loadActiveWizPertToDom();
+                await this.loadWizardPlanningSlots(false);
+            },
+
+        async addWizPertemuan() {
+                this.syncDomToActiveWizPert();
+                const list = this.state.wizPertemuanList || [];
+                let maxP = 0;
+                list.forEach(function (it) {
+                    const pk = parseInt(it.pertemuan_ke, 10) || 0;
+                    if (pk > maxP) maxP = pk;
+                });
+                const prev = list[this.state.wizActivePertIdx] || list[list.length - 1] || {};
+                const nextPert = createEmptyPertemuanObj(maxP + 1, {
+                    jam_mulai: prev.jam_mulai || '07:30',
+                    jam_selesai: prev.jam_selesai || '09:00',
+                    alokasi_per_jp: prev.alokasi_per_jp || 45,
+                    jumlah_jp: prev.jumlah_jp || 2
+                });
+                list.push(nextPert);
+                this.state.wizActivePertIdx = list.length - 1;
+                this.loadActiveWizPertToDom();
+                notify('info', 'Pertemuan ke-' + nextPert.pertemuan_ke + ' ditambahkan. Silakan centang 1 atau lebih TP untuk pertemuan ini.');
+            },
+
+        async removeWizPertemuan(idx, ev) {
+                if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+                const list = this.state.wizPertemuanList || [];
+                if (list.length <= 1) {
+                    notify('warning', 'Minimal harus ada 1 pertemuan dalam modul ajar.');
+                    return;
+                }
+                this.syncDomToActiveWizPert();
+                list.splice(idx, 1);
+                if (this.state.wizActivePertIdx >= list.length) {
+                    this.state.wizActivePertIdx = list.length - 1;
+                }
+                this.loadActiveWizPertToDom();
+                await this.loadWizardPlanningSlots(false);
+            },
+
+            onWizPertemuanKeInput() {
+                const p = this.getActiveWizPert();
+                const val = Math.max(1, parseInt(document.getElementById('wizPertemuanKe').value, 10) || 1);
+                if (p) p.pertemuan_ke = val;
+                this.renderWizPertemuanTabs();
+                this.updateWizAutoTitle();
+            },
+
+        async copyWizPedagogyToAll() {
+                this.syncDomToActiveWizPert();
+                const list = this.state.wizPertemuanList || [];
+                if (list.length <= 1) {
+                    notify('info', 'Saat ini baru ada 1 pertemuan di modul ajar ini.');
+                    return;
+                }
+                const cur = this.getActiveWizPert();
+                if (!cur.model_ids.length && !cur.metode_ids.length) {
+                    notify('warning', 'Pilih minimal 1 Model atau Metode pada pertemuan aktif terlebih dahulu.');
+                    return;
+                }
+                let mergedTpl = this.state.wizMergedPedagogy;
+                if (!mergedTpl) {
+                    try {
+                        const res = await apiPost('merge_pedagogy', { model_ids: cur.model_ids, metode_ids: cur.metode_ids });
+                        mergedTpl = res.data || null;
+                    } catch (e) {}
+                }
+                list.forEach(function (it, i) {
+                    if (i === this.state.wizActivePertIdx) return;
+                    it.model_ids = cur.model_ids.slice();
+                    it.metode_ids = cur.metode_ids.slice();
+                    if (mergedTpl) {
+                        if (!it.kegiatan_pendahuluan) it.kegiatan_pendahuluan = mergedTpl.pembukaan || '';
+                        if (!it.kegiatan_inti) it.kegiatan_inti = mergedTpl.inti || '';
+                        if (!it.kegiatan_penutup) it.kegiatan_penutup = mergedTpl.penutup || '';
+                    }
+                }, this);
+                notify('success', 'Model & Metode pertemuan ini berhasil disalin ke seluruh ' + list.length + ' pertemuan.');
+            },
+
         async openCreateWizard(preselectKmpId, prefillTp) {
                 if (!CFG.canManageModul) {
                     notify('info', 'Administrator hanya memantau, membuka kunci Final, dan mengunduh PDF.');
@@ -2266,8 +3125,13 @@
                 this.state.wizSlots = [];
                 this.state.wizSelectedCpId = 0;
                 this.state.wizSelectedTpId = 0;
+                this.state.wizSelectedTpIds = [];
                 this.state.wizSelectedModelIds = [];
                 this.state.wizSelectedMetodeIds = [];
+                this.state.wizMergedPedagogy = null;
+                this.state.wizNextPertDefault = 1;
+                this.state.wizPertemuanList = [createEmptyPertemuanObj(1)];
+                this.state.wizActivePertIdx = 0;
 
                 document.getElementById('wizJadwalId').value = '0';
                 document.getElementById('wizProsemDetailId').value = '0';
@@ -2279,8 +3143,11 @@
                 document.getElementById('wizSelectedFilesInfo').textContent = '';
                 document.getElementById('wizLinksList').innerHTML = '';
                 document.getElementById('wizQuotaWrap').style.display = 'none';
+                const tpSearchEl = document.getElementById('wizTpSearch');
+                if (tpSearchEl) tpSearchEl.value = '';
                 this.recalcWizDuration(true);
 
+                this.renderWizPertemuanTabs();
                 this.renderWizardChips();
                 this.renderWizardModelsAndMetodes();
 
@@ -2559,7 +3426,30 @@
                             const res = await apiGet('get_kmp_curriculum', { id_kmp: kmpId });
                             this.state.wizCpList = res.data.cp_list || [];
                             this.state.wizTpList = res.data.tp_list || [];
+                            this.state.wizNextPertDefault = Math.max(1, parseInt(res.data.next_pertemuan, 10) || 1);
                             document.getElementById('wizFase').value = res.data.fase || 'Fase E';
+
+                            // Reset daftar pertemuan saat ganti KMP (kecuali quickReturnToWizard menambah TP)
+                            if (!prefillTp || !this.state.wizPertemuanList.length) {
+                                this.state.wizPertemuanList = [createEmptyPertemuanObj(this.state.wizNextPertDefault)];
+                                this.state.wizActivePertIdx = 0;
+                                document.getElementById('wizPertemuanKe').value = String(this.state.wizNextPertDefault);
+                            }
+
+                            // Isi datalist Bab / Lingkup Materi dari TP
+                            const babDl = document.getElementById('wizBabSuggestions');
+                            if (babDl) {
+                                const seenBab = {};
+                                const babOpts = [];
+                                this.state.wizTpList.forEach(function (t) {
+                                    const bn = String(t.bab_nama || t.materi_pokok || '').trim();
+                                    if (bn && !seenBab[bn.toLowerCase()]) {
+                                        seenBab[bn.toLowerCase()] = true;
+                                        babOpts.push('<option value="' + esc(bn) + '">');
+                                    }
+                                });
+                                babDl.innerHTML = babOpts.join('');
+                            }
 
                             // Populate 1 Dropdown CP
                             const cpSel = document.getElementById('wizCpSelect');
@@ -2590,6 +3480,7 @@
 
         async onWizCpSelectChange(forceTpId) {
                         const cpId = Number(document.getElementById('wizCpSelect').value) || 0;
+                        const cpChanged = this.state.wizSelectedCpId && this.state.wizSelectedCpId !== cpId;
                         this.state.wizSelectedCpId = cpId;
 
                         const prevBox = document.getElementById('wizCpPreviewBox');
@@ -2601,57 +3492,192 @@
                             prevBox.style.display = 'none';
                         }
 
-                        // Filter 1 Dropdown TP berdasarkan CP terpilih
-                        const tpSel = document.getElementById('wizTpSelect');
                         const tpsForCp = cpId ? this.state.wizTpList.filter(function (t) { return Number(t.id_cp) === cpId; }) : [];
-                        if (!cpId) {
-                            tpSel.innerHTML = '<option value="">-- Pilih CP terlebih dahulu --</option>';
-                        } else if (!tpsForCp.length) {
-                            tpSel.innerHTML = '<option value="">-- Belum ada TP untuk CP ini (Klik "Buat TP & ATP Baru") --</option>';
-                        } else {
-                            tpSel.innerHTML = '<option value="">-- Pilih 1 Tujuan Pembelajaran (TP) --</option>' +
-                                tpsForCp.map(function (t) {
-                                    const lbl = (t.kode_tp ? '[' + t.kode_tp + '] ' : '') + (t.materi_pokok ? t.materi_pokok + ' — ' : '') + String(t.tp || '').slice(0, 85) + ' (' + (t.alokasi_jam || 2) + ' JP)';
-                                    return '<option value="' + t.id + '">' + esc(lbl) + '</option>';
-                                }).join('');
+                        const validTpIdSet = {};
+                        tpsForCp.forEach(function (t) { validTpIdSet[Number(t.id)] = true; });
+
+                        // Bersihkan tp_ids di semua pertemuan yang bukan milik CP terpilih jika CP berubah
+                        (this.state.wizPertemuanList || []).forEach(function (p) {
+                            if (cpChanged) {
+                                p.tp_ids = (p.tp_ids || []).filter(function (tid) { return !!validTpIdSet[Number(tid)]; });
+                            }
+                        });
+
+                        const activePert = this.getActiveWizPert();
+                        if (forceTpId && validTpIdSet[Number(forceTpId)]) {
+                            if (activePert.tp_ids.indexOf(Number(forceTpId)) === -1) {
+                                activePert.tp_ids.push(Number(forceTpId));
+                            }
+                        } else if (!activePert.tp_ids.length && tpsForCp.length) {
+                            activePert.tp_ids = [Number(tpsForCp[0].id)];
                         }
 
-                        if (forceTpId && tpsForCp.some(function (t) { return Number(t.id) === Number(forceTpId); })) {
-                            tpSel.value = String(forceTpId);
-                        } else if (tpsForCp.length) {
-                            tpSel.value = String(tpsForCp[0].id);
-                        }
-                        await this.onWizTpSelectChange();
-                    },
+                        this.state.wizSelectedTpIds = activePert.tp_ids.slice();
+                        this.state.wizSelectedTpId = this.state.wizSelectedTpIds.length ? this.state.wizSelectedTpIds[0] : 0;
 
-        async onWizTpSelectChange() {
-                        const tpId = Number(document.getElementById('wizTpSelect').value) || 0;
-                        this.state.wizSelectedTpId = tpId;
+                        const tpSearch = document.getElementById('wizTpSearch');
+                        if (tpSearch) tpSearch.value = '';
 
-                        const tpObj = this.state.wizTpList.find(function (t) { return Number(t.id) === tpId; });
-                        const wizBabInp = document.getElementById('wizNamaBab');
-                        if (tpObj) {
-                            document.getElementById('wizTpCustom').value = (tpObj.kode_tp ? '[' + tpObj.kode_tp + '] ' : '') + tpObj.tp;
-                            if (wizBabInp) wizBabInp.value = tpObj.bab_nama || tpObj.materi_pokok || '';
-                            const atpLines = (tpObj.atp_list || []).map(function (a) { return '• ' + a.atp; });
-                            const itpLines = (tpObj.itp_list || []).map(function (i) { return (i.kode_itp ? '[' + i.kode_itp + '] ' : '• ') + i.itp; });
-                            document.getElementById('wizAtpCustom').value = atpLines.join('\n');
-                            document.getElementById('wizItpCustom').value = itpLines.join('\n');
-                        } else {
-                            document.getElementById('wizTpCustom').value = '';
-                            if (wizBabInp) wizBabInp.value = '';
-                            document.getElementById('wizAtpCustom').value = '';
-                            document.getElementById('wizItpCustom').value = '';
-                        }
-
-                        await this.loadWizardPlanningSlots();
+                        this.renderWizTpChecklist();
+                        this.syncWizTpTextFromChecked();
+                        this.renderWizPertemuanTabs();
+                        await this.loadWizardPlanningSlots(true);
                         this.updateWizAutoTitle();
                     },
 
-        async loadWizardPlanningSlots() {
+                    renderWizTpChecklist() {
+                        const grid = document.getElementById('wizTpChecklist');
+                        const cntEl = document.getElementById('wizTpCount');
+                        if (!grid) return;
+                        const cpId = this.state.wizSelectedCpId || 0;
+                        const q = (document.getElementById('wizTpSearch') ? document.getElementById('wizTpSearch').value : '').trim().toLowerCase();
+                        const allForCp = cpId ? (this.state.wizTpList || []).filter(function (t) { return Number(t.id_cp) === cpId; }) : [];
+                        const selIds = this.state.wizSelectedTpIds || [];
+
+                        if (cntEl) {
+                            cntEl.textContent = selIds.length + ' TP dipilih' + (allForCp.length ? ' / ' + allForCp.length : '');
+                        }
+
+                        if (!cpId) {
+                            grid.innerHTML = '<div style="grid-column:1/-1;font-size:12.5px;color:#64748B;padding:12px;text-align:center;">-- Pilih Capaian Pembelajaran (CP) terlebih dahulu --</div>';
+                            return;
+                        }
+                        if (!allForCp.length) {
+                            grid.innerHTML = '<div style="grid-column:1/-1;font-size:12.5px;color:#64748B;padding:12px;text-align:center;">Belum ada TP untuk CP ini. Klik tombol <strong>"Buat TP &amp; ATP Baru"</strong> di atas.</div>';
+                            return;
+                        }
+                        const filtered = allForCp.filter(function (t) {
+                            if (!q) return true;
+                            const hay = ((t.kode_tp || '') + ' ' + (t.bab_nama || t.materi_pokok || '') + ' ' + (t.tp || '')).toLowerCase();
+                            return hay.indexOf(q) !== -1;
+                        });
+                        if (!filtered.length) {
+                            grid.innerHTML = '<div style="grid-column:1/-1;font-size:12.5px;color:#64748B;padding:12px;text-align:center;">Tidak ada TP yang cocok dengan pencarian "' + esc(q) + '".</div>';
+                            return;
+                        }
+                        grid.innerHTML = filtered.map(function (t) {
+                            const isChk = selIds.indexOf(Number(t.id)) !== -1;
+                            const babLbl = (t.bab_nama || t.materi_pokok || '').trim();
+                            return '<label class="ma-check-card' + (isChk ? ' is-checked' : '') + '">' +
+                                '<input type="checkbox" class="wiz-tp-chk" value="' + t.id + '"' + (isChk ? ' checked' : '') + ' onchange="MA.onWizTpToggle(' + t.id + ', this)">' +
+                                '<div class="ma-check-card__body">' +
+                                '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:2px;">' +
+                                '<span class="ma-check-card__title" style="margin-bottom:0;">' + esc(t.kode_tp ? ('TP ' + t.kode_tp) : ('TP #' + t.id)) + (babLbl ? ' • ' + esc(babLbl) : '') + '</span>' +
+                                '<span style="font-size:10.5px;font-weight:700;color:#0D7A87;background:rgba(13,122,135,0.09);padding:1px 7px;border-radius:999px;white-space:nowrap;">' + (t.alokasi_jam || 2) + ' JP</span>' +
+                                '</div>' +
+                                '<span class="ma-check-card__desc">' + esc(t.tp || '') + '</span>' +
+                                '</div>' +
+                                '</label>';
+                        }).join('');
+                    },
+
+                    syncWizTpTextFromChecked() {
+                        const selIds = this.state.wizSelectedTpIds || [];
+                        const selectedTps = [];
+                        selIds.forEach(function (tid) {
+                            const found = (this.state.wizTpList || []).find(function (t) { return Number(t.id) === Number(tid); });
+                            if (found) selectedTps.push(found);
+                        }, this);
+
+                        const tpLines = [];
+                        const atpLines = [];
+                        const itpLines = [];
+                        let firstBab = '';
+
+                        selectedTps.forEach(function (tpObj) {
+                            const kode = tpObj.kode_tp ? ('[' + tpObj.kode_tp + '] ') : '';
+                            tpLines.push(kode + (tpObj.tp || ''));
+                            if (!firstBab) firstBab = (tpObj.bab_nama || tpObj.materi_pokok || '').trim();
+                            const pref = selectedTps.length > 1 && tpObj.kode_tp ? ('[TP ' + tpObj.kode_tp + '] ') : '';
+                            (tpObj.atp_list || []).forEach(function (a) {
+                                atpLines.push('• ' + pref + a.atp);
+                            });
+                            (tpObj.itp_list || []).forEach(function (i) {
+                                itpLines.push((i.kode_itp ? '[' + i.kode_itp + '] ' : '• ') + pref + i.itp);
+                            });
+                        });
+
+                        const tpCustomEl = document.getElementById('wizTpCustom');
+                        const atpEl = document.getElementById('wizAtpCustom');
+                        const itpEl = document.getElementById('wizItpCustom');
+                        const babEl = document.getElementById('wizNamaBab');
+
+                        if (tpCustomEl) tpCustomEl.value = tpLines.join('\n');
+                        if (atpEl) atpEl.value = atpLines.join('\n');
+                        if (itpEl) itpEl.value = itpLines.join('\n');
+                        if (babEl && firstBab && (!babEl.value.trim() || babEl.getAttribute('data-auto-bab') === '1')) {
+                            babEl.value = firstBab;
+                            babEl.setAttribute('data-auto-bab', '1');
+                        }
+
+                        const p = this.getActiveWizPert();
+                        if (p) {
+                            p.tp_ids = selIds.slice();
+                            p.tp_custom = tpLines.join('\n');
+                            p.atp_custom = atpLines.join('\n');
+                            p.itp_custom = itpLines.join('\n');
+                        }
+                    },
+
+        async onWizTpToggle(tpId, chkEl) {
+                        const id = Number(tpId);
+                        const list = (this.state.wizSelectedTpIds || []).slice();
+                        const idx = list.indexOf(id);
+                        if (chkEl && chkEl.checked) {
+                            if (idx === -1) list.push(id);
+                        } else {
+                            if (idx !== -1) list.splice(idx, 1);
+                        }
+                        if (chkEl && chkEl.closest('.ma-check-card')) {
+                            chkEl.closest('.ma-check-card').classList.toggle('is-checked', !!chkEl.checked);
+                        }
+                        this.state.wizSelectedTpIds = list;
+                        this.state.wizSelectedTpId = list.length ? list[0] : 0;
+                        const p = this.getActiveWizPert();
+                        if (p) p.tp_ids = list.slice();
+
+                        const allForCp = (this.state.wizTpList || []).filter(function (t) { return Number(t.id_cp) === Number(this.state.wizSelectedCpId || 0); }, this);
+                        const cntEl = document.getElementById('wizTpCount');
+                        if (cntEl) cntEl.textContent = list.length + ' TP dipilih' + (allForCp.length ? ' / ' + allForCp.length : '');
+
+                        this.syncWizTpTextFromChecked();
+                        this.renderWizPertemuanTabs();
+                        await this.loadWizardPlanningSlots(false);
+                        this.updateWizAutoTitle();
+                    },
+
+        async selectAllWizTp() {
+                        const cpId = this.state.wizSelectedCpId || 0;
+                        const allForCp = cpId ? (this.state.wizTpList || []).filter(function (t) { return Number(t.id_cp) === cpId; }) : [];
+                        const ids = allForCp.map(function (t) { return Number(t.id); });
+                        this.state.wizSelectedTpIds = ids;
+                        this.state.wizSelectedTpId = ids.length ? ids[0] : 0;
+                        const p = this.getActiveWizPert();
+                        if (p) p.tp_ids = ids.slice();
+                        this.renderWizTpChecklist();
+                        this.syncWizTpTextFromChecked();
+                        this.renderWizPertemuanTabs();
+                        await this.loadWizardPlanningSlots(false);
+                        this.updateWizAutoTitle();
+                    },
+
+        async clearAllWizTp() {
+                        this.state.wizSelectedTpIds = [];
+                        this.state.wizSelectedTpId = 0;
+                        const p = this.getActiveWizPert();
+                        if (p) p.tp_ids = [];
+                        this.renderWizTpChecklist();
+                        this.syncWizTpTextFromChecked();
+                        this.renderWizPertemuanTabs();
+                        await this.loadWizardPlanningSlots(false);
+                        this.updateWizAutoTitle();
+                    },
+
+        async loadWizardPlanningSlots(autoPickSlot) {
                         const kmpId = this.state.wizKmpId;
                         const cpId = this.state.wizSelectedCpId;
-                        const tpId = this.state.wizSelectedTpId;
+                        const tpIds = this.state.wizSelectedTpIds || [];
+                        const tpId = tpIds.length ? tpIds[0] : 0;
                         const slotSel = document.getElementById('wizSlotSelect');
                         const quotaWrap = document.getElementById('wizQuotaWrap');
                         const quotaCards = document.getElementById('wizQuotaCards');
@@ -2660,13 +3686,18 @@
                         if (!kmpId || !tpId) {
                             this.state.wizSlots = [];
                             if (quotaWrap) quotaWrap.style.display = 'none';
-                            if (slotSel) slotSel.innerHTML = '<option value="">-- Pilih CP & TP untuk memuat pertemuan PROTA/PROSEM/Jadwal --</option>';
+                            if (slotSel) slotSel.innerHTML = '<option value="">-- Centang minimal 1 TP untuk memuat pertemuan PROTA/PROSEM/Jadwal --</option>';
                             return;
                         }
 
                         try {
                             if (slotSel) slotSel.innerHTML = '<option value="">Memuat jadwal & kuota PROTA/PROSEM/Kaldik...</option>';
-                            const res = await apiGet('get_planning_slots', { id_kmp: kmpId, id_cp: cpId, id_tp: tpId });
+                            const res = await apiGet('get_planning_slots', {
+                                id_kmp: kmpId,
+                                id_cp: cpId,
+                                id_tp: tpId,
+                                tp_ids: tpIds.join(',')
+                            });
                             const d = res.data;
                             this.state.wizSlots = d.slots || [];
 
@@ -2682,7 +3713,7 @@
                                     '<div class="ma-quota-card__sub">Terpakai: <strong>' + (cq.terpakai || 0) + '</strong> &bull; Sisa Kuota: <strong>' + (cq.sisa || 0) + '</strong></div>' +
                                     '</div>' +
                                     '<div class="ma-quota-card ma-quota-card--teal">' +
-                                    '<div class="ma-quota-card__label"><iconify-icon icon="solar:target-bold"></iconify-icon> Kuota TP Terpilih (' + esc(tq.tahun_pelajaran || '') + ' &bull; ' + esc(tq.semester || '') + ')</div>' +
+                                    '<div class="ma-quota-card__label"><iconify-icon icon="solar:target-bold"></iconify-icon> Kuota ' + (tpIds.length > 1 ? (tpIds.length + ' TP Dipilih') : 'TP Terpilih') + ' (' + esc(tq.tahun_pelajaran || '') + ' &bull; ' + esc(tq.semester || '') + ')</div>' +
                                     '<div class="ma-quota-card__val">' + (tq.kuota_pertemuan || 0) + ' Pertemuan (' + (tq.total_jp || 0) + ' JP @ ' + (tq.jp_per_pertemuan || 2) + ' JP/pert)</div>' +
                                     '<div class="ma-quota-card__sub">Terpakai: <strong>' + (tq.terpakai || 0) + '</strong> &bull; Sisa Kuota: <strong>' + (tq.sisa || 0) + '</strong></div>' +
                                     '</div>';
@@ -2700,40 +3731,64 @@
                             // Populate Dropdown Slot Pertemuan
                             if (!this.state.wizSlots.length) {
                                 slotSel.innerHTML = '<option value="">-- Tidak ada slot terjadwal, gunakan pengaturan manual di bawah --</option>';
-                                const defs = d.defaults || {};
-                                document.getElementById('wizPertemuanKe').value = defs.next_pertemuan || 1;
-                                if (defs.tahun_pelajaran) document.getElementById('wizTahun').value = defs.tahun_pelajaran;
-                                if (defs.semester) document.getElementById('wizSemester').value = defs.semester;
-                                if (defs.jam_mulai) document.getElementById('wizJamMulai').value = defs.jam_mulai;
-                                if (defs.jam_selesai) document.getElementById('wizJamSelesai').value = defs.jam_selesai;
-                                if (defs.alokasi_jp) {
-                                    document.getElementById('wizJumlahJp').value = defs.alokasi_jp;
-                                    this.recalcWizDuration(true);
+                                if (autoPickSlot) {
+                                    const defs = d.defaults || {};
+                                    if (this.state.wizActivePertIdx === 0 && defs.next_pertemuan) {
+                                        document.getElementById('wizPertemuanKe').value = defs.next_pertemuan;
+                                    }
+                                    if (defs.tahun_pelajaran) document.getElementById('wizTahun').value = defs.tahun_pelajaran;
+                                    if (defs.semester) document.getElementById('wizSemester').value = defs.semester;
+                                    if (defs.jam_mulai) document.getElementById('wizJamMulai').value = defs.jam_mulai;
+                                    if (defs.jam_selesai) document.getElementById('wizJamSelesai').value = defs.jam_selesai;
+                                    if (defs.alokasi_jp) {
+                                        document.getElementById('wizJumlahJp').value = defs.alokasi_jp;
+                                        this.recalcWizDuration(true);
+                                    }
+                                    this.syncDomToActiveWizPert();
+                                    this.renderWizPertemuanTabs();
                                 }
                                 return;
                             }
 
-                            slotSel.innerHTML = this.state.wizSlots.map(function (sl, idx) {
-                                const statusLbl = sl.is_used ? '[Sudah Ada Modul]' : '[Tersedia]';
-                                const tglStr = sl.tanggal ? (sl.hari + ', ' + formatDateIndo(sl.tanggal)) : 'Tanggal fleksibel';
-                                const jamStr = sl.jam_mulai ? (sl.jam_mulai + '-' + (sl.jam_selesai || '')) : '';
-                                return '<option value="' + idx + '">' +
-                                    'Pertemuan ke-' + sl.pertemuan_ke + ' • ' + tglStr + (jamStr ? ' (' + jamStr + ')' : '') + ' • ' + sl.alokasi_jp + ' JP • ' + esc(sl.source) + ' ' + statusLbl +
-                                    '</option>';
-                            }).join('');
+                            slotSel.innerHTML = '<option value="">-- Pilih slot jadwal otomatis (opsional) --</option>' +
+                                this.state.wizSlots.map(function (sl, idx) {
+                                    const statusLbl = sl.is_used ? '[Sudah Ada Modul]' : '[Tersedia]';
+                                    const tglStr = sl.tanggal ? (sl.hari + ', ' + formatDateIndo(sl.tanggal)) : 'Tanggal fleksibel';
+                                    const jamStr = sl.jam_mulai ? (sl.jam_mulai + '-' + (sl.jam_selesai || '')) : '';
+                                    return '<option value="' + idx + '">' +
+                                        'Pertemuan ke-' + sl.pertemuan_ke + ' • ' + tglStr + (jamStr ? ' (' + jamStr + ')' : '') + ' • ' + sl.alokasi_jp + ' JP • ' + esc(sl.source) + ' ' + statusLbl +
+                                        '</option>';
+                                }).join('');
 
-                            // Otomatis pilih slot pertama yang masih [Tersedia]
-                            let firstAvailIdx = this.state.wizSlots.findIndex(function (s) { return !s.is_used; });
-                            if (firstAvailIdx === -1) firstAvailIdx = 0;
-                            slotSel.value = String(firstAvailIdx);
-                            this.onWizSlotSelectChange();
+                            const activePert = this.getActiveWizPert();
+                            if (autoPickSlot && !activePert.tanggal) {
+                                const usedInOtherTabs = {};
+                                (this.state.wizPertemuanList || []).forEach(function (it, i) {
+                                    if (i !== this.state.wizActivePertIdx) usedInOtherTabs[Number(it.pertemuan_ke)] = true;
+                                }, this);
+                                let firstAvailIdx = this.state.wizSlots.findIndex(function (s) {
+                                    return !s.is_used && !usedInOtherTabs[Number(s.pertemuan_ke)];
+                                });
+                                if (firstAvailIdx === -1) firstAvailIdx = this.state.wizSlots.findIndex(function (s) { return !s.is_used; });
+                                if (firstAvailIdx === -1) firstAvailIdx = 0;
+                                slotSel.value = String(firstAvailIdx);
+                                this.onWizSlotSelectChange();
+                            } else {
+                                // Sinkronkan selection dropdown jika pertemuan_ke cocok
+                                const matchIdx = this.state.wizSlots.findIndex(function (s) {
+                                    return Number(s.pertemuan_ke) === Number(activePert.pertemuan_ke);
+                                });
+                                slotSel.value = matchIdx >= 0 ? String(matchIdx) : '';
+                            }
                         } catch (err) {
                             notify('error', err.message);
                         }
                     },
 
                     onWizSlotSelectChange() {
-                        const idx = parseInt(document.getElementById('wizSlotSelect').value, 10);
+                        const rawVal = document.getElementById('wizSlotSelect').value;
+                        if (rawVal === '') return;
+                        const idx = parseInt(rawVal, 10);
                         const sl = (!isNaN(idx) && this.state.wizSlots[idx]) ? this.state.wizSlots[idx] : null;
                         if (!sl) return;
 
@@ -2759,19 +3814,38 @@
                             document.getElementById('wizJumlahJp').value = String(sl.alokasi_jp);
                             this.recalcWizDuration(true);
                         }
+                        this.syncDomToActiveWizPert();
+                        this.renderWizPertemuanTabs();
                         this.updateWizAutoTitle();
                     },
 
                     updateWizAutoTitle() {
-                        const pert = document.getElementById('wizPertemuanKe') ? document.getElementById('wizPertemuanKe').value : 1;
+                        const list = this.state.wizPertemuanList || [];
+                        const activeP = this.getActiveWizPert();
+                        const curPertVal = document.getElementById('wizPertemuanKe') ? parseInt(document.getElementById('wizPertemuanKe').value, 10) : 1;
+                        if (activeP && curPertVal > 0) activeP.pertemuan_ke = curPertVal;
+
+                        const pertNums = [];
+                        const unionTpIds = [];
+                        list.forEach(function (it, idx) {
+                            const pk = Math.max(1, parseInt(it.pertemuan_ke, 10) || (idx + 1));
+                            if (pertNums.indexOf(pk) === -1) pertNums.push(pk);
+                            const tids = (idx === this.state.wizActivePertIdx) ? (this.state.wizSelectedTpIds || []) : (it.tp_ids || []);
+                            tids.forEach(function (tid) {
+                                const v = Number(tid);
+                                if (v > 0 && unionTpIds.indexOf(v) === -1) unionTpIds.push(v);
+                            });
+                        }, this);
+
                         const tpCustom = document.getElementById('wizTpCustom') ? document.getElementById('wizTpCustom').value : '';
                         const autoTitle = computeAutoModulTitle(
-                            pert,
+                            pertNums[0] || curPertVal || 1,
                             this.state.wizSelectedCpId ? [this.state.wizSelectedCpId] : [],
                             this.state.wizCpList,
-                            this.state.wizSelectedTpId ? [this.state.wizSelectedTpId] : [],
+                            unionTpIds,
                             this.state.wizTpList,
-                            tpCustom
+                            tpCustom,
+                            pertNums
                         );
                         const jEl = document.getElementById('wizJudul');
                         if (jEl) jEl.value = autoTitle;
@@ -2791,6 +3865,8 @@
                             chkEl.closest('.ma-check-card').classList.toggle('is-checked', !!chkEl.checked);
                         }
                         this.state.wizSelectedModelIds = list;
+                        const p = this.getActiveWizPert();
+                        if (p) p.model_ids = list.slice();
                         const cntEl = document.getElementById('wizModelCount');
                         if (cntEl && !(document.getElementById('wizModelSearch') && document.getElementById('wizModelSearch').value.trim()) && !(document.getElementById('wizModelCatFilter') && document.getElementById('wizModelCatFilter').value)) {
                             cntEl.textContent = (this.state.models || []).length + ' Model' + (list.length ? ' • ' + list.length + ' Dipilih' : '');
@@ -2809,6 +3885,8 @@
                             if (c.checked) ids.push(Number(c.value));
                         });
                         this.state.wizSelectedModelIds = ids;
+                        const p = this.getActiveWizPert();
+                        if (p) p.model_ids = ids.slice();
                         this.renderWizSintaksPreview();
                         const intiEl = document.getElementById('wizKegInti');
                         if (ids.length && intiEl && !intiEl.value.trim()) {
@@ -2829,6 +3907,8 @@
                             chkEl.closest('.ma-check-card').classList.toggle('is-checked', !!chkEl.checked);
                         }
                         this.state.wizSelectedMetodeIds = list;
+                        const p = this.getActiveWizPert();
+                        if (p) p.metode_ids = list.slice();
                         const cntEl = document.getElementById('wizMetodeCount');
                         if (cntEl && !(document.getElementById('wizMetodeSearch') && document.getElementById('wizMetodeSearch').value.trim())) {
                             cntEl.textContent = (this.state.metodes || []).length + ' Metode' + (list.length ? ' • ' + list.length + ' Dipilih' : '');
@@ -2844,6 +3924,8 @@
                             if (c.checked) ids.push(Number(c.value));
                         });
                         this.state.wizSelectedMetodeIds = ids;
+                        const p = this.getActiveWizPert();
+                        if (p) p.metode_ids = ids.slice();
                         this.renderWizMetodePreview();
                         this.renderWizSintaksPreview();
                     },
@@ -2866,7 +3948,9 @@
                 if (buka && !buka.value.trim()) buka.value = tpl.pembukaan || '';
                 if (inti) inti.value = tpl.inti || '';
                 if (tutup && !tutup.value.trim()) tutup.value = tpl.penutup || '';
-                if (!silent) notify('success', 'Sintaks model & metode otomatis dilebur menjadi 1 alur terpadu ke Langkah 4 (Kegiatan).');
+                this.syncDomToActiveWizPert();
+                const activeP = this.getActiveWizPert();
+                if (!silent) notify('success', 'Sintaks model & metode otomatis dilebur menjadi 1 alur terpadu ke Pertemuan ke-' + (activeP ? activeP.pertemuan_ke : 1) + '.');
             } catch (err) {
                 if (!silent) notify('error', err.message || 'Gagal melebur sintaks model & metode.');
             }
@@ -2891,8 +3975,22 @@
                                 const box = document.getElementById('wizDurationSummary');
                                 if (box) {
                                     box.classList.toggle('is-exceeded', sum > total);
-                                    box.innerHTML = '<span>Total Alokasi: <strong>' + total + ' Menit</strong> (' + jmlJp + ' JP &times; ' + perJp + ' Menit)</span>' +
+                                    box.innerHTML = '<span>Alokasi Pertemuan Ini: <strong>' + total + ' Menit</strong> (' + jmlJp + ' JP &times; ' + perJp + ' Menit)</span>' +
                                         '<span>Terpakai: <strong>' + sum + ' Menit</strong> (Buka ' + bVal + 'm + Inti ' + iVal + 'm + Tutup ' + tVal + 'm)' + (sum > total ? ' — Melebihi Alokasi!' : '') + '</span>';
+                                }
+                                const p = this.getActiveWizPert();
+                                if (p) {
+                                    p.alokasi_per_jp = perJp;
+                                    p.jumlah_jp = jmlJp;
+                                    p.durasi_pembukaan = bVal;
+                                    p.durasi_inti = iVal;
+                                    p.durasi_penutup = tVal;
+                                }
+                                const pill = document.getElementById('wizPertSummaryPill');
+                                if (pill) {
+                                    let totJp = 0;
+                                    (this.state.wizPertemuanList || []).forEach(function (it) { totJp += Math.max(1, parseInt(it.jumlah_jp, 10) || 2); });
+                                    pill.textContent = (this.state.wizPertemuanList || []).length + ' Pertemuan • Total ' + totJp + ' JP';
                                 }
                             },
 
@@ -2919,11 +4017,20 @@
                             },
 
                             wizGoStep(step) {
+                                this.syncDomToActiveWizPert();
                                 const target = Math.max(1, Math.min(6, Number(step)));
                                 if (target > 1 && this.state.wizStep === 1) {
                                     if (!this.state.wizKmpId) { notify('warning', 'Pilih Kelas / Rombel terlebih dahulu.'); return; }
                                     if (!this.state.wizSelectedCpId) { notify('warning', 'Pilih Capaian Pembelajaran (CP) terlebih dahulu.'); return; }
-                                    if (!this.state.wizSelectedTpId) { notify('warning', 'Pilih Tujuan Pembelajaran (TP) terlebih dahulu.'); return; }
+                                    const list = this.state.wizPertemuanList || [];
+                                    for (let i = 0; i < list.length; i++) {
+                                        if (!Array.isArray(list[i].tp_ids) || !list[i].tp_ids.length) {
+                                            this.state.wizActivePertIdx = i;
+                                            this.loadActiveWizPertToDom();
+                                            notify('warning', 'Pertemuan ke-' + (list[i].pertemuan_ke || (i + 1)) + ' belum memiliki TP terpilih. Centang minimal 1 TP.');
+                                            return;
+                                        }
+                                    }
                                 }
                                 this.updateWizAutoTitle();
                                 this.state.wizStep = target;
@@ -2942,6 +4049,10 @@
                                 document.getElementById('wizBtnNext').style.display = (target < 6) ? 'inline-flex' : 'none';
                                 document.getElementById('wizBtnSave').style.display = (target === 6) ? 'inline-flex' : 'none';
 
+                                if (target === 2 || target === 4) {
+                                    this.renderWizPertemuanTabs();
+                                    this.recalcWizDuration(false);
+                                }
                                 if (target === 6) this.renderWizardSummary();
                                 const sc = document.getElementById('wizBodyScroll');
                                 if (sc) sc.scrollTop = 0;
@@ -2951,13 +4062,23 @@
                             wizPrev() { this.wizGoStep(this.state.wizStep - 1); },
 
                             renderWizardSummary() {
+                                this.syncDomToActiveWizPert();
                                 const el = document.getElementById('wizFinalSummary');
                                 if (!el) return;
                                 const judul = this.updateWizAutoTitle();
-                                const tgl = formatDateIndo(document.getElementById('wizTanggal').value);
-                                const jam = (document.getElementById('wizJamMulai').value || '') + ' - ' + (document.getElementById('wizJamSelesai').value || '');
-                                const jp = document.getElementById('wizJumlahJp').value || 2;
-                                const perJp = document.getElementById('wizAlokasiPerJp').value || 45;
+                                const list = this.state.wizPertemuanList || [];
+                                let totalJp = 0;
+                                let totalMenit = 0;
+                                const uniqTps = {};
+                                const perLines = list.map(function (p, i) {
+                                    const jp = Math.max(1, parseInt(p.jumlah_jp, 10) || 2);
+                                    const perJp = Math.max(10, parseInt(p.alokasi_per_jp, 10) || 45);
+                                    totalJp += jp;
+                                    totalMenit += (jp * perJp);
+                                    (p.tp_ids || []).forEach(function (tid) { uniqTps[tid] = true; });
+                                    const tglStr = p.tanggal ? formatDateIndo(p.tanggal) : 'Tanggal fleksibel';
+                                    return 'Pertemuan ' + (p.pertemuan_ke || (i + 1)) + ' (' + (p.tp_ids || []).length + ' TP • ' + jp + ' JP • ' + tglStr + ')';
+                                });
                                 const fCnt = (document.getElementById('wizFileLampiran').files || []).length;
                                 const lCnt = Array.from(document.querySelectorAll('.wiz-link-url')).filter(function (i) { return i.value.trim(); }).length;
 
@@ -2965,54 +4086,78 @@
                                     '<iconify-icon icon="solar:check-circle-bold"></iconify-icon>' +
                                     '<div>' +
                                     '<p class="ma-alert-banner__title">Siap Disimpan: ' + esc(judul) + '</p>' +
-                                    '<p class="ma-alert-banner__desc">Jadwal: <strong>' + esc(tgl) + ' (' + esc(jam) + ')</strong> &bull; ' + jp + ' JP (' + (jp * perJp) + ' Menit) &bull; ' + (fCnt + lCnt) + ' Lampiran QR Code.</p>' +
+                                    '<p class="ma-alert-banner__desc"><strong>' + list.length + ' Pertemuan</strong> &bull; <strong>' + Object.keys(uniqTps).length + ' TP Unik</strong> &bull; Total <strong>' + totalJp + ' JP (' + totalMenit + ' Menit)</strong> &bull; ' + (fCnt + lCnt) + ' Lampiran QR Code.</p>' +
+                                    '<p class="ma-alert-banner__desc" style="margin-top:4px;font-size:11.5px;">' + esc(perLines.join(' | ')) + '</p>' +
                                     '</div>' +
                                     '</div>';
                             },
 
         async submitCreateModul() {
-                                if (!this.state.wizKmpId || !this.state.wizSelectedCpId || !this.state.wizSelectedTpId) {
-                                    notify('warning', 'Lengkapi pilihan Kelas, CP, dan TP pada Langkah 1.');
+                                this.syncDomToActiveWizPert();
+                                const list = this.state.wizPertemuanList || [];
+                                if (!this.state.wizKmpId || !this.state.wizSelectedCpId || !list.length) {
+                                    notify('warning', 'Lengkapi pilihan Kelas, CP, dan minimal 1 Pertemuan pada Langkah 1.');
                                     this.wizGoStep(1);
                                     return;
                                 }
+                                for (let i = 0; i < list.length; i++) {
+                                    if (!Array.isArray(list[i].tp_ids) || !list[i].tp_ids.length) {
+                                        this.state.wizActivePertIdx = i;
+                                        this.loadActiveWizPertToDom();
+                                        notify('warning', 'Pertemuan ke-' + (list[i].pertemuan_ke || (i + 1)) + ' belum memiliki TP terpilih. Centang minimal 1 TP.');
+                                        this.wizGoStep(1);
+                                        return;
+                                    }
+                                }
+
+                                const primaryP = list[0];
+                                const unionTpIds = [];
+                                const unionModelIds = [];
+                                const unionMetodeIds = [];
+                                list.forEach(function (p) {
+                                    (p.tp_ids || []).forEach(function (v) { const n = Number(v); if (n > 0 && unionTpIds.indexOf(n) === -1) unionTpIds.push(n); });
+                                    (p.model_ids || []).forEach(function (v) { const n = Number(v); if (n > 0 && unionModelIds.indexOf(n) === -1) unionModelIds.push(n); });
+                                    (p.metode_ids || []).forEach(function (v) { const n = Number(v); if (n > 0 && unionMetodeIds.indexOf(n) === -1) unionMetodeIds.push(n); });
+                                });
+
                                 const btn = document.getElementById('wizBtnSave');
                                 btn.disabled = true;
                                 try {
                                     const fd = new FormData();
                                     fd.append('id_kelas_mata_pelajaran', String(this.state.wizKmpId));
-                                    fd.append('id_jadwal_pelajaran', document.getElementById('wizJadwalId').value || '0');
-                                    fd.append('id_prosem_detail', document.getElementById('wizProsemDetailId').value || '0');
+                                    fd.append('id_jadwal_pelajaran', String(primaryP.id_jadwal_pelajaran || 0));
+                                    fd.append('id_prosem_detail', String(primaryP.id_prosem_detail || 0));
                                     fd.append('nama_bab', document.getElementById('wizNamaBab') ? document.getElementById('wizNamaBab').value.trim() : '');
-                                    fd.append('pertemuan_ke', document.getElementById('wizPertemuanKe').value || '1');
+                                    fd.append('pertemuan_ke', String(primaryP.pertemuan_ke || 1));
                                     fd.append('fase', document.getElementById('wizFase').value);
                                     fd.append('tahun_pelajaran', document.getElementById('wizTahun').value);
                                     fd.append('semester', document.getElementById('wizSemester').value);
-                                    fd.append('tanggal', document.getElementById('wizTanggal').value);
-                                    fd.append('jam_mulai', document.getElementById('wizJamMulai').value);
-                                    fd.append('jam_selesai', document.getElementById('wizJamSelesai').value);
+                                    fd.append('tanggal', primaryP.tanggal || '');
+                                    fd.append('jam_mulai', primaryP.jam_mulai || '07:30');
+                                    fd.append('jam_selesai', primaryP.jam_selesai || '09:00');
                                     fd.append('id_materi', document.getElementById('wizMateriId').value || '0');
                                     fd.append('cp_ids', JSON.stringify([this.state.wizSelectedCpId]));
-                                    fd.append('tp_ids', JSON.stringify([this.state.wizSelectedTpId]));
-                                    fd.append('tp_custom', document.getElementById('wizTpCustom').value.trim());
-                                    fd.append('itp_custom', document.getElementById('wizItpCustom').value.trim());
-                                    fd.append('atp_custom', document.getElementById('wizAtpCustom').value.trim());
-                                    fd.append('model_ids', JSON.stringify(this.state.wizSelectedModelIds));
-                                    fd.append('metode_ids', JSON.stringify(this.state.wizSelectedMetodeIds));
+                                    fd.append('tp_ids', JSON.stringify(unionTpIds));
+                                    fd.append('tp_custom', primaryP.tp_custom || '');
+                                    fd.append('itp_custom', primaryP.itp_custom || '');
+                                    fd.append('atp_custom', primaryP.atp_custom || '');
+                                    fd.append('model_ids', JSON.stringify(unionModelIds));
+                                    fd.append('metode_ids', JSON.stringify(unionMetodeIds));
+                                    fd.append('pertemuan_list', JSON.stringify(list));
                                     fd.append('media_pembelajaran', document.getElementById('wizMedia').value.trim());
                                     fd.append('sumber_belajar', document.getElementById('wizSumber').value.trim());
                                     fd.append('pemahaman_bermakna', document.getElementById('wizPemahaman').value.trim());
                                     fd.append('pertanyaan_pemantik', document.getElementById('wizPemantik').value.trim());
-                                    fd.append('alokasi_per_jp', document.getElementById('wizAlokasiPerJp').value || '45');
-                                    fd.append('jumlah_jp', document.getElementById('wizJumlahJp').value || '2');
-                                    fd.append('durasi_pembukaan', document.getElementById('wizDurPembukaan').value || '15');
-                                    fd.append('durasi_inti', document.getElementById('wizDurInti').value || '60');
-                                    fd.append('durasi_penutup', document.getElementById('wizDurPenutup').value || '15');
+                                    fd.append('alokasi_per_jp', String(primaryP.alokasi_per_jp || 45));
+                                    fd.append('jumlah_jp', String(primaryP.jumlah_jp || 2));
+                                    fd.append('durasi_pembukaan', String(primaryP.durasi_pembukaan || 14));
+                                    fd.append('durasi_inti', String(primaryP.durasi_inti || 63));
+                                    fd.append('durasi_penutup', String(primaryP.durasi_penutup || 13));
                                     fd.append('target_peserta_didik', document.getElementById('wizTargetDidik').value.trim());
                                     fd.append('persiapan_pembelajaran', document.getElementById('wizPersiapan').value.trim());
-                                    fd.append('kegiatan_pendahuluan', document.getElementById('wizKegPendahuluan').value.trim());
-                                    fd.append('kegiatan_inti', document.getElementById('wizKegInti').value.trim());
-                                    fd.append('kegiatan_penutup', document.getElementById('wizKegPenutup').value.trim());
+                                    fd.append('kegiatan_pendahuluan', primaryP.kegiatan_pendahuluan || '');
+                                    fd.append('kegiatan_inti', primaryP.kegiatan_inti || '');
+                                    fd.append('kegiatan_penutup', primaryP.kegiatan_penutup || '');
                                     fd.append('profil_pelajar_pancasila', document.getElementById('wizP5').value.trim());
                                     fd.append('asesmen_diagnostik', document.getElementById('wizAsDiag').value.trim());
                                     fd.append('asesmen_formatif', document.getElementById('wizAsForm').value.trim());

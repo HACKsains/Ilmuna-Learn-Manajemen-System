@@ -116,7 +116,7 @@ function ensureModulAjarSchema($pdo) {
     $done = true;
 
     // Hindari DDL (SHOW COLUMNS / CREATE TABLE / UPDATE) berulang di setiap request AJAX
-    $flagFile = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'ilmuna_ma_schema_v6_' . md5(__FILE__ . (defined('DB_NAME') ? DB_NAME : '')) . '.flag';
+    $flagFile = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'ilmuna_ma_schema_v7_' . md5(__FILE__ . (defined('DB_NAME') ? DB_NAME : '')) . '.flag';
     if (is_file($flagFile) && (time() - (int)@filemtime($flagFile)) < 86400) {
         return;
     }
@@ -157,6 +157,7 @@ function ensureModulAjarSchema($pdo) {
             'meeting_status'         => "VARCHAR(20) DEFAULT 'berjalan'",
             'lampiran_json'          => "LONGTEXT DEFAULT NULL",
             'nama_bab'               => "VARCHAR(180) DEFAULT NULL",
+            'jumlah_pertemuan'       => "INT UNSIGNED DEFAULT 1",
         ];
         foreach ($additions as $colName => $colDef) {
             if (!in_array($colName, $cols, true)) {
@@ -222,6 +223,45 @@ function ensureModulAjarSchema($pdo) {
                 `jp_per_pekan` INT UNSIGNED DEFAULT 3,
                 `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
                 UNIQUE KEY `uq_atp_set_kmp` (`id_kelas_mata_pelajaran`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+        ");
+
+        // Tabel Pertemuan dalam 1 Modul Ajar (1 Modul Ajar -> Banyak Pertemuan; 1 Pertemuan -> Banyak TP Checklist)
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS `modul_ajar_pertemuan` (
+                `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                `id_modul_ajar` INT UNSIGNED NOT NULL,
+                `urutan` INT UNSIGNED DEFAULT 1,
+                `pertemuan_ke` INT UNSIGNED DEFAULT 1,
+                `id_jadwal_pelajaran` INT UNSIGNED DEFAULT NULL,
+                `id_prosem_detail` INT UNSIGNED DEFAULT NULL,
+                `tanggal` DATE DEFAULT NULL,
+                `jam_mulai` VARCHAR(10) DEFAULT NULL,
+                `jam_selesai` VARCHAR(10) DEFAULT NULL,
+                `alokasi_per_jp` INT DEFAULT 45,
+                `jumlah_jp` INT DEFAULT 2,
+                `durasi_pembukaan` INT DEFAULT 15,
+                `durasi_inti` INT DEFAULT 60,
+                `durasi_penutup` INT DEFAULT 15,
+                `tp_ids_json` TEXT DEFAULT NULL,
+                `tp_custom` TEXT DEFAULT NULL,
+                `atp_custom` TEXT DEFAULT NULL,
+                `itp_custom` TEXT DEFAULT NULL,
+                `model_ids_json` TEXT DEFAULT NULL,
+                `metode_ids_json` TEXT DEFAULT NULL,
+                `kegiatan_pendahuluan` LONGTEXT DEFAULT NULL,
+                `kegiatan_inti` LONGTEXT DEFAULT NULL,
+                `kegiatan_penutup` LONGTEXT DEFAULT NULL,
+                `status_pembukaan` VARCHAR(20) DEFAULT 'belum',
+                `status_inti` VARCHAR(20) DEFAULT 'belum',
+                `status_penutup` VARCHAR(20) DEFAULT 'belum',
+                `catatan_pembukaan` TEXT DEFAULT NULL,
+                `catatan_inti` TEXT DEFAULT NULL,
+                `catatan_penutup` TEXT DEFAULT NULL,
+                `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                KEY `idx_map_modul` (`id_modul_ajar`),
+                KEY `idx_map_pert` (`id_modul_ajar`, `pertemuan_ke`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
         ");
 
@@ -328,7 +368,25 @@ function maSafeTruncate($str, $maxLen) {
     return strlen($s) > $maxLen ? (substr($s, 0, max(1, $maxLen - 3)) . '...') : $s;
 }
 
-function generateAutoModulTitle($pdo, $pertemuanKe, $cpIds = [], $tpIds = [], $tpCustom = '') {
+function formatPertemuanRangeLabel(array $nums) {
+    $clean = array_values(array_unique(array_filter(array_map('intval', $nums), function ($n) { return $n > 0; })));
+    if (empty($clean)) return 'Pertemuan ke-1';
+    sort($clean);
+    if (count($clean) === 1) return 'Pertemuan ke-' . $clean[0];
+    $isContiguous = true;
+    for ($i = 1; $i < count($clean); $i++) {
+        if ($clean[$i] !== $clean[$i - 1] + 1) {
+            $isContiguous = false;
+            break;
+        }
+    }
+    if ($isContiguous) {
+        return 'Pertemuan ' . $clean[0] . '–' . $clean[count($clean) - 1];
+    }
+    return 'Pertemuan ' . implode(', ', $clean);
+}
+
+function generateAutoModulTitle($pdo, $pertemuanKe, $cpIds = [], $tpIds = [], $tpCustom = '', $pertemuanNumbers = []) {
     $pertKe = max(1, (int)$pertemuanKe);
     $cpLabels = [];
     $cleanCpIds = array_values(array_unique(array_filter(array_map('intval', (array)$cpIds))));
@@ -354,22 +412,28 @@ function generateAutoModulTitle($pdo, $pertemuanKe, $cpIds = [], $tpIds = [], $t
         $in = implode(',', array_fill(0, count($cleanTpIds), '?'));
         $s = $pdo->prepare("SELECT id, kode_tp, materi_pokok, tp FROM tp WHERE id IN ($in) ORDER BY id ASC");
         $s->execute($cleanTpIds);
-        foreach ($s->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        $tpRows = $s->fetchAll(PDO::FETCH_ASSOC);
+        if (count($tpRows) === 1) {
+            $r = $tpRows[0];
             $kode = trim((string)($r['kode_tp'] ?? ''));
             $materi = trim((string)($r['materi_pokok'] ?? ''));
-            if ($kode !== '' && $materi !== '') {
-                $lbl = 'TP ' . $kode . ' (' . $materi . ')';
-            } elseif ($materi !== '') {
-                $lbl = $materi;
-            } elseif ($kode !== '') {
-                $lbl = 'TP ' . $kode;
-            } else {
-                $rawTp = preg_replace('/\s+/', ' ', trim((string)($r['tp'] ?? '')));
-                $lbl = maSafeTruncate($rawTp, 55);
+            if ($kode !== '' && $materi !== '') $lbl = 'TP ' . $kode . ' (' . $materi . ')';
+            elseif ($materi !== '') $lbl = $materi;
+            elseif ($kode !== '') $lbl = 'TP ' . $kode;
+            else $lbl = maSafeTruncate(preg_replace('/\s+/', ' ', trim((string)($r['tp'] ?? ''))), 55);
+            if ($lbl !== '') $tpLabels[] = $lbl;
+        } else {
+            $kodes = [];
+            $materis = [];
+            foreach ($tpRows as $r) {
+                $k = trim((string)($r['kode_tp'] ?? ''));
+                $mat = trim((string)($r['materi_pokok'] ?? ''));
+                if ($k !== '' && !in_array($k, $kodes, true)) $kodes[] = $k;
+                if ($mat !== '' && !in_array($mat, $materis, true)) $materis[] = $mat;
             }
-            if ($lbl !== '' && !in_array($lbl, $tpLabels, true)) {
-                $tpLabels[] = $lbl;
-            }
+            $kStr = !empty($kodes) ? ('TP ' . implode(', ', array_slice($kodes, 0, 4)) . (count($kodes) > 4 ? ' +' . (count($kodes) - 4) : '')) : (count($tpRows) . ' TP');
+            $mStr = !empty($materis) ? (' (' . maSafeTruncate($materis[0], 45) . ')') : '';
+            $tpLabels[] = $kStr . $mStr;
         }
     } elseif (trim((string)$tpCustom) !== '') {
         $firstLine = trim(strtok((string)$tpCustom, "\r\n"));
@@ -379,7 +443,14 @@ function generateAutoModulTitle($pdo, $pertemuanKe, $cpIds = [], $tpIds = [], $t
         }
     }
 
-    $parts = ['Modul Pertemuan ' . $pertKe];
+    $cleanNums = array_values(array_unique(array_filter(array_map('intval', (array)$pertemuanNumbers))));
+    if (count($cleanNums) > 1) {
+        $pertPrefix = 'Modul ' . formatPertemuanRangeLabel($cleanNums);
+    } else {
+        $pertPrefix = 'Modul Pertemuan ' . ($cleanNums[0] ?? $pertKe);
+    }
+
+    $parts = [$pertPrefix];
     if (!empty($cpLabels)) $parts[] = implode(', ', $cpLabels);
     if (!empty($tpLabels)) $parts[] = implode(', ', $tpLabels);
     $title = implode(' - ', $parts);
@@ -656,11 +727,334 @@ function normalizeModulRow($pdo, $row) {
 }
 
 /**
+ * Helper: Parsing & normalisasi array pertemuan dalam 1 Modul Ajar.
+ * Mendukung 1 modul ajar berisi >= 1 pertemuan, dan tiap pertemuan >= 1 TP (checklist).
+ */
+function parsePertemuanListInput($rawPertList, array $fallbackSingle = []) {
+    $arr = [];
+    if (is_array($rawPertList)) {
+        $arr = $rawPertList;
+    } elseif (is_string($rawPertList) && trim($rawPertList) !== '') {
+        $dec = json_decode($rawPertList, true);
+        if (is_array($dec)) $arr = $dec;
+    }
+    if (empty($arr) && !empty($fallbackSingle)) {
+        $arr = [$fallbackSingle];
+    }
+
+    $validExec = ['belum', 'terlaksana', 'sebagian'];
+    $out = [];
+    foreach ($arr as $idx => $item) {
+        if (!is_array($item)) continue;
+        $pKe = max(1, (int)($item['pertemuan_ke'] ?? ($idx + 1)));
+        $perJp = max(10, (int)($item['alokasi_per_jp'] ?? ($fallbackSingle['alokasi_per_jp'] ?? 45)));
+        $jmlJp = max(1, (int)($item['jumlah_jp'] ?? ($fallbackSingle['jumlah_jp'] ?? 2)));
+        $totMnt = $perJp * $jmlJp;
+        $dBuka = isset($item['durasi_pembukaan']) ? max(0, (int)$item['durasi_pembukaan']) : (int)round($totMnt * 0.15);
+        $dInti = isset($item['durasi_inti']) ? max(0, (int)$item['durasi_inti']) : (int)round($totMnt * 0.70);
+        $dTutup = isset($item['durasi_penutup']) ? max(0, (int)$item['durasi_penutup']) : max(5, $totMnt - $dBuka - $dInti);
+
+        $tpIds = parseJsonIdArray($item['tp_ids'] ?? ($item['tp_ids_json'] ?? []), $item['id_tp'] ?? null);
+        $modelIds = parseJsonIdArray($item['model_ids'] ?? ($item['model_ids_json'] ?? []), $item['id_model_pembelajaran'] ?? null);
+        $metodeIds = parseJsonIdArray($item['metode_ids'] ?? ($item['metode_ids_json'] ?? []), $item['id_metode_pembelajaran'] ?? null);
+
+        $rawStBuka  = strtolower(trim((string)($item['status_pembukaan'] ?? 'belum')));
+        $rawStInti  = strtolower(trim((string)($item['status_inti'] ?? 'belum')));
+        $rawStTutup = strtolower(trim((string)($item['status_penutup'] ?? 'belum')));
+        $stBuka  = in_array($rawStBuka, $validExec, true) ? $rawStBuka : 'belum';
+        $stInti  = in_array($rawStInti, $validExec, true) ? $rawStInti : 'belum';
+        $stTutup = in_array($rawStTutup, $validExec, true) ? $rawStTutup : 'belum';
+
+        $out[] = [
+            'id'                   => (int)($item['id'] ?? 0),
+            'urutan'               => count($out) + 1,
+            'pertemuan_ke'         => $pKe,
+            'id_jadwal_pelajaran'  => ((int)($item['id_jadwal_pelajaran'] ?? 0)) ?: null,
+            'id_prosem_detail'     => ((int)($item['id_prosem_detail'] ?? 0)) ?: null,
+            'tanggal'              => trim((string)($item['tanggal'] ?? '')) ?: null,
+            'jam_mulai'            => trim((string)($item['jam_mulai'] ?? '')) ?: null,
+            'jam_selesai'          => trim((string)($item['jam_selesai'] ?? '')) ?: null,
+            'alokasi_per_jp'       => $perJp,
+            'jumlah_jp'            => $jmlJp,
+            'total_menit'          => $totMnt,
+            'durasi_pembukaan'     => $dBuka,
+            'durasi_inti'          => $dInti,
+            'durasi_penutup'       => $dTutup,
+            'tp_ids'               => $tpIds,
+            'tp_custom'            => trim((string)($item['tp_custom'] ?? '')),
+            'atp_custom'           => trim((string)($item['atp_custom'] ?? '')),
+            'itp_custom'           => trim((string)($item['itp_custom'] ?? '')),
+            'model_ids'            => $modelIds,
+            'metode_ids'           => $metodeIds,
+            'kegiatan_pendahuluan' => trim((string)($item['kegiatan_pendahuluan'] ?? '')),
+            'kegiatan_inti'        => trim((string)($item['kegiatan_inti'] ?? '')),
+            'kegiatan_penutup'     => trim((string)($item['kegiatan_penutup'] ?? '')),
+            'status_pembukaan'     => $stBuka,
+            'status_inti'          => $stInti,
+            'status_penutup'       => $stTutup,
+            'catatan_pembukaan'    => trim((string)($item['catatan_pembukaan'] ?? '')),
+            'catatan_inti'         => trim((string)($item['catatan_inti'] ?? '')),
+            'catatan_penutup'      => trim((string)($item['catatan_penutup'] ?? '')),
+        ];
+    }
+    return $out;
+}
+
+/**
+ * Helper: Simpan seluruh daftar pertemuan ke tabel modul_ajar_pertemuan dan sinkron jadwal_pelajaran.
+ */
+function saveModulPertemuanRows($pdo, $idModul, array $pertList) {
+    $idModul = (int)$idModul;
+    if ($idModul <= 0) return;
+
+    try {
+        $pdo->prepare("DELETE FROM modul_ajar_pertemuan WHERE id_modul_ajar = ?")->execute([$idModul]);
+        $ins = $pdo->prepare("
+            INSERT INTO modul_ajar_pertemuan (
+                id_modul_ajar, urutan, pertemuan_ke, id_jadwal_pelajaran, id_prosem_detail,
+                tanggal, jam_mulai, jam_selesai,
+                alokasi_per_jp, jumlah_jp, durasi_pembukaan, durasi_inti, durasi_penutup,
+                tp_ids_json, tp_custom, atp_custom, itp_custom,
+                model_ids_json, metode_ids_json,
+                kegiatan_pendahuluan, kegiatan_inti, kegiatan_penutup,
+                status_pembukaan, status_inti, status_penutup,
+                catatan_pembukaan, catatan_inti, catatan_penutup
+            ) VALUES (
+                ?, ?, ?, ?, ?,
+                ?, ?, ?,
+                ?, ?, ?, ?, ?,
+                ?, ?, ?, ?,
+                ?, ?,
+                ?, ?, ?,
+                ?, ?, ?,
+                ?, ?, ?
+            )
+        ");
+        foreach ($pertList as $idx => $pt) {
+            $ins->execute([
+                $idModul,
+                $idx + 1,
+                max(1, (int)$pt['pertemuan_ke']),
+                !empty($pt['id_jadwal_pelajaran']) ? (int)$pt['id_jadwal_pelajaran'] : null,
+                !empty($pt['id_prosem_detail']) ? (int)$pt['id_prosem_detail'] : null,
+                $pt['tanggal'] ?: null,
+                $pt['jam_mulai'] ?: null,
+                $pt['jam_selesai'] ?: null,
+                (int)$pt['alokasi_per_jp'],
+                (int)$pt['jumlah_jp'],
+                (int)$pt['durasi_pembukaan'],
+                (int)$pt['durasi_inti'],
+                (int)$pt['durasi_penutup'],
+                json_encode(array_values($pt['tp_ids'] ?? [])),
+                (string)($pt['tp_custom'] ?? ''),
+                (string)($pt['atp_custom'] ?? ''),
+                (string)($pt['itp_custom'] ?? ''),
+                json_encode(array_values($pt['model_ids'] ?? [])),
+                json_encode(array_values($pt['metode_ids'] ?? [])),
+                (string)($pt['kegiatan_pendahuluan'] ?? ''),
+                (string)($pt['kegiatan_inti'] ?? ''),
+                (string)($pt['kegiatan_penutup'] ?? ''),
+                (string)($pt['status_pembukaan'] ?? 'belum'),
+                (string)($pt['status_inti'] ?? 'belum'),
+                (string)($pt['status_penutup'] ?? 'belum'),
+                (string)($pt['catatan_pembukaan'] ?? ''),
+                (string)($pt['catatan_inti'] ?? ''),
+                (string)($pt['catatan_penutup'] ?? ''),
+            ]);
+            if (!empty($pt['id_jadwal_pelajaran'])) {
+                $pdo->prepare("UPDATE jadwal_pelajaran SET id_modul_ajar = ? WHERE id = ?")->execute([$idModul, (int)$pt['id_jadwal_pelajaran']]);
+            }
+            if (!empty($pt['id_prosem_detail'])) {
+                $pdo->prepare("UPDATE prosem_detail SET id_modul_ajar = COALESCE(id_modul_ajar, ?) WHERE id = ?")->execute([$idModul, (int)$pt['id_prosem_detail']]);
+            }
+        }
+    } catch (Exception $eSavePt) {}
+}
+
+/**
+ * Helper: Lampirkan pertemuan_list ke tiap modul ajar (otomatis backward-compatible untuk data lama).
+ */
+function attachPertemuanListToModuls($pdo, array &$modulList) {
+    if (empty($modulList)) return;
+
+    $ids = [];
+    foreach ($modulList as $m) {
+        if (!empty($m['id'])) $ids[] = (int)$m['id'];
+    }
+    $byModul = [];
+    if (!empty($ids)) {
+        $in = implode(',', array_unique($ids));
+        try {
+            $rows = $pdo->query("
+                SELECT * FROM modul_ajar_pertemuan
+                WHERE id_modul_ajar IN ($in)
+                ORDER BY id_modul_ajar ASC, urutan ASC, pertemuan_ke ASC, id ASC
+            ")->fetchAll(PDO::FETCH_ASSOC);
+            foreach ($rows as $r) {
+                $mid = (int)$r['id_modul_ajar'];
+                $perJp = max(10, (int)($r['alokasi_per_jp'] ?: 45));
+                $jmlJp = max(1, (int)($r['jumlah_jp'] ?: 2));
+                $totMnt = $perJp * $jmlJp;
+                $byModul[$mid][] = [
+                    'id'                   => (int)$r['id'],
+                    'urutan'               => (int)($r['urutan'] ?: 1),
+                    'pertemuan_ke'         => max(1, (int)($r['pertemuan_ke'] ?: 1)),
+                    'id_jadwal_pelajaran'  => !empty($r['id_jadwal_pelajaran']) ? (int)$r['id_jadwal_pelajaran'] : null,
+                    'id_prosem_detail'     => !empty($r['id_prosem_detail']) ? (int)$r['id_prosem_detail'] : null,
+                    'tanggal'              => $r['tanggal'] ?: null,
+                    'jam_mulai'            => $r['jam_mulai'] ?: null,
+                    'jam_selesai'          => $r['jam_selesai'] ?: null,
+                    'alokasi_per_jp'       => $perJp,
+                    'jumlah_jp'            => $jmlJp,
+                    'total_menit'          => $totMnt,
+                    'durasi_pembukaan'     => (int)($r['durasi_pembukaan'] ?? round($totMnt * 0.15)),
+                    'durasi_inti'          => (int)($r['durasi_inti'] ?? round($totMnt * 0.70)),
+                    'durasi_penutup'       => (int)($r['durasi_penutup'] ?? max(5, $totMnt - round($totMnt * 0.15) - round($totMnt * 0.70))),
+                    'tp_ids'               => parseJsonIdArray($r['tp_ids_json'] ?? null),
+                    'tp_custom'            => trim((string)($r['tp_custom'] ?? '')),
+                    'atp_custom'           => trim((string)($r['atp_custom'] ?? '')),
+                    'itp_custom'           => trim((string)($r['itp_custom'] ?? '')),
+                    'model_ids'            => parseJsonIdArray($r['model_ids_json'] ?? null),
+                    'metode_ids'           => parseJsonIdArray($r['metode_ids_json'] ?? null),
+                    'kegiatan_pendahuluan' => (string)($r['kegiatan_pendahuluan'] ?? ''),
+                    'kegiatan_inti'        => (string)($r['kegiatan_inti'] ?? ''),
+                    'kegiatan_penutup'     => (string)($r['kegiatan_penutup'] ?? ''),
+                    'status_pembukaan'     => $r['status_pembukaan'] ?: 'belum',
+                    'status_inti'          => $r['status_inti'] ?: 'belum',
+                    'status_penutup'       => $r['status_penutup'] ?: 'belum',
+                    'catatan_pembukaan'    => (string)($r['catatan_pembukaan'] ?? ''),
+                    'catatan_inti'         => (string)($r['catatan_inti'] ?? ''),
+                    'catatan_penutup'      => (string)($r['catatan_penutup'] ?? ''),
+                ];
+            }
+        } catch (Exception $eLoadPt) {}
+    }
+
+    foreach ($modulList as &$m) {
+        $mid = (int)$m['id'];
+        if (!empty($byModul[$mid])) {
+            $pList = $byModul[$mid];
+        } else {
+            // Sintesis otomatis 1 pertemuan dari kolom modul_ajar lama (100% kompatibel!)
+            $pList = [[
+                'id'                   => 0,
+                'urutan'               => 1,
+                'pertemuan_ke'         => max(1, (int)($m['pertemuan_ke'] ?? 1)),
+                'id_jadwal_pelajaran'  => !empty($m['id_jadwal_pelajaran']) ? (int)$m['id_jadwal_pelajaran'] : null,
+                'id_prosem_detail'     => !empty($m['id_prosem_detail']) ? (int)$m['id_prosem_detail'] : null,
+                'tanggal'              => $m['tanggal'] ?? null,
+                'jam_mulai'            => $m['jam_mulai'] ?? null,
+                'jam_selesai'          => $m['jam_selesai'] ?? null,
+                'alokasi_per_jp'       => (int)($m['alokasi_per_jp'] ?? 45),
+                'jumlah_jp'            => (int)($m['jumlah_jp'] ?? 2),
+                'total_menit'          => (int)($m['total_menit'] ?? 90),
+                'durasi_pembukaan'     => (int)($m['durasi_pembukaan'] ?? 15),
+                'durasi_inti'          => (int)($m['durasi_inti'] ?? 60),
+                'durasi_penutup'       => (int)($m['durasi_penutup'] ?? 15),
+                'tp_ids'               => $m['tp_ids'] ?? [],
+                'tp_custom'            => (string)($m['tp_custom'] ?? ''),
+                'atp_custom'           => (string)($m['atp_custom'] ?? ''),
+                'itp_custom'           => (string)($m['itp_custom'] ?? ''),
+                'model_ids'            => $m['model_ids'] ?? [],
+                'metode_ids'           => $m['metode_ids'] ?? [],
+                'kegiatan_pendahuluan' => (string)($m['kegiatan_pendahuluan'] ?? ''),
+                'kegiatan_inti'        => (string)($m['kegiatan_inti'] ?? ''),
+                'kegiatan_penutup'     => (string)($m['kegiatan_penutup'] ?? ''),
+                'status_pembukaan'     => $m['status_pembukaan'] ?? 'belum',
+                'status_inti'          => $m['status_inti'] ?? 'belum',
+                'status_penutup'       => $m['status_penutup'] ?? 'belum',
+                'catatan_pembukaan'    => (string)($m['catatan_pembukaan'] ?? ''),
+                'catatan_inti'         => (string)($m['catatan_inti'] ?? ''),
+                'catatan_penutup'      => (string)($m['catatan_penutup'] ?? ''),
+            ]];
+        }
+
+        $pNums = [];
+        $unionTp = [];
+        $unionModel = [];
+        $unionMetode = [];
+        $sumJp = 0;
+        $sumMnt = 0;
+        foreach ($pList as $pt) {
+            $pNums[] = (int)$pt['pertemuan_ke'];
+            $sumJp += (int)$pt['jumlah_jp'];
+            $sumMnt += (int)$pt['total_menit'];
+            foreach (($pt['tp_ids'] ?? []) as $tid) { if ($tid > 0 && !in_array($tid, $unionTp, true)) $unionTp[] = (int)$tid; }
+            foreach (($pt['model_ids'] ?? []) as $mdid) { if ($mdid > 0 && !in_array($mdid, $unionModel, true)) $unionModel[] = (int)$mdid; }
+            foreach (($pt['metode_ids'] ?? []) as $mtid) { if ($mtid > 0 && !in_array($mtid, $unionMetode, true)) $unionMetode[] = (int)$mtid; }
+        }
+
+        $m['pertemuan_list'] = $pList;
+        $m['jumlah_pertemuan'] = count($pList);
+        $m['pertemuan_numbers'] = $pNums;
+        $m['pertemuan_label'] = formatPertemuanRangeLabel($pNums);
+        $m['total_jp_all'] = $sumJp;
+        $m['total_menit_all'] = $sumMnt;
+        if (!empty($unionTp)) $m['tp_ids'] = $unionTp;
+        if (!empty($unionModel)) $m['model_ids'] = $unionModel;
+        if (!empty($unionMetode)) $m['metode_ids'] = $unionMetode;
+    }
+    unset($m);
+}
+
+/**
+ * Helper: Uraikan modul ajar multi-pertemuan menjadi daftar pertemuan datar (untuk tampilan & PDF Per Bab).
+ */
+function flattenModulsToMeetings(array $modulList) {
+    $flat = [];
+    foreach ($modulList as $fm) {
+        $pList = (!empty($fm['pertemuan_list']) && is_array($fm['pertemuan_list'])) ? $fm['pertemuan_list'] : [null];
+        foreach ($pList as $pIdx => $pt) {
+            if (!$pt) {
+                $flat[] = $fm;
+                continue;
+            }
+            $entry = $fm;
+            $entry['pertemuan_ke'] = (int)$pt['pertemuan_ke'];
+            $entry['tanggal'] = $pt['tanggal'] ?? ($fm['tanggal'] ?? null);
+            $entry['jam_mulai'] = $pt['jam_mulai'] ?? ($fm['jam_mulai'] ?? null);
+            $entry['jam_selesai'] = $pt['jam_selesai'] ?? ($fm['jam_selesai'] ?? null);
+            $entry['alokasi_per_jp'] = (int)$pt['alokasi_per_jp'];
+            $entry['jumlah_jp'] = (int)$pt['jumlah_jp'];
+            $entry['total_menit'] = (int)$pt['total_menit'];
+            $entry['durasi_pembukaan'] = (int)$pt['durasi_pembukaan'];
+            $entry['durasi_inti'] = (int)$pt['durasi_inti'];
+            $entry['durasi_penutup'] = (int)$pt['durasi_penutup'];
+            $entry['tp_ids'] = $pt['tp_ids'] ?? ($fm['tp_ids'] ?? []);
+            $entry['tp_rows_resolved'] = !empty($pt['tp_rows_resolved']) ? $pt['tp_rows_resolved'] : ($fm['tp_rows_resolved'] ?? []);
+            $entry['tp_custom'] = $pt['tp_custom'] ?: ($fm['tp_custom'] ?? '');
+            $entry['atp_custom'] = $pt['atp_custom'] ?: ($fm['atp_custom'] ?? '');
+            $entry['itp_custom'] = $pt['itp_custom'] ?: ($fm['itp_custom'] ?? '');
+            $entry['model_ids'] = $pt['model_ids'] ?? ($fm['model_ids'] ?? []);
+            $entry['metode_ids'] = $pt['metode_ids'] ?? ($fm['metode_ids'] ?? []);
+            $entry['model_names'] = !empty($pt['model_names']) ? $pt['model_names'] : ($fm['model_names'] ?? []);
+            $entry['metode_names'] = !empty($pt['metode_names']) ? $pt['metode_names'] : ($fm['metode_names'] ?? []);
+            $entry['sintaks_list'] = !empty($pt['sintaks_list']) ? $pt['sintaks_list'] : ($fm['sintaks_list'] ?? []);
+            $entry['kegiatan_pendahuluan'] = $pt['kegiatan_pendahuluan'] ?: ($fm['kegiatan_pendahuluan'] ?? '');
+            $entry['kegiatan_inti'] = $pt['kegiatan_inti'] ?: ($fm['kegiatan_inti'] ?? '');
+            $entry['kegiatan_penutup'] = $pt['kegiatan_penutup'] ?: ($fm['kegiatan_penutup'] ?? '');
+            $entry['status_pembukaan'] = $pt['status_pembukaan'] ?? ($fm['status_pembukaan'] ?? 'belum');
+            $entry['status_inti'] = $pt['status_inti'] ?? ($fm['status_inti'] ?? 'belum');
+            $entry['status_penutup'] = $pt['status_penutup'] ?? ($fm['status_penutup'] ?? 'belum');
+            $entry['_sub_index'] = $pIdx;
+            $flat[] = $entry;
+        }
+    }
+    usort($flat, function ($a, $b) {
+        $d = (int)($a['pertemuan_ke'] ?? 0) - (int)($b['pertemuan_ke'] ?? 0);
+        return $d !== 0 ? $d : ((int)($a['id'] ?? 0) - (int)($b['id'] ?? 0));
+    });
+    return $flat;
+}
+
+/**
  * Helper: Perkaya daftar modul ajar dengan Bab otomatis (nama_bab / CP / Materi Pokok),
  * nama Model, nama Metode, serta langkah Sintaks Model Pembelajaran per pertemuan.
  */
 function enrichModulRowsWithBabAndPedagogy($pdo, array &$modulList) {
     if (empty($modulList)) return;
+
+    attachPertemuanListToModuls($pdo, $modulList);
 
     $allCpIds = [];
     $allTpIds = [];
@@ -671,6 +1065,11 @@ function enrichModulRowsWithBabAndPedagogy($pdo, array &$modulList) {
         foreach (($m['tp_ids'] ?? []) as $tid) $allTpIds[(int)$tid] = true;
         foreach (($m['model_ids'] ?? []) as $mid) $allModelIds[(int)$mid] = true;
         foreach (($m['metode_ids'] ?? []) as $mtid) $allMetodeIds[(int)$mtid] = true;
+        foreach (($m['pertemuan_list'] ?? []) as $pt) {
+            foreach (($pt['tp_ids'] ?? []) as $tid) $allTpIds[(int)$tid] = true;
+            foreach (($pt['model_ids'] ?? []) as $mid) $allModelIds[(int)$mid] = true;
+            foreach (($pt['metode_ids'] ?? []) as $mtid) $allMetodeIds[(int)$mtid] = true;
+        }
     }
 
     $cpMap = [];
@@ -815,6 +1214,49 @@ function enrichModulRowsWithBabAndPedagogy($pdo, array &$modulList) {
         $m['tp_rows_resolved'] = [];
         foreach (($m['tp_ids'] ?? []) as $tid) {
             if (isset($tpMap[(int)$tid])) $m['tp_rows_resolved'][] = $tpMap[(int)$tid];
+        }
+
+        // Perkaya masing-masing pertemuan dalam modul ajar (TP checklist, Model, Metode, Sintaks terpadu sendiri-sendiri!)
+        if (!empty($m['pertemuan_list']) && is_array($m['pertemuan_list'])) {
+            foreach ($m['pertemuan_list'] as &$pt) {
+                $ptTpRows = [];
+                foreach (($pt['tp_ids'] ?? []) as $tid) {
+                    if (isset($tpMap[(int)$tid])) $ptTpRows[] = $tpMap[(int)$tid];
+                }
+                $pt['tp_rows_resolved'] = $ptTpRows;
+
+                $ptModelNames = [];
+                $ptModelsPayload = [];
+                foreach (($pt['model_ids'] ?? []) as $mid) {
+                    $mid = (int)$mid;
+                    if (isset($modelMap[$mid])) {
+                        $ptModelNames[] = $modelMap[$mid];
+                        $ptModelsPayload[] = [
+                            'id'            => $mid,
+                            'nama_model'    => $modelMap[$mid],
+                            'sintaks'       => $modelRowMap[$mid]['sintaks'] ?? '',
+                            'sintaks_steps' => $sintaksByModel[$mid] ?? [],
+                        ];
+                    }
+                }
+                $ptMetodeNames = [];
+                $ptMetodesPayload = [];
+                foreach (($pt['metode_ids'] ?? []) as $mtid) {
+                    $mtid = (int)$mtid;
+                    if (isset($metodeMap[$mtid])) {
+                        $ptMetodeNames[] = $metodeMap[$mtid];
+                        $ptMetodesPayload[] = $metodeRowMap[$mtid];
+                    }
+                }
+                $ptMerged = function_exists('ilmuna_merge_pedagogy_sintaks')
+                    ? ilmuna_merge_pedagogy_sintaks($ptModelsPayload, $ptMetodesPayload)
+                    : ['sintaks_steps' => [], 'merged_title' => ''];
+                $pt['model_names'] = $ptModelNames;
+                $pt['metode_names'] = $ptMetodeNames;
+                $pt['sintaks_list'] = $ptMerged['sintaks_steps'] ?? [];
+                $pt['merged_pedagogy_title'] = $ptMerged['merged_title'] ?? '';
+            }
+            unset($pt);
         }
     }
     unset($m);
@@ -1064,8 +1506,9 @@ if (isset($_GET['action']) && in_array($_GET['action'], ['print_modul', 'downloa
         if (empty($filtered)) die("Tidak ada pertemuan modul ajar pada Bab ini.");
 
         $allCpById = [];
+        $flatFiltered = flattenModulsToMeetings($filtered);
         $meetingsPayload = [];
-        foreach ($filtered as $fm) {
+        foreach ($flatFiltered as $fm) {
             foreach (($fm['cp_rows_resolved'] ?? []) as $cpr) {
                 $allCpById[(int)$cpr['id']] = $cpr;
             }
@@ -1560,7 +2003,8 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
         if ($action === 'get_planning_slots') {
             $idKmp = $assertKmpAccess($in['id_kmp'] ?? 0);
             $idCp  = (int)($in['id_cp'] ?? 0);
-            $idTp  = (int)($in['id_tp'] ?? 0);
+            $tpIdsReq = parseJsonIdArray($in['tp_ids'] ?? null, $in['id_tp'] ?? 0);
+            $idTp  = !empty($tpIdsReq) ? (int)$tpIdsReq[0] : (int)($in['id_tp'] ?? 0);
 
             // Pastikan jadwal pertemuan KMP sudah sinkron dengan Jadwal Mingguan Admin & Kaldik
             if (function_exists('ilmuna_auto_ensure_kmp_synced')) {
@@ -1631,7 +2075,28 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
                 $mCpIds = parseJsonIdArray($em['cp_ids_json'] ?? null, $em['id_cp'] ?? null);
                 $mTpIds = parseJsonIdArray($em['tp_ids_json'] ?? null, $em['id_tp'] ?? null);
                 if ($idCp > 0 && in_array($idCp, $mCpIds, true)) $cpUsedCount++;
-                if ($idTp > 0 && in_array($idTp, $mTpIds, true)) $tpUsedCount++;
+                if (!empty($tpIdsReq)) {
+                    foreach ($tpIdsReq as $reqTid) {
+                        if (in_array((int)$reqTid, $mTpIds, true)) { $tpUsedCount++; break; }
+                    }
+                } elseif ($idTp > 0 && in_array($idTp, $mTpIds, true)) {
+                    $tpUsedCount++;
+                }
+            }
+            // Juga hitung slot pertemuan dari tabel anak modul_ajar_pertemuan
+            if (!empty($existingModuls)) {
+                $emIds = array_map(function ($x) { return (int)$x['id']; }, $existingModuls);
+                $inEm = implode(',', $emIds);
+                try {
+                    foreach ($pdo->query("SELECT id_modul_ajar, pertemuan_ke, id_jadwal_pelajaran FROM modul_ajar_pertemuan WHERE id_modul_ajar IN ($inEm)")->fetchAll(PDO::FETCH_ASSOC) as $pr) {
+                        $pk2 = (int)$pr['pertemuan_ke'];
+                        if ($pk2 > $maxPertemuanUsed) $maxPertemuanUsed = $pk2;
+                        $usedByPertemuan[$pk2] = (int)$pr['id_modul_ajar'];
+                        if (!empty($pr['id_jadwal_pelajaran'])) {
+                            $usedByJadwalId[(int)$pr['id_jadwal_pelajaran']] = (int)$pr['id_modul_ajar'];
+                        }
+                    }
+                } catch (Exception $ePtSlot) {}
             }
 
             // 3. Hitung Kuota CP (akumulasi JP & pertemuan seluruh TP milik CP ini dari Prosem / Prota / TP)
@@ -1668,18 +2133,25 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
             $slots = [];
             $planSource = 'kaldik';
 
-            if ($idTp > 0) {
-                // Ambil TP info, ATP, ITP
+            if (!empty($tpIdsReq)) {
+                // Ambil TP info, ATP, ITP (gabungkan jika memilih >1 TP dalam 1 pertemuan)
+                $tpIdSet = array_flip($tpIdsReq);
+                $sumTpJp = 0;
                 foreach ($cur['tp_list'] as $tRow) {
-                    if ((int)$tRow['id'] === $idTp) {
-                        $atpList = $tRow['atp_list'] ?? [];
-                        $itpList = $tRow['itp_list'] ?? [];
-                        $tpTotalJp = max(2, (int)($tRow['alokasi_jam'] ?: 2));
-                        break;
+                    $tidCur = (int)$tRow['id'];
+                    if (isset($tpIdSet[$tidCur])) {
+                        foreach (($tRow['atp_list'] ?? []) as $aItem) {
+                            $atpList[] = $aItem;
+                        }
+                        foreach (($tRow['itp_list'] ?? []) as $iItem) {
+                            $itpList[] = $iItem;
+                        }
+                        $sumTpJp += max(2, (int)($tRow['alokasi_jam'] ?: 2));
                     }
                 }
+                $tpTotalJp = max(2, $sumTpJp);
 
-                // Cek PROSEM & PROTA untuk TP ini pada KMP ini
+                // Cek PROSEM & PROTA untuk TP utama (atau total JP TP terpilih) pada KMP ini
                 $psRow = null;
                 $qPsDet = $pdo->prepare("
                     SELECT pd.id AS prosem_detail_id, pd.alokasi_waktu, ps.tahun_pelajaran, ps.semester, ps.id AS prosem_id
@@ -1692,26 +2164,31 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
                 $qPsDet->execute([$idKmp, $idTp, $defaultTahunAktif]);
                 $psRow = $qPsDet->fetch(PDO::FETCH_ASSOC);
 
-                if ($psRow) {
-                    $tpTotalJp = max(1, (int)$psRow['alokasi_waktu']);
+                if (count($tpIdsReq) === 1) {
+                    if ($psRow) {
+                        $tpTotalJp = max(1, (int)$psRow['alokasi_waktu']);
+                        $planTahun = $psRow['tahun_pelajaran'] ?: $planTahun;
+                        $planSem   = $psRow['semester'] ?: $planSem;
+                    } else {
+                        $qPtDet = $pdo->prepare("
+                            SELECT pd.alokasi_waktu, pd.semester, pt.tahun_pelajaran
+                            FROM prota_detail pd
+                            JOIN prota pt ON pd.id_prota = pt.id
+                            WHERE pt.id_kelas_mata_pelajaran = ? AND pd.id_tp = ?
+                            ORDER BY (pt.tahun_pelajaran = ?) DESC, pt.tahun_pelajaran DESC, pd.id DESC
+                            LIMIT 1
+                        ");
+                        $qPtDet->execute([$idKmp, $idTp, $defaultTahunAktif]);
+                        $ptRow = $qPtDet->fetch(PDO::FETCH_ASSOC);
+                        if ($ptRow) {
+                            $tpTotalJp = max(1, (int)$ptRow['alokasi_waktu']);
+                            $planTahun = $ptRow['tahun_pelajaran'] ?: $planTahun;
+                            $planSem   = $ptRow['semester'] ?: $planSem;
+                        }
+                    }
+                } elseif ($psRow) {
                     $planTahun = $psRow['tahun_pelajaran'] ?: $planTahun;
                     $planSem   = $psRow['semester'] ?: $planSem;
-                } else {
-                    $qPtDet = $pdo->prepare("
-                        SELECT pd.alokasi_waktu, pd.semester, pt.tahun_pelajaran
-                        FROM prota_detail pd
-                        JOIN prota pt ON pd.id_prota = pt.id
-                        WHERE pt.id_kelas_mata_pelajaran = ? AND pd.id_tp = ?
-                        ORDER BY (pt.tahun_pelajaran = ?) DESC, pt.tahun_pelajaran DESC, pd.id DESC
-                        LIMIT 1
-                    ");
-                    $qPtDet->execute([$idKmp, $idTp, $defaultTahunAktif]);
-                    $ptRow = $qPtDet->fetch(PDO::FETCH_ASSOC);
-                    if ($ptRow) {
-                        $tpTotalJp = max(1, (int)$ptRow['alokasi_waktu']);
-                        $planTahun = $ptRow['tahun_pelajaran'] ?: $planTahun;
-                        $planSem   = $ptRow['semester'] ?: $planSem;
-                    }
                 }
 
                 // PRIORITAS 1: Slot nyata di `jadwal_pelajaran` untuk (id_kmp, id_tp)
@@ -2786,7 +3263,8 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
             if (empty($filtered)) $sendJson('error', 'Belum ada pertemuan modul ajar pada Bab ini.', null, 404);
 
             $allCpById = [];
-            foreach ($filtered as $fm) {
+            $flatFiltered = flattenModulsToMeetings($filtered);
+            foreach ($flatFiltered as $fm) {
                 foreach (($fm['cp_rows_resolved'] ?? []) as $cpr) {
                     $allCpById[(int)$cpr['id']] = $cpr;
                 }
@@ -2800,16 +3278,23 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
                     'nama_sekolah' => $identitasSekolah['nama_sekolah'] ?? 'Satuan Pendidikan',
                 ],
                 'all_cp_rows' => array_values($allCpById),
-                'meetings'    => $filtered,
+                'meetings'    => $flatFiltered,
             ]);
         }
 
         if ($action === 'get_kmp_curriculum') {
             $idKmp = $assertKmpAccess($in['id_kmp'] ?? 0);
             $cur = $fetchCurriculumForKmp($idKmp);
-            $maxPStmt = $pdo->prepare("SELECT COALESCE(MAX(pertemuan_ke), 0) FROM modul_ajar WHERE id_kelas_mata_pelajaran = ?");
+            $maxPStmt = $pdo->prepare("SELECT COALESCE(MAX(pertemuan_ke), 0) FROM modul_ajar WHERE id_kelas_mata_pelajaran = ? AND COALESCE(status, 'Draft') != 'Archived'");
             $maxPStmt->execute([$idKmp]);
-            $nextP = (int)$maxPStmt->fetchColumn() + 1;
+            $maxP1 = (int)$maxPStmt->fetchColumn();
+            $maxP2 = 0;
+            try {
+                $maxP2Stmt = $pdo->prepare("SELECT COALESCE(MAX(mp.pertemuan_ke), 0) FROM modul_ajar_pertemuan mp JOIN modul_ajar ma ON mp.id_modul_ajar = ma.id WHERE ma.id_kelas_mata_pelajaran = ? AND COALESCE(ma.status, 'Draft') != 'Archived'");
+                $maxP2Stmt->execute([$idKmp]);
+                $maxP2 = (int)$maxP2Stmt->fetchColumn();
+            } catch (Exception $eMaxP2) {}
+            $nextP = max($maxP1, $maxP2) + 1;
 
             $sendJson('success', 'Kurikulum KMP dimuat.', [
                 'cp_list'        => $cur['cp_list'],
@@ -2868,6 +3353,7 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
 
             $modulList = [];
             foreach ($rows as $r) $modulList[] = normalizeModulRow($pdo, $r);
+            enrichModulRowsWithBabAndPedagogy($pdo, $modulList);
 
             $sendJson('success', 'Daftar arsip modul ajar dimuat.', [
                 'modul_list' => $modulList,
@@ -2898,6 +3384,9 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
 
             $idKmp = $assertKmpAccess($raw['id_kelas_mata_pelajaran']);
             $modul = normalizeModulRow($pdo, $raw);
+            $singleArr = [$modul];
+            enrichModulRowsWithBabAndPedagogy($pdo, $singleArr);
+            $modul = $singleArr[0];
             $cur = $fetchCurriculumForKmp($idKmp);
 
             // Ambil Tugas & Proyek yang tertaut dengan Modul Ajar ini
@@ -2932,38 +3421,83 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
             $idKmp = $assertKmpAccess($in['id_kelas_mata_pelajaran'] ?? 0);
 
             $cpIds = parseJsonIdArray($in['cp_ids'] ?? ($in['id_cp'] ?? []));
-            $tpIds = parseJsonIdArray($in['tp_ids'] ?? ($in['id_tp'] ?? []));
+            $tpIdsTop = parseJsonIdArray($in['tp_ids'] ?? ($in['id_tp'] ?? []));
             if (empty($cpIds)) $sendJson('error', 'Pilih Capaian Pembelajaran (CP) terlebih dahulu.', null, 400);
-            if (empty($tpIds)) $sendJson('error', 'Pilih Tujuan Pembelajaran (TP) terlebih dahulu.', null, 400);
 
-            $pertKe = max(1, (int)($in['pertemuan_ke'] ?? 1));
+            $fallbackSingle = [
+                'pertemuan_ke'         => max(1, (int)($in['pertemuan_ke'] ?? 1)),
+                'id_jadwal_pelajaran'  => (int)($in['id_jadwal_pelajaran'] ?? 0) ?: null,
+                'id_prosem_detail'     => (int)($in['id_prosem_detail'] ?? 0) ?: null,
+                'tanggal'              => trim((string)($in['tanggal'] ?? '')) ?: null,
+                'jam_mulai'            => trim((string)($in['jam_mulai'] ?? '')) ?: null,
+                'jam_selesai'          => trim((string)($in['jam_selesai'] ?? '')) ?: null,
+                'alokasi_per_jp'       => max(10, (int)($in['alokasi_per_jp'] ?? 45)),
+                'jumlah_jp'            => max(1, (int)($in['jumlah_jp'] ?? 2)),
+                'durasi_pembukaan'     => isset($in['durasi_pembukaan']) ? max(0, (int)$in['durasi_pembukaan']) : null,
+                'durasi_inti'          => isset($in['durasi_inti']) ? max(0, (int)$in['durasi_inti']) : null,
+                'durasi_penutup'       => isset($in['durasi_penutup']) ? max(0, (int)$in['durasi_penutup']) : null,
+                'tp_ids'               => $tpIdsTop,
+                'tp_custom'            => trim((string)($in['tp_custom'] ?? '')),
+                'atp_custom'           => trim((string)($in['atp_custom'] ?? '')),
+                'itp_custom'           => trim((string)($in['itp_custom'] ?? '')),
+                'model_ids'            => parseJsonIdArray($in['model_ids'] ?? []),
+                'metode_ids'           => parseJsonIdArray($in['metode_ids'] ?? []),
+                'kegiatan_pendahuluan' => trim((string)($in['kegiatan_pendahuluan'] ?? '')),
+                'kegiatan_inti'        => trim((string)($in['kegiatan_inti'] ?? '')),
+                'kegiatan_penutup'     => trim((string)($in['kegiatan_penutup'] ?? '')),
+            ];
+            $pertList = parsePertemuanListInput($in['pertemuan_list'] ?? null, $fallbackSingle);
+            if (empty($pertList)) $sendJson('error', 'Tambahkan minimal 1 pertemuan pada Modul Ajar.', null, 400);
+
+            // Kumpulkan union TP, Model, Metode & total JP dari seluruh pertemuan
+            $tpIds = [];
+            $modelIds = [];
+            $metodeIds = [];
+            $pertNums = [];
+            $sumJpAll = 0;
+            foreach ($pertList as $ptIdx => &$ptItem) {
+                if (empty($ptItem['tp_ids']) && !empty($tpIdsTop)) {
+                    $ptItem['tp_ids'] = $tpIdsTop;
+                }
+                if (empty($ptItem['tp_ids'])) {
+                    $sendJson('error', 'Centang minimal 1 Tujuan Pembelajaran (TP) pada Pertemuan ke-' . (int)$ptItem['pertemuan_ke'] . '.', null, 400);
+                }
+                $pertNums[] = (int)$ptItem['pertemuan_ke'];
+                $sumJpAll += (int)$ptItem['jumlah_jp'];
+                foreach ($ptItem['tp_ids'] as $tid) { if ($tid > 0 && !in_array($tid, $tpIds, true)) $tpIds[] = (int)$tid; }
+                foreach ($ptItem['model_ids'] as $mdid) { if ($mdid > 0 && !in_array($mdid, $modelIds, true)) $modelIds[] = (int)$mdid; }
+                foreach ($ptItem['metode_ids'] as $mtid) { if ($mtid > 0 && !in_array($mtid, $metodeIds, true)) $metodeIds[] = (int)$mtid; }
+            }
+            unset($ptItem);
+            if (empty($tpIds)) $sendJson('error', 'Pilih minimal 1 Tujuan Pembelajaran (TP) terlebih dahulu.', null, 400);
+
+            $firstPt = $pertList[0];
+            $pertKe = (int)$firstPt['pertemuan_ke'];
+            $jumlahPertemuan = count($pertList);
             $namaBab = trim((string)($in['nama_bab'] ?? '')) ?: null;
-            $idJadwal = (int)($in['id_jadwal_pelajaran'] ?? 0) ?: null;
-            $idProsemDetail = (int)($in['id_prosem_detail'] ?? 0) ?: null;
+            $idJadwal = $firstPt['id_jadwal_pelajaran'] ?: null;
+            $idProsemDetail = $firstPt['id_prosem_detail'] ?: null;
 
             $tahun = trim((string)($in['tahun_pelajaran'] ?? $defaultTahunAktif)) ?: $defaultTahunAktif;
             $semester = trim((string)($in['semester'] ?? $defaultSemAktif)) ?: $defaultSemAktif;
-            $tanggal = trim((string)($in['tanggal'] ?? '')) ?: null;
-            $jamMulai = trim((string)($in['jam_mulai'] ?? '')) ?: null;
-            $jamSelesai = trim((string)($in['jam_selesai'] ?? '')) ?: null;
+            $tanggal = $firstPt['tanggal'] ?: null;
+            $jamMulai = $firstPt['jam_mulai'] ?: null;
+            $jamSelesai = $firstPt['jam_selesai'] ?: null;
             $faseRow = trim((string)($in['fase'] ?? '')) ?: ($kmpById[$idKmp]['fase'] ?? 'Fase E');
 
-            $alokasiPerJp = max(10, (int)($in['alokasi_per_jp'] ?? 45));
-            $jumlahJp = max(1, (int)($in['jumlah_jp'] ?? 2));
-            $totalMenit = $alokasiPerJp * $jumlahJp;
-            $alokasiStr = $jumlahJp . ' x ' . $alokasiPerJp . ' Menit';
+            $alokasiPerJp = (int)$firstPt['alokasi_per_jp'];
+            $jumlahJp = max(1, $sumJpAll);
+            $alokasiStr = $jumlahJp . ' x ' . $alokasiPerJp . ' Menit' . ($jumlahPertemuan > 1 ? ' (' . $jumlahPertemuan . ' Pertemuan)' : '');
 
-            $durPembukaan = max(0, (int)($in['durasi_pembukaan'] ?? round($totalMenit * 0.15)));
-            $durInti = max(0, (int)($in['durasi_inti'] ?? round($totalMenit * 0.70)));
-            $durPenutup = max(0, (int)($in['durasi_penutup'] ?? max(5, $totalMenit - $durPembukaan - $durInti)));
+            $durPembukaan = (int)$firstPt['durasi_pembukaan'];
+            $durInti = (int)$firstPt['durasi_inti'];
+            $durPenutup = (int)$firstPt['durasi_penutup'];
 
-            $modelIds = parseJsonIdArray($in['model_ids'] ?? []);
-            $metodeIds = parseJsonIdArray($in['metode_ids'] ?? []);
             $idMateri = (int)($in['id_materi'] ?? 0) ?: null;
 
-            $tpCustom = trim((string)($in['tp_custom'] ?? ''));
-            $itpCustom = trim((string)($in['itp_custom'] ?? ''));
-            $atpCustom = trim((string)($in['atp_custom'] ?? ''));
+            $tpCustom = $firstPt['tp_custom'] ?: trim((string)($in['tp_custom'] ?? ''));
+            $itpCustom = $firstPt['itp_custom'] ?: trim((string)($in['itp_custom'] ?? ''));
+            $atpCustom = $firstPt['atp_custom'] ?: trim((string)($in['atp_custom'] ?? ''));
             $mediaStr = trim((string)($in['media_pembelajaran'] ?? ''));
             $sumberStr = trim((string)($in['sumber_belajar'] ?? ''));
             $p5Str = trim((string)($in['profil_pelajar_pancasila'] ?? ''));
@@ -2971,9 +3505,9 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
             $pemahaman = trim((string)($in['pemahaman_bermakna'] ?? ''));
             $pemantik = trim((string)($in['pertanyaan_pemantik'] ?? ''));
             $persiapan = trim((string)($in['persiapan_pembelajaran'] ?? ''));
-            $kegPendahuluan = trim((string)($in['kegiatan_pendahuluan'] ?? ''));
-            $kegInti = trim((string)($in['kegiatan_inti'] ?? ''));
-            $kegPenutup = trim((string)($in['kegiatan_penutup'] ?? ''));
+            $kegPendahuluan = $firstPt['kegiatan_pendahuluan'];
+            $kegInti = $firstPt['kegiatan_inti'];
+            $kegPenutup = $firstPt['kegiatan_penutup'];
             $asDiag = trim((string)($in['asesmen_diagnostik'] ?? ''));
             $asForm = trim((string)($in['asesmen_formatif'] ?? ''));
             $asSum = trim((string)($in['asesmen_sumatif'] ?? ''));
@@ -3029,12 +3563,12 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
                 if ($tpBabRow) {
                     if (!empty($tpBabRow['id_bab'])) $resolvedBabId = (int)$tpBabRow['id_bab'];
                     $tpBabNama = trim((string)($tpBabRow['nama_bab'] ?: ($tpBabRow['materi_pokok'] ?? '')));
-                    if ($tpBabNama !== '') {
+                    if ($tpBabNama !== '' && empty($namaBab)) {
                         $namaBab = $tpBabNama;
-                        if (!$resolvedBabId) {
-                            $br = resolveOrCreateBab($pdo, $idKmp, $primaryCp, $tpBabNama);
-                            if ($br['id'] > 0) $resolvedBabId = $br['id'];
-                        }
+                    }
+                    if (!$resolvedBabId && !empty($namaBab)) {
+                        $br = resolveOrCreateBab($pdo, $idKmp, $primaryCp, $namaBab);
+                        if ($br['id'] > 0) $resolvedBabId = $br['id'];
                     }
                 }
             }
@@ -3057,7 +3591,7 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
                 $primaryItp = $sI->fetchColumn() ?: null;
             }
 
-            $autoJudul = generateAutoModulTitle($pdo, $pertKe, $cpIds, $tpIds, $tpCustom);
+            $autoJudul = generateAutoModulTitle($pdo, $pertKe, $cpIds, $tpIds, $tpCustom, $pertNums);
 
             $pdo->beginTransaction();
             try {
@@ -3066,7 +3600,7 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
                         id_kelas_mata_pelajaran, id_bab, id_jadwal_pelajaran, id_prosem_detail,
                         id_cp, id_tp, id_atp, id_itp,
                         id_model_pembelajaran, id_metode_pembelajaran, id_materi, id_guru,
-                        pertemuan_ke, judul_modul, fase, alokasi_waktu,
+                        pertemuan_ke, jumlah_pertemuan, judul_modul, fase, alokasi_waktu,
                         tahun_pelajaran, semester, tanggal, jam_mulai, jam_selesai,
                         alokasi_per_jp, jumlah_jp, durasi_pembukaan, durasi_inti, durasi_penutup,
                         profil_pelajar_pancasila, sarana_prasarana, target_peserta_didik,
@@ -3083,7 +3617,7 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
                         ?, ?, ?, ?,
                         ?, ?, ?, ?,
                         ?, ?, ?, ?,
-                        ?, ?, ?, ?,
+                        ?, ?, ?, ?, ?,
                         ?, ?, ?, ?, ?,
                         ?, ?, ?, ?, ?,
                         ?, ?, ?,
@@ -3102,7 +3636,7 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
                     $idKmp, $resolvedBabId, $idJadwal, $idProsemDetail,
                     $primaryCp, $primaryTp, $primaryAtp, $primaryItp,
                     $primaryModel, $primaryMetode, $idMateri, $idUserLogged,
-                    $pertKe, $autoJudul, $faseRow, $alokasiStr,
+                    $pertKe, $jumlahPertemuan, $autoJudul, $faseRow, $alokasiStr,
                     $tahun, $semester, $tanggal, $jamMulai, $jamSelesai,
                     $alokasiPerJp, $jumlahJp, $durPembukaan, $durInti, $durPenutup,
                     $p5Str, $mediaStr, $targetDidik,
@@ -3117,23 +3651,19 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
                 ]);
                 $newId = (int)$pdo->lastInsertId();
 
-                // Sinkron balik ke jadwal_pelajaran & prosem_detail jika berasal dari slot terjadwal
-                if ($idJadwal) {
-                    $pdo->prepare("UPDATE jadwal_pelajaran SET id_modul_ajar = ? WHERE id = ?")->execute([$newId, $idJadwal]);
-                }
-                if ($idProsemDetail) {
-                    $pdo->prepare("UPDATE prosem_detail SET id_modul_ajar = COALESCE(id_modul_ajar, ?) WHERE id = ?")->execute([$newId, $idProsemDetail]);
-                }
+                // Simpan seluruh daftar pertemuan (1..N) ke modul_ajar_pertemuan & sinkron jadwal
+                saveModulPertemuanRows($pdo, $newId, $pertList);
                 $pdo->commit();
             } catch (Exception $eTx) {
                 $pdo->rollBack();
                 throw $eTx;
             }
 
-            $sendJson('success', 'Modul Ajar berhasil disimpan.', [
-                'primary_id'  => $newId,
-                'primary_kmp' => $idKmp,
-                'judul_modul' => $autoJudul,
+            $sendJson('success', 'Modul Ajar (' . $jumlahPertemuan . ' Pertemuan) berhasil disimpan.', [
+                'primary_id'       => $newId,
+                'primary_kmp'      => $idKmp,
+                'judul_modul'      => $autoJudul,
+                'jumlah_pertemuan' => $jumlahPertemuan,
             ]);
         }
 
@@ -3156,29 +3686,77 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
                 $sendJson('error', 'Modul ajar yang sudah diterbitkan tidak dapat diedit langsung oleh Guru. Hubungi Admin Kurikulum untuk mengembalikan ke Draft.', null, 400);
             }
 
-            $pertKe = max(1, (int)($in['pertemuan_ke'] ?? $existing['pertemuan_ke']));
+            $cpIds = parseJsonIdArray($in['cp_ids'] ?? ($in['id_cp'] ?? []));
+            $tpIdsTop = parseJsonIdArray($in['tp_ids'] ?? ($in['id_tp'] ?? []));
+
+            $fallbackSingleUpd = [
+                'pertemuan_ke'         => max(1, (int)($in['pertemuan_ke'] ?? $existing['pertemuan_ke'])),
+                'id_jadwal_pelajaran'  => !empty($existing['id_jadwal_pelajaran']) ? (int)$existing['id_jadwal_pelajaran'] : null,
+                'id_prosem_detail'     => !empty($existing['id_prosem_detail']) ? (int)$existing['id_prosem_detail'] : null,
+                'tanggal'              => trim((string)($in['tanggal'] ?? '')) ?: null,
+                'jam_mulai'            => trim((string)($in['jam_mulai'] ?? '')) ?: null,
+                'jam_selesai'          => trim((string)($in['jam_selesai'] ?? '')) ?: null,
+                'alokasi_per_jp'       => max(10, (int)($in['alokasi_per_jp'] ?? 45)),
+                'jumlah_jp'            => max(1, (int)($in['jumlah_jp'] ?? 2)),
+                'durasi_pembukaan'     => max(0, (int)($in['durasi_pembukaan'] ?? 15)),
+                'durasi_inti'          => max(0, (int)($in['durasi_inti'] ?? 60)),
+                'durasi_penutup'       => max(0, (int)($in['durasi_penutup'] ?? 15)),
+                'tp_ids'               => $tpIdsTop,
+                'tp_custom'            => trim((string)($in['tp_custom'] ?? '')),
+                'atp_custom'           => trim((string)($in['atp_custom'] ?? '')),
+                'itp_custom'           => trim((string)($in['itp_custom'] ?? '')),
+                'model_ids'            => parseJsonIdArray($in['model_ids'] ?? []),
+                'metode_ids'           => parseJsonIdArray($in['metode_ids'] ?? []),
+                'kegiatan_pendahuluan' => trim((string)($in['kegiatan_pendahuluan'] ?? '')),
+                'kegiatan_inti'        => trim((string)($in['kegiatan_inti'] ?? '')),
+                'kegiatan_penutup'     => trim((string)($in['kegiatan_penutup'] ?? '')),
+                'status_pembukaan'     => $existing['status_pembukaan'] ?? 'belum',
+                'status_inti'          => $existing['status_inti'] ?? 'belum',
+                'status_penutup'       => $existing['status_penutup'] ?? 'belum',
+                'catatan_pembukaan'    => (string)($existing['catatan_pembukaan'] ?? ''),
+                'catatan_inti'         => (string)($existing['catatan_inti'] ?? ''),
+                'catatan_penutup'      => (string)($existing['catatan_penutup'] ?? ''),
+            ];
+            $pertListUpd = parsePertemuanListInput($in['pertemuan_list'] ?? null, $fallbackSingleUpd);
+            if (empty($pertListUpd)) $sendJson('error', 'Modul ajar minimal harus memiliki 1 pertemuan.', null, 400);
+
+            $tpIds = [];
+            $modelIds = [];
+            $metodeIds = [];
+            $pertNums = [];
+            $sumJpAll = 0;
+            foreach ($pertListUpd as &$ptU) {
+                if (empty($ptU['tp_ids']) && !empty($tpIdsTop)) {
+                    $ptU['tp_ids'] = $tpIdsTop;
+                }
+                $pertNums[] = (int)$ptU['pertemuan_ke'];
+                $sumJpAll += (int)$ptU['jumlah_jp'];
+                foreach ($ptU['tp_ids'] as $tid) { if ($tid > 0 && !in_array($tid, $tpIds, true)) $tpIds[] = (int)$tid; }
+                foreach ($ptU['model_ids'] as $mdid) { if ($mdid > 0 && !in_array($mdid, $modelIds, true)) $modelIds[] = (int)$mdid; }
+                foreach ($ptU['metode_ids'] as $mtid) { if ($mtid > 0 && !in_array($mtid, $metodeIds, true)) $metodeIds[] = (int)$mtid; }
+            }
+            unset($ptU);
+
+            $firstPtU = $pertListUpd[0];
+            $pertKe = (int)$firstPtU['pertemuan_ke'];
+            $jumlahPertemuanUpd = count($pertListUpd);
             $namaBabUpd = trim((string)($in['nama_bab'] ?? ($existing['nama_bab'] ?? ''))) ?: null;
             $fase = trim((string)($in['fase'] ?? $existing['fase'])) ?: 'Fase E';
             $tahun = trim((string)($in['tahun_pelajaran'] ?? $existing['tahun_pelajaran'])) ?: $defaultTahunAktif;
             $semester = trim((string)($in['semester'] ?? $existing['semester'])) ?: $defaultSemAktif;
-            $tanggal = trim((string)($in['tanggal'] ?? '')) ?: null;
-            $jamMulai = trim((string)($in['jam_mulai'] ?? '')) ?: null;
-            $jamSelesai = trim((string)($in['jam_selesai'] ?? '')) ?: null;
+            $tanggal = $firstPtU['tanggal'] ?: null;
+            $jamMulai = $firstPtU['jam_mulai'] ?: null;
+            $jamSelesai = $firstPtU['jam_selesai'] ?: null;
 
-            $alokasiPerJp = max(10, (int)($in['alokasi_per_jp'] ?? 45));
-            $jumlahJp = max(1, (int)($in['jumlah_jp'] ?? 2));
-            $alokasiStr = $jumlahJp . ' x ' . $alokasiPerJp . ' Menit';
-            $durPembukaan = max(0, (int)($in['durasi_pembukaan'] ?? 15));
-            $durInti = max(0, (int)($in['durasi_inti'] ?? 60));
-            $durPenutup = max(0, (int)($in['durasi_penutup'] ?? 15));
+            $alokasiPerJp = (int)$firstPtU['alokasi_per_jp'];
+            $jumlahJp = max(1, $sumJpAll);
+            $alokasiStr = $jumlahJp . ' x ' . $alokasiPerJp . ' Menit' . ($jumlahPertemuanUpd > 1 ? ' (' . $jumlahPertemuanUpd . ' Pertemuan)' : '');
+            $durPembukaan = (int)$firstPtU['durasi_pembukaan'];
+            $durInti = (int)$firstPtU['durasi_inti'];
+            $durPenutup = (int)$firstPtU['durasi_penutup'];
 
-            $cpIds = parseJsonIdArray($in['cp_ids'] ?? ($in['id_cp'] ?? []));
-            $tpIds = parseJsonIdArray($in['tp_ids'] ?? ($in['id_tp'] ?? []));
-            $tpCustomVal = trim((string)($in['tp_custom'] ?? ''));
-            $judul = generateAutoModulTitle($pdo, $pertKe, $cpIds, $tpIds, $tpCustomVal);
-
-            $modelIds = parseJsonIdArray($in['model_ids'] ?? []);
-            $metodeIds = parseJsonIdArray($in['metode_ids'] ?? []);
+            $tpCustomVal = $firstPtU['tp_custom'] ?: trim((string)($in['tp_custom'] ?? ''));
+            $judul = generateAutoModulTitle($pdo, $pertKe, $cpIds, $tpIds, $tpCustomVal, $pertNums);
             $idMateri = (int)($in['id_materi'] ?? 0) ?: null;
 
             $primaryCp = !empty($cpIds) ? $cpIds[0] : null;
@@ -3201,9 +3779,11 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
                 $tpBabRow = $sBabTp->fetch(PDO::FETCH_ASSOC);
                 if ($tpBabRow) {
                     $tpBabNama = trim((string)($tpBabRow['nama_bab'] ?: ($tpBabRow['materi_pokok'] ?? '')));
-                    if ($tpBabNama !== '') {
+                    if ($tpBabNama !== '' && empty($namaBabUpd)) {
                         $namaBabUpd = $tpBabNama;
-                        $resolvedBabIdUpd = !empty($tpBabRow['id_bab']) ? (int)$tpBabRow['id_bab'] : $resolvedBabIdUpd;
+                    }
+                    if (!empty($tpBabRow['id_bab'])) {
+                        $resolvedBabIdUpd = (int)$tpBabRow['id_bab'];
                     }
                 }
             }
@@ -3221,39 +3801,48 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
             $refSiswa = trim((string)($in['refleksi_siswa'] ?? ''));
             $refGabung = trim(($refGuru ? "Refleksi Guru:\n" . $refGuru : '') . ($refGuru && $refSiswa ? "\n\n" : '') . ($refSiswa ? "Refleksi Siswa:\n" . $refSiswa : ''));
 
-            $updSql = "
-                UPDATE modul_ajar SET
-                    id_bab = ?, id_cp = ?, id_tp = ?, id_atp = ?, id_itp = ?, id_model_pembelajaran = ?, id_metode_pembelajaran = ?, id_materi = ?,
-                    pertemuan_ke = ?, judul_modul = ?, fase = ?, alokasi_waktu = ?,
-                    tahun_pelajaran = ?, semester = ?, tanggal = ?, jam_mulai = ?, jam_selesai = ?,
-                    alokasi_per_jp = ?, jumlah_jp = ?, durasi_pembukaan = ?, durasi_inti = ?, durasi_penutup = ?,
-                    profil_pelajar_pancasila = ?, sarana_prasarana = ?, target_peserta_didik = ?,
-                    pemahaman_bermakna = ?, pertanyaan_pemantik = ?, persiapan_pembelajaran = ?,
-                    kegiatan_pendahuluan = ?, kegiatan_inti = ?, kegiatan_penutup = ?,
-                    asesmen_diagnostik = ?, asesmen_formatif = ?, asesmen_sumatif = ?, pengayaan_remedial = ?,
-                    refleksi_guru_siswa = ?, refleksi_guru = ?, refleksi_siswa = ?,
-                    lkpd = ?, bahan_bacaan = ?, glosarium = ?, daftar_pustaka = ?,
-                    cp_ids_json = ?, tp_ids_json = ?, tp_custom = ?, itp_custom = ?, atp_custom = ?,
-                    model_ids_json = ?, metode_ids_json = ?, media_pembelajaran = ?, sumber_belajar = ?, nama_bab = ?
-                WHERE id = ?
-            ";
-            $pdo->prepare($updSql)->execute([
-                $resolvedBabIdUpd, $primaryCp, $primaryTp, $primaryAtp, $primaryItp, $primaryModel, $primaryMetode, $idMateri,
-                $pertKe, $judul, $fase, $alokasiStr,
-                $tahun, $semester, $tanggal, $jamMulai, $jamSelesai,
-                $alokasiPerJp, $jumlahJp, $durPembukaan, $durInti, $durPenutup,
-                trim((string)($in['profil_pelajar_pancasila'] ?? '')), $mediaStr, trim((string)($in['target_peserta_didik'] ?? '')) ?: 'Peserta Didik Reguler / Tipikal',
-                trim((string)($in['pemahaman_bermakna'] ?? '')), trim((string)($in['pertanyaan_pemantik'] ?? '')), trim((string)($in['persiapan_pembelajaran'] ?? '')),
-                trim((string)($in['kegiatan_pendahuluan'] ?? '')), trim((string)($in['kegiatan_inti'] ?? '')), trim((string)($in['kegiatan_penutup'] ?? '')),
-                trim((string)($in['asesmen_diagnostik'] ?? '')), trim((string)($in['asesmen_formatif'] ?? '')), trim((string)($in['asesmen_sumatif'] ?? '')), trim((string)($in['pengayaan_remedial'] ?? '')),
-                $refGabung, $refGuru, $refSiswa,
-                trim((string)($in['lkpd'] ?? '')), trim((string)($in['bahan_bacaan'] ?? '')), trim((string)($in['glosarium'] ?? '')), $sumberStr,
-                json_encode($cpIds), json_encode($tpIds), $tpCustomVal, trim((string)($in['itp_custom'] ?? '')), trim((string)($in['atp_custom'] ?? '')),
-                json_encode($modelIds), json_encode($metodeIds), $mediaStr, $sumberStr, $namaBabUpd,
-                $id
-            ]);
+            $pdo->beginTransaction();
+            try {
+                $updSql = "
+                    UPDATE modul_ajar SET
+                        id_bab = ?, id_cp = ?, id_tp = ?, id_atp = ?, id_itp = ?, id_model_pembelajaran = ?, id_metode_pembelajaran = ?, id_materi = ?,
+                        pertemuan_ke = ?, jumlah_pertemuan = ?, judul_modul = ?, fase = ?, alokasi_waktu = ?,
+                        tahun_pelajaran = ?, semester = ?, tanggal = ?, jam_mulai = ?, jam_selesai = ?,
+                        alokasi_per_jp = ?, jumlah_jp = ?, durasi_pembukaan = ?, durasi_inti = ?, durasi_penutup = ?,
+                        profil_pelajar_pancasila = ?, sarana_prasarana = ?, target_peserta_didik = ?,
+                        pemahaman_bermakna = ?, pertanyaan_pemantik = ?, persiapan_pembelajaran = ?,
+                        kegiatan_pendahuluan = ?, kegiatan_inti = ?, kegiatan_penutup = ?,
+                        asesmen_diagnostik = ?, asesmen_formatif = ?, asesmen_sumatif = ?, pengayaan_remedial = ?,
+                        refleksi_guru_siswa = ?, refleksi_guru = ?, refleksi_siswa = ?,
+                        lkpd = ?, bahan_bacaan = ?, glosarium = ?, daftar_pustaka = ?,
+                        cp_ids_json = ?, tp_ids_json = ?, tp_custom = ?, itp_custom = ?, atp_custom = ?,
+                        model_ids_json = ?, metode_ids_json = ?, media_pembelajaran = ?, sumber_belajar = ?, nama_bab = ?
+                    WHERE id = ?
+                ";
+                $pdo->prepare($updSql)->execute([
+                    $resolvedBabIdUpd, $primaryCp, $primaryTp, $primaryAtp, $primaryItp, $primaryModel, $primaryMetode, $idMateri,
+                    $pertKe, $jumlahPertemuanUpd, $judul, $fase, $alokasiStr,
+                    $tahun, $semester, $tanggal, $jamMulai, $jamSelesai,
+                    $alokasiPerJp, $jumlahJp, $durPembukaan, $durInti, $durPenutup,
+                    trim((string)($in['profil_pelajar_pancasila'] ?? '')), $mediaStr, trim((string)($in['target_peserta_didik'] ?? '')) ?: 'Peserta Didik Reguler / Tipikal',
+                    trim((string)($in['pemahaman_bermakna'] ?? '')), trim((string)($in['pertanyaan_pemantik'] ?? '')), trim((string)($in['persiapan_pembelajaran'] ?? '')),
+                    $firstPtU['kegiatan_pendahuluan'], $firstPtU['kegiatan_inti'], $firstPtU['kegiatan_penutup'],
+                    trim((string)($in['asesmen_diagnostik'] ?? '')), trim((string)($in['asesmen_formatif'] ?? '')), trim((string)($in['asesmen_sumatif'] ?? '')), trim((string)($in['pengayaan_remedial'] ?? '')),
+                    $refGabung, $refGuru, $refSiswa,
+                    trim((string)($in['lkpd'] ?? '')), trim((string)($in['bahan_bacaan'] ?? '')), trim((string)($in['glosarium'] ?? '')), $sumberStr,
+                    json_encode($cpIds), json_encode($tpIds), $tpCustomVal, $firstPtU['itp_custom'] ?: trim((string)($in['itp_custom'] ?? '')), $firstPtU['atp_custom'] ?: trim((string)($in['atp_custom'] ?? '')),
+                    json_encode($modelIds), json_encode($metodeIds), $mediaStr, $sumberStr, $namaBabUpd,
+                    $id
+                ]);
+                $pdo->prepare("UPDATE jadwal_pelajaran SET id_modul_ajar = NULL WHERE id_modul_ajar = ?")->execute([$id]);
+                saveModulPertemuanRows($pdo, $id, $pertListUpd);
+                $pdo->commit();
+            } catch (Exception $eUpdTx) {
+                $pdo->rollBack();
+                throw $eUpdTx;
+            }
 
-            $sendJson('success', 'Perubahan modul ajar berhasil disimpan.', ['id' => $id, 'judul_modul' => $judul]);
+            $sendJson('success', 'Perubahan modul ajar (' . $jumlahPertemuanUpd . ' Pertemuan) berhasil disimpan.', ['id' => $id, 'judul_modul' => $judul]);
         }
 
         if ($action === 'toggle_publish') {
@@ -3298,22 +3887,67 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
             }
 
             $validSt = ['belum', 'terlaksana', 'sebagian'];
-            $sp = in_array(($in['status_pembukaan'] ?? 'belum'), $validSt, true) ? $in['status_pembukaan'] : 'belum';
-            $si = in_array(($in['status_inti'] ?? 'belum'), $validSt, true) ? $in['status_inti'] : 'belum';
-            $sn = in_array(($in['status_penutup'] ?? 'belum'), $validSt, true) ? $in['status_penutup'] : 'belum';
+            $pertKet = $in['pertemuan_keterlaksanaan'] ?? null;
+            if (is_string($pertKet)) $pertKet = json_decode($pertKet, true);
 
-            $pdo->prepare("
-                UPDATE modul_ajar
-                SET status_pembukaan = ?, status_inti = ?, status_penutup = ?,
-                    catatan_pembukaan = ?, catatan_inti = ?, catatan_penutup = ?
-                WHERE id = ?
-            ")->execute([
-                $sp, $si, $sn,
-                trim((string)($in['catatan_pembukaan'] ?? '')),
-                trim((string)($in['catatan_inti'] ?? '')),
-                trim((string)($in['catatan_penutup'] ?? '')),
-                $id
-            ]);
+            if (is_array($pertKet) && !empty($pertKet)) {
+                $allB = []; $allI = []; $allT = [];
+                $firstNotes = ['b' => '', 'i' => '', 't' => ''];
+                foreach ($pertKet as $kIdx => $pkItem) {
+                    if (!is_array($pkItem)) continue;
+                    $sp = in_array(($pkItem['status_pembukaan'] ?? 'belum'), $validSt, true) ? $pkItem['status_pembukaan'] : 'belum';
+                    $si = in_array(($pkItem['status_inti'] ?? 'belum'), $validSt, true) ? $pkItem['status_inti'] : 'belum';
+                    $sn = in_array(($pkItem['status_penutup'] ?? 'belum'), $validSt, true) ? $pkItem['status_penutup'] : 'belum';
+                    $cb = trim((string)($pkItem['catatan_pembukaan'] ?? ''));
+                    $ci = trim((string)($pkItem['catatan_inti'] ?? ''));
+                    $cn = trim((string)($pkItem['catatan_penutup'] ?? ''));
+                    $allB[] = $sp; $allI[] = $si; $allT[] = $sn;
+                    if ($kIdx === 0) $firstNotes = ['b' => $cb, 'i' => $ci, 't' => $cn];
+                    $ptRowId = (int)($pkItem['id'] ?? 0);
+                    if ($ptRowId > 0) {
+                        $pdo->prepare("
+                            UPDATE modul_ajar_pertemuan
+                            SET status_pembukaan = ?, status_inti = ?, status_penutup = ?,
+                                catatan_pembukaan = ?, catatan_inti = ?, catatan_penutup = ?
+                            WHERE id = ? AND id_modul_ajar = ?
+                        ")->execute([$sp, $si, $sn, $cb, $ci, $cn, $ptRowId, $id]);
+                    }
+                }
+                $agg = function ($arr) {
+                    if (empty($arr)) return 'belum';
+                    $u = array_unique($arr);
+                    if (count($u) === 1) return $u[0];
+                    return 'sebagian';
+                };
+                $pdo->prepare("
+                    UPDATE modul_ajar
+                    SET status_pembukaan = ?, status_inti = ?, status_penutup = ?,
+                        catatan_pembukaan = ?, catatan_inti = ?, catatan_penutup = ?
+                    WHERE id = ?
+                ")->execute([$agg($allB), $agg($allI), $agg($allT), $firstNotes['b'], $firstNotes['i'], $firstNotes['t'], $id]);
+            } else {
+                $sp = in_array(($in['status_pembukaan'] ?? 'belum'), $validSt, true) ? $in['status_pembukaan'] : 'belum';
+                $si = in_array(($in['status_inti'] ?? 'belum'), $validSt, true) ? $in['status_inti'] : 'belum';
+                $sn = in_array(($in['status_penutup'] ?? 'belum'), $validSt, true) ? $in['status_penutup'] : 'belum';
+                $cb = trim((string)($in['catatan_pembukaan'] ?? ''));
+                $ci = trim((string)($in['catatan_inti'] ?? ''));
+                $cn = trim((string)($in['catatan_penutup'] ?? ''));
+
+                $pdo->prepare("
+                    UPDATE modul_ajar
+                    SET status_pembukaan = ?, status_inti = ?, status_penutup = ?,
+                        catatan_pembukaan = ?, catatan_inti = ?, catatan_penutup = ?
+                    WHERE id = ?
+                ")->execute([$sp, $si, $sn, $cb, $ci, $cn, $id]);
+                try {
+                    $pdo->prepare("
+                        UPDATE modul_ajar_pertemuan
+                        SET status_pembukaan = ?, status_inti = ?, status_penutup = ?,
+                            catatan_pembukaan = ?, catatan_inti = ?, catatan_penutup = ?
+                        WHERE id_modul_ajar = ?
+                    ")->execute([$sp, $si, $sn, $cb, $ci, $cn, $id]);
+                } catch (Exception $eKetPt) {}
+            }
             $sendJson('success', 'Status keterlaksanaan kegiatan berhasil disimpan.');
         }
 
@@ -3463,7 +4097,46 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
             $colList = '`' . implode('`,`', $cols) . '`';
             $placeholders = implode(',', array_fill(0, count($cols), '?'));
             $pdo->prepare("INSERT INTO modul_ajar ($colList) VALUES ($placeholders)")->execute(array_values($src));
-            $sendJson('success', "Modul berhasil diduplikasi sebagai Draft Pertemuan ke-{$nextP}.", ['id' => (int)$pdo->lastInsertId()]);
+            $dupNewId = (int)$pdo->lastInsertId();
+            try {
+                $srcPts = $pdo->prepare("SELECT * FROM modul_ajar_pertemuan WHERE id_modul_ajar = ? ORDER BY urutan ASC, id ASC");
+                $srcPts->execute([$id]);
+                $dupPts = [];
+                foreach ($srcPts->fetchAll(PDO::FETCH_ASSOC) as $dIdx => $dp) {
+                    $dupPts[] = [
+                        'pertemuan_ke'         => $nextP + $dIdx,
+                        'id_jadwal_pelajaran'  => null,
+                        'id_prosem_detail'     => $dp['id_prosem_detail'] ?? null,
+                        'tanggal'              => null,
+                        'jam_mulai'            => $dp['jam_mulai'] ?? null,
+                        'jam_selesai'          => $dp['jam_selesai'] ?? null,
+                        'alokasi_per_jp'       => (int)($dp['alokasi_per_jp'] ?: 45),
+                        'jumlah_jp'            => (int)($dp['jumlah_jp'] ?: 2),
+                        'durasi_pembukaan'     => (int)($dp['durasi_pembukaan'] ?: 15),
+                        'durasi_inti'          => (int)($dp['durasi_inti'] ?: 60),
+                        'durasi_penutup'       => (int)($dp['durasi_penutup'] ?: 15),
+                        'tp_ids'               => parseJsonIdArray($dp['tp_ids_json'] ?? null),
+                        'tp_custom'            => (string)($dp['tp_custom'] ?? ''),
+                        'atp_custom'           => (string)($dp['atp_custom'] ?? ''),
+                        'itp_custom'           => (string)($dp['itp_custom'] ?? ''),
+                        'model_ids'            => parseJsonIdArray($dp['model_ids_json'] ?? null),
+                        'metode_ids'           => parseJsonIdArray($dp['metode_ids_json'] ?? null),
+                        'kegiatan_pendahuluan' => (string)($dp['kegiatan_pendahuluan'] ?? ''),
+                        'kegiatan_inti'        => (string)($dp['kegiatan_inti'] ?? ''),
+                        'kegiatan_penutup'     => (string)($dp['kegiatan_penutup'] ?? ''),
+                        'status_pembukaan'     => 'belum',
+                        'status_inti'          => 'belum',
+                        'status_penutup'       => 'belum',
+                        'catatan_pembukaan'    => '',
+                        'catatan_inti'         => '',
+                        'catatan_penutup'      => '',
+                    ];
+                }
+                if (!empty($dupPts)) {
+                    saveModulPertemuanRows($pdo, $dupNewId, $dupPts);
+                }
+            } catch (Exception $eDupPt) {}
+            $sendJson('success', "Modul berhasil diduplikasi sebagai Draft Pertemuan ke-{$nextP}.", ['id' => $dupNewId]);
         }
 
         if ($action === 'delete_modul') {
@@ -3488,6 +4161,7 @@ if (isset($_GET['api']) && $_GET['api'] == '1') {
             $files = parseLampiranList($row);
             $pdo->prepare("UPDATE jadwal_pelajaran SET id_modul_ajar = NULL WHERE id_modul_ajar = ?")->execute([$id]);
             $pdo->prepare("UPDATE prosem_detail SET id_modul_ajar = NULL WHERE id_modul_ajar = ?")->execute([$id]);
+            try { $pdo->prepare("DELETE FROM modul_ajar_pertemuan WHERE id_modul_ajar = ?")->execute([$id]); } catch (Exception $eDelPt) {}
             $pdo->prepare("DELETE FROM modul_ajar WHERE id = ?")->execute([$id]);
 
             foreach ($files as $f) {
@@ -4011,7 +4685,7 @@ include BASE_PATH . '/includes/sidebar.php';
         <form id="formCreateModul" onsubmit="return false;">
             <div class="ilm-modal-body" id="wizBodyScroll">
 
-                <!-- STEP 1: MAPEL & KELAS -> CP (1 DROPDOWN) -> TP (1 DROPDOWN) -> ATP/ITP -> PERTEMUAN (PROTA/PROSEM/KALDIK/JADWAL) -->
+                <!-- STEP 1: MAPEL & KELAS -> CP -> MULTI-PERTEMUAN (MASING-MASING MULTI-TP CHECKLIST + ATP/ITP + JADWAL) -->
                 <div class="ma-wizard-step is-active" data-step="1">
                     <input type="hidden" id="wizJadwalId" value="0">
                     <input type="hidden" id="wizProsemDetailId" value="0">
@@ -4038,78 +4712,14 @@ include BASE_PATH . '/includes/sidebar.php';
                             <div id="wizCpPreviewBox" style="display:none;margin-top:4px;font-size:12px;color:#334155;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:9px;padding:8px 11px;line-height:1.5;"></div>
                         </div>
 
-                        <!-- 2. PILIH TP (SINGLE DROPDOWN) -->
-                        <div class="ma-field ma-field--full">
-                            <div class="ma-label-row">
-                                <label class="ma-label">2. Pilih Tujuan Pembelajaran (TP) <span class="req">*</span></label>
-                                <button type="button" class="ma-expand-btn" onclick="MA.openQuickTpFromWizard()">
-                                    <iconify-icon icon="solar:add-circle-bold"></iconify-icon> Buat TP &amp; ATP Baru
-                                </button>
-                            </div>
-                            <select class="ma-select" id="wizTpSelect" onchange="MA.onWizTpSelectChange()">
-                                <option value="">-- Pilih CP terlebih dahulu --</option>
-                            </select>
-                        </div>
-
-                        <!-- BAB / LINGKUP MATERI OTOMATIS DARI TP -->
-                        <div class="ma-field ma-field--full">
+                        <!-- IDENTITAS UMUM MODUL -->
+                        <div class="ma-field">
                             <div class="ma-label-row">
                                 <label class="ma-label">Bab / Lingkup Materi (Otomatis dari TP)</label>
-                                <span class="ma-tag ma-tag--teal">1 Bab Menaungi Beberapa TP &amp; Pertemuan</span>
+                                <span class="ma-tag ma-tag--teal">1 Modul Bisa &gt;1 Pertemuan</span>
                             </div>
-                            <input type="text" class="ma-input" id="wizNamaBab" list="wizBabSuggestions" readonly placeholder="Otomatis terisi dari Materi Pokok / Lingkup Materi pada TP yang dipilih">
+                            <input type="text" class="ma-input" id="wizNamaBab" list="wizBabSuggestions" placeholder="Otomatis terisi dari Materi Pokok / Lingkup Materi TP terpilih">
                             <datalist id="wizBabSuggestions"></datalist>
-                        </div>
-
-                        <!-- INFO KUOTA PERTEMUAN CP & TP DARI PROTA/PROSEM -->
-                        <div class="ma-field ma-field--full" id="wizQuotaWrap" style="display:none;">
-                            <div class="ma-quota-grid" id="wizQuotaCards"></div>
-                        </div>
-
-                        <!-- 3. ATP & ITP (OTOMATIS DARI TP TERPILIH) -->
-                        <div class="ma-field">
-                            <div class="ma-label-row">
-                                <label class="ma-label">3. Alur Tujuan Pembelajaran (ATP)</label>
-                                <button type="button" class="ma-expand-btn" onclick="MA.openTextPopup('Alur Tujuan Pembelajaran (ATP)', 'wizAtpCustom')">
-                                    <iconify-icon icon="solar:maximize-square-bold"></iconify-icon> Perbesar
-                                </button>
-                            </div>
-                            <textarea class="ma-textarea" id="wizAtpCustom" placeholder="Otomatis terisi dari ATP milik TP terpilih..."></textarea>
-                        </div>
-                        <div class="ma-field">
-                            <div class="ma-label-row">
-                                <label class="ma-label">4. Indikator Ketercapaian (ITP / IKTP)</label>
-                                <button type="button" class="ma-expand-btn" onclick="MA.openTextPopup('Indikator Ketercapaian (ITP)', 'wizItpCustom')">
-                                    <iconify-icon icon="solar:maximize-square-bold"></iconify-icon> Perbesar
-                                </button>
-                            </div>
-                            <textarea class="ma-textarea" id="wizItpCustom" placeholder="Otomatis terisi dari ITP milik TP terpilih..."></textarea>
-                        </div>
-
-                        <!-- 4. PILIH SLOT PERTEMUAN DARI PROTA / PROSEM / KALDIK / JADWAL -->
-                        <div class="ma-field ma-field--full">
-                            <div class="ma-label-row">
-                                <label class="ma-label">5. Pilih Pertemuan (Dari PROTA, PROSEM, Kaldik &amp; Jadwal Mengajar) <span class="req">*</span></label>
-                                <span class="ma-tag ma-tag--teal" id="wizSlotSourceBadge">Tersinkron Otomatis</span>
-                            </div>
-                            <select class="ma-select" id="wizSlotSelect" onchange="MA.onWizSlotSelectChange()">
-                                <option value="">-- Pilih TP untuk memuat slot pertemuan --</option>
-                            </select>
-                        </div>
-
-                        <!-- NAMA MODUL OTOMATIS -->
-                        <div class="ma-field ma-field--full">
-                            <div class="ma-label-row">
-                                <label class="ma-label">Nama Modul Ajar (Otomatis)</label>
-                                <span class="ma-tag ma-tag--teal"><iconify-icon icon="solar:magic-stick-3-bold"></iconify-icon> Modul Pertemuan (ke) - CP - TP</span>
-                            </div>
-                            <input type="text" class="ma-input" id="wizJudul" readonly placeholder="Otomatis terisi setelah memilih CP, TP & Pertemuan">
-                        </div>
-
-                        <!-- DETAIL JADWAL OTOMATIS DARI SLOT -->
-                        <div class="ma-field">
-                            <label class="ma-label">Pertemuan Ke- <span class="req">*</span></label>
-                            <input type="number" class="ma-input" id="wizPertemuanKe" min="1" value="1" oninput="MA.updateWizAutoTitle()">
                         </div>
                         <div class="ma-field">
                             <label class="ma-label">Fase Kurikulum Merdeka</label>
@@ -4126,38 +4736,145 @@ include BASE_PATH . '/includes/sidebar.php';
                                 <option value="Genap">Genap</option>
                             </select>
                         </div>
+
+                        <!-- NAMA MODUL OTOMATIS -->
+                        <div class="ma-field ma-field--full">
+                            <div class="ma-label-row">
+                                <label class="ma-label">Nama Modul Ajar (Otomatis)</label>
+                                <span class="ma-tag ma-tag--teal"><iconify-icon icon="solar:magic-stick-3-bold"></iconify-icon> Modul Pertemuan - CP - TP</span>
+                            </div>
+                            <input type="text" class="ma-input" id="wizJudul" readonly placeholder="Otomatis terisi setelah memilih CP, TP & Pertemuan">
+                        </div>
+
+                        <!-- BAR TAB MULTI-PERTEMUAN (1 MODUL AJAR BISA > 1 PERTEMUAN) -->
+                        <div class="ma-field ma-field--full">
+                            <div class="ma-pert-panel">
+                                <div class="ma-pert-panel__head">
+                                    <div>
+                                        <div class="ma-pert-panel__title">
+                                            <iconify-icon icon="solar:layers-minimalistic-bold"></iconify-icon>
+                                            <span>Daftar Pertemuan dalam Modul Ajar Ini</span>
+                                        </div>
+                                        <div class="ma-pert-panel__sub">1 Modul Ajar dapat memuat 1 atau lebih pertemuan, dan setiap pertemuan dapat memilih lebih dari 1 TP (checklist), jadwal, model, metode &amp; kegiatan tersendiri.</div>
+                                    </div>
+                                    <span class="ma-tag ma-tag--navy" id="wizPertSummaryPill">1 Pertemuan • 2 JP</span>
+                                </div>
+                                <div class="ma-pert-tabs" id="wizPertemuanTabs"></div>
+                            </div>
+                        </div>
+
+                        <!-- 2. PILIH TP (MULTI-TP CHECKLIST PER PERTEMUAN) -->
+                        <div class="ma-field ma-field--full">
+                            <div class="ma-label-row">
+                                <label class="ma-label">2. Pilih Tujuan Pembelajaran (TP) untuk <span id="wizActivePertBadge1" class="ma-tag ma-tag--teal" style="margin:0 4px;">Pertemuan ke-1</span> <span class="req">*</span> <span class="ma-tag ma-tag--navy" id="wizTpCount" style="margin-left:4px;">0 TP dipilih</span></label>
+                                <button type="button" class="ma-expand-btn" onclick="MA.openQuickTpFromWizard()">
+                                    <iconify-icon icon="solar:add-circle-bold"></iconify-icon> Buat TP &amp; ATP Baru
+                                </button>
+                            </div>
+                            <div class="ma-tp-checklist-toolbar">
+                                <input type="text" class="ma-input" id="wizTpSearch" placeholder="Cari kode TP, materi pokok / bab, atau deskripsi TP..." oninput="MA.renderWizTpChecklist()">
+                                <button type="button" class="ma-expand-btn" onclick="MA.selectAllWizTp()">
+                                    <iconify-icon icon="solar:checklist-bold"></iconify-icon> Pilih Semua
+                                </button>
+                                <button type="button" class="ma-expand-btn" onclick="MA.clearAllWizTp()">
+                                    <iconify-icon icon="solar:restart-bold"></iconify-icon> Reset
+                                </button>
+                            </div>
+                            <div class="ma-check-grid ma-check-grid--scroll" id="wizTpChecklist" style="max-height:230px;">
+                                <div style="grid-column:1/-1;font-size:12.5px;color:#64748B;padding:12px;text-align:center;">-- Pilih Capaian Pembelajaran (CP) terlebih dahulu untuk memuat daftar TP --</div>
+                            </div>
+                        </div>
+
+                        <!-- INFO KUOTA PERTEMUAN CP & TP DARI PROTA/PROSEM -->
+                        <div class="ma-field ma-field--full" id="wizQuotaWrap" style="display:none;">
+                            <div class="ma-quota-grid" id="wizQuotaCards"></div>
+                        </div>
+
+                        <!-- 3. ATP & ITP (OTOMATIS DIGABUNG DARI SEMUA TP TERCENTANG PADA PERTEMUAN INI) -->
+                        <div class="ma-field">
+                            <div class="ma-label-row">
+                                <label class="ma-label">3. Alur Tujuan Pembelajaran (ATP — Pertemuan Ini)</label>
+                                <button type="button" class="ma-expand-btn" onclick="MA.openTextPopup('Alur Tujuan Pembelajaran (ATP)', 'wizAtpCustom')">
+                                    <iconify-icon icon="solar:maximize-square-bold"></iconify-icon> Perbesar
+                                </button>
+                            </div>
+                            <textarea class="ma-textarea" id="wizAtpCustom" placeholder="Otomatis terisi & digabungkan dari ATP milik seluruh TP yang dicentang pada pertemuan ini..."></textarea>
+                        </div>
+                        <div class="ma-field">
+                            <div class="ma-label-row">
+                                <label class="ma-label">4. Indikator Ketercapaian (ITP / IKTP — Pertemuan Ini)</label>
+                                <button type="button" class="ma-expand-btn" onclick="MA.openTextPopup('Indikator Ketercapaian (ITP)', 'wizItpCustom')">
+                                    <iconify-icon icon="solar:maximize-square-bold"></iconify-icon> Perbesar
+                                </button>
+                            </div>
+                            <textarea class="ma-textarea" id="wizItpCustom" placeholder="Otomatis terisi & digabungkan dari ITP milik seluruh TP yang dicentang pada pertemuan ini..."></textarea>
+                        </div>
+
+                        <!-- 4. PILIH SLOT PERTEMUAN DARI PROTA / PROSEM / KALDIK / JADWAL -->
+                        <div class="ma-field ma-field--full">
+                            <div class="ma-label-row">
+                                <label class="ma-label">5. Pilih Slot Pertemuan (Dari PROTA, PROSEM, Kaldik &amp; Jadwal Mengajar)</label>
+                                <span class="ma-tag ma-tag--teal" id="wizSlotSourceBadge">Tersinkron Otomatis</span>
+                            </div>
+                            <select class="ma-select" id="wizSlotSelect" onchange="MA.onWizSlotSelectChange()">
+                                <option value="">-- Centang minimal 1 TP untuk memuat slot pertemuan --</option>
+                            </select>
+                        </div>
+
+                        <!-- DETAIL JADWAL PERTEMUAN AKTIF -->
+                        <div class="ma-field">
+                            <label class="ma-label">Pertemuan Ke- <span class="req">*</span></label>
+                            <input type="number" class="ma-input" id="wizPertemuanKe" min="1" value="1" oninput="MA.onWizPertemuanKeInput()">
+                        </div>
                         <div class="ma-field">
                             <label class="ma-label">Tanggal Pelaksanaan (Kaldik / Jadwal)</label>
                             <input type="text" class="ma-input" id="wizTanggal" data-ilm-calendar="date" placeholder="Pilih tanggal..." readonly>
                         </div>
-                        <div class="ma-form-grid">
-                            <div class="ma-field">
-                                <label class="ma-label">Jam Mulai</label>
-                                <input type="time" class="ma-input" id="wizJamMulai" value="07:30">
-                            </div>
-                            <div class="ma-field">
-                                <label class="ma-label">Jam Selesai</label>
-                                <input type="time" class="ma-input" id="wizJamSelesai" value="09:00">
+                        <div class="ma-field ma-field--full">
+                            <div class="ma-form-grid">
+                                <div class="ma-field">
+                                    <label class="ma-label">Jam Mulai</label>
+                                    <input type="time" class="ma-input" id="wizJamMulai" value="07:30">
+                                </div>
+                                <div class="ma-field">
+                                    <label class="ma-label">Jam Selesai</label>
+                                    <input type="time" class="ma-input" id="wizJamSelesai" value="09:00">
+                                </div>
                             </div>
                         </div>
                         <textarea id="wizTpCustom" style="display:none;"></textarea>
                     </div>
                 </div>
 
-                <!-- STEP 2: MODEL, METODE, MEDIA, SUMBER BELAJAR & BANK MATERI -->
+                <!-- STEP 2: MODEL, METODE (PER PERTEMUAN), MEDIA, SUMBER BELAJAR & BANK MATERI -->
                 <div class="ma-wizard-step" data-step="2">
+                    <div class="ma-pert-panel" style="margin-bottom:14px;">
+                        <div class="ma-pert-panel__head">
+                            <div>
+                                <div class="ma-pert-panel__title">
+                                    <iconify-icon icon="solar:widget-4-bold"></iconify-icon>
+                                    <span>Atur Model &amp; Metode per Pertemuan</span>
+                                </div>
+                                <div class="ma-pert-panel__sub">Setiap pertemuan bisa memakai kombinasi Model &amp; Metode berbeda (sintaks otomatis dilebur).</div>
+                            </div>
+                            <button type="button" class="ma-expand-btn" onclick="MA.copyWizPedagogyToAll()" title="Salin Model & Metode pertemuan aktif ke seluruh pertemuan lain di modul ini">
+                                <iconify-icon icon="solar:copy-bold"></iconify-icon> Salin ke Semua Pertemuan
+                            </button>
+                        </div>
+                        <div class="ma-pert-tabs" id="wizPertemuanTabsStep2"></div>
+                    </div>
                     <div class="ma-form-grid">
                         <div class="ma-field ma-field--full">
-                            <label class="ma-label">Tautkan Bank Materi (Opsional)</label>
+                            <label class="ma-label">Tautkan Bank Materi (Berlaku untuk Modul Ini — Opsional)</label>
                             <select class="ma-select" id="wizMateriId">
                                 <option value="">-- Tidak ditautkan --</option>
                             </select>
                         </div>
                         <div class="ma-field ma-field--full">
                             <div class="ma-label-row">
-                                <label class="ma-label">Model Pembelajaran (Otomatis Memuat Sintaks ke Kegiatan Inti) <span class="ma-tag ma-tag--teal" id="wizModelCount" style="margin-left:6px;">0 Model</span></label>
+                                <label class="ma-label">Model Pembelajaran <span id="wizActivePertBadge2" class="ma-tag ma-tag--teal" style="margin:0 4px;">Pertemuan ke-1</span> (Otomatis Memuat Sintaks ke Kegiatan Inti) <span class="ma-tag ma-tag--teal" id="wizModelCount" style="margin-left:6px;">0 Model</span></label>
                                 <button type="button" class="ma-expand-btn" onclick="MA.applySintaksToWizard()">
-                                    <iconify-icon icon="solar:magic-stick-3-bold"></iconify-icon> Terapkan Sintaks ke Kegiatan
+                                    <iconify-icon icon="solar:magic-stick-3-bold"></iconify-icon> Terapkan Sintaks ke Pertemuan Ini
                                 </button>
                             </div>
                             <div class="ma-ped-toolbar">
@@ -4180,12 +4897,12 @@ include BASE_PATH . '/includes/sidebar.php';
                             <div class="ma-sintaks-preview" id="wizMetodePreview" style="display:none;"></div>
                         </div>
                         <div class="ma-field">
-                            <label class="ma-label">Media &amp; Sarana Pembelajaran</label>
+                            <label class="ma-label">Media &amp; Sarana Pembelajaran (Umum Modul)</label>
                             <div class="ma-chip-group" id="wizMediaChips" style="margin-bottom:6px;"></div>
                             <input type="text" class="ma-input" id="wizMedia" placeholder="Contoh: LCD Proyektor, PPT Interaktif, Al-Qur'an, LKPD Digital">
                         </div>
                         <div class="ma-field">
-                            <label class="ma-label">Sumber Belajar / Daftar Pustaka</label>
+                            <label class="ma-label">Sumber Belajar / Daftar Pustaka (Umum Modul)</label>
                             <div class="ma-chip-group" id="wizSumberChips" style="margin-bottom:6px;"></div>
                             <input type="text" class="ma-input" id="wizSumber" placeholder="Contoh: Buku Paket PAI Kemendikbud, Tafsir Al-Misbah">
                         </div>
@@ -4216,19 +4933,33 @@ include BASE_PATH . '/includes/sidebar.php';
                     </div>
                 </div>
 
-                <!-- STEP 4: KEGIATAN PEMBELAJARAN & ALOKASI WAKTU -->
+                <!-- STEP 4: KEGIATAN PEMBELAJARAN & ALOKASI WAKTU (PER PERTEMUAN) -->
                 <div class="ma-wizard-step" data-step="4">
+                    <div class="ma-pert-panel" style="margin-bottom:14px;">
+                        <div class="ma-pert-panel__head">
+                            <div>
+                                <div class="ma-pert-panel__title">
+                                    <iconify-icon icon="solar:clock-circle-bold"></iconify-icon>
+                                    <span>Alokasi Waktu &amp; Skenario Kegiatan per Pertemuan</span>
+                                </div>
+                                <div class="ma-pert-panel__sub">Pilih tab pertemuan untuk mengisi JP, durasi Pembukaan/Inti/Penutup, dan langkah kegiatannya.</div>
+                            </div>
+                            <span class="ma-tag ma-tag--teal" id="wizActivePertBadge4">Pertemuan ke-1</span>
+                        </div>
+                        <div class="ma-pert-tabs" id="wizPertemuanTabsStep4"></div>
+                    </div>
+
                     <div class="ma-form-grid ma-form-grid--4" style="margin-bottom:14px;">
                         <div class="ma-field">
-                            <label class="ma-label">Menit per JP</label>
+                            <label class="ma-label">Menit per JP (Pertemuan Ini)</label>
                             <input type="number" class="ma-input" id="wizAlokasiPerJp" value="45" min="15" max="120" oninput="MA.recalcWizDuration(true)">
                         </div>
                         <div class="ma-field">
-                            <label class="ma-label">Jumlah JP (Dari Jadwal/PROSEM)</label>
+                            <label class="ma-label">Jumlah JP (Pertemuan Ini)</label>
                             <input type="number" class="ma-input" id="wizJumlahJp" value="2" min="1" max="12" oninput="MA.recalcWizDuration(true)">
                         </div>
                         <div class="ma-field">
-                            <label class="ma-label">Target Peserta Didik</label>
+                            <label class="ma-label">Target Peserta Didik (Umum)</label>
                             <input type="text" class="ma-input" id="wizTargetDidik" value="Peserta Didik Reguler / Tipikal">
                         </div>
                         <div class="ma-field">
@@ -4249,19 +4980,19 @@ include BASE_PATH . '/includes/sidebar.php';
 
                     <div class="ma-form-grid">
                         <div class="ma-field ma-field--full">
-                            <label class="ma-label">Persiapan Pembelajaran</label>
+                            <label class="ma-label">Persiapan Pembelajaran (Umum Modul)</label>
                             <textarea class="ma-textarea" id="wizPersiapan" placeholder="Menyiapkan ruangan, proyektor, LKPD, daftar presensi..."></textarea>
                         </div>
                         <div class="ma-field ma-field--full">
                             <div class="ma-label-row">
-                                <label class="ma-label">Kegiatan Pendahuluan / Pembukaan</label>
+                                <label class="ma-label">Kegiatan Pendahuluan / Pembukaan (Pertemuan Ini)</label>
                                 <button type="button" class="ma-expand-btn" onclick="MA.openTextPopup('Kegiatan Pendahuluan', 'wizKegPendahuluan')"><iconify-icon icon="solar:maximize-square-bold"></iconify-icon> Perbesar</button>
                             </div>
                             <textarea class="ma-textarea" id="wizKegPendahuluan"></textarea>
                         </div>
                         <div class="ma-field ma-field--full">
                             <div class="ma-label-row">
-                                <label class="ma-label">Kegiatan Inti (Sintaks Model Pembelajaran)</label>
+                                <label class="ma-label">Kegiatan Inti — Sintaks Gabungan (Pertemuan Ini)</label>
                                 <div style="display:flex;gap:6px;">
                                     <button type="button" class="ma-expand-btn" onclick="MA.applySintaksToWizard()"><iconify-icon icon="solar:magic-stick-3-bold"></iconify-icon> Muat Sintaks</button>
                                     <button type="button" class="ma-expand-btn" onclick="MA.openTextPopup('Kegiatan Inti', 'wizKegInti')"><iconify-icon icon="solar:maximize-square-bold"></iconify-icon> Perbesar</button>
@@ -4271,7 +5002,7 @@ include BASE_PATH . '/includes/sidebar.php';
                         </div>
                         <div class="ma-field ma-field--full">
                             <div class="ma-label-row">
-                                <label class="ma-label">Kegiatan Penutup</label>
+                                <label class="ma-label">Kegiatan Penutup (Pertemuan Ini)</label>
                                 <button type="button" class="ma-expand-btn" onclick="MA.openTextPopup('Kegiatan Penutup', 'wizKegPenutup')"><iconify-icon icon="solar:maximize-square-bold"></iconify-icon> Perbesar</button>
                             </div>
                             <textarea class="ma-textarea" id="wizKegPenutup"></textarea>
