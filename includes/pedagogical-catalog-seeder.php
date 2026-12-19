@@ -632,7 +632,7 @@ if (!function_exists('ilmuna_get_master_methods_catalog')) {
                 'langkah_langkah'       => "1. Guru menampilkan perilaku teladan secara konsisten (salam, santun, tepat waktu, jujur)\n2. Menghadirkan profil tokoh inspiratif nyata dari lingkungan atau sejarah\n3. Mengajak siswa mengamati ciri perilaku terpuji dan dampak positifnya\n4. Memberi ruang siswa mempraktikkan sikap teladan dalam interaksi kelas\n5. Memberikan penguatan positif atas perilaku baik yang ditunjukkan siswa",
                 'kelebihan'             => 'Membangun karakter autentik jauh lebih efektif daripada sekadar nasihat verbal.',
                 'kekurangan'            => 'Menuntut konsistensi keteladanan penuh dari pendidik dan lingkungan sekolah.',
-                'rekomendasi_penerapan' => 'Pembentukan Profil Pelajar Pancasila (P5-PPRA), adab terhadap guru & orang tua.',
+                'rekomendasi_penerapan' => 'Pembentukan Dimensi Profil Lulusan, karakter mulia, dan adab terhadap guru & orang tua.',
             ],
             [
                 'nama_metode'           => 'Pembiasaan & Mutaba\'ah (Habituation & Tracking)',

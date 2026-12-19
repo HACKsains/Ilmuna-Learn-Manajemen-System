@@ -556,7 +556,7 @@ function ilmuna_render_modul_ajar_pdf_html(array $data) {
             <tr><td class="k">Target Peserta Didik</td><td class="c">:</td><td class="v"><?= htmlspecialchars(ilmuna_ma_val($modul, 'target_peserta_didik', 'Peserta Didik Reguler / Tipikal'), ENT_QUOTES, 'UTF-8') ?></td></tr>
             <tr><td class="k">Model Pembelajaran</td><td class="c">:</td><td class="v"><strong style="color:#0D7A87;"><?= htmlspecialchars(!empty($modelNames) ? implode(', ', $modelNames) : '-', ENT_QUOTES, 'UTF-8') ?></strong></td></tr>
             <tr><td class="k">Metode Pembelajaran</td><td class="c">:</td><td class="v"><?= htmlspecialchars(!empty($metodeNames) ? implode(', ', $metodeNames) : '-', ENT_QUOTES, 'UTF-8') ?></td></tr>
-            <tr><td class="k">Profil Pelajar Pancasila</td><td class="c">:</td><td class="v text-block"><?= htmlspecialchars(ilmuna_ma_val($modul, 'profil_pelajar_pancasila'), ENT_QUOTES, 'UTF-8') ?></td></tr>
+            <tr><td class="k">Dimensi Profil Lulusan</td><td class="c">:</td><td class="v text-block"><?= htmlspecialchars(ilmuna_ma_val($modul, 'profil_pelajar_pancasila'), ENT_QUOTES, 'UTF-8') ?></td></tr>
             <tr><td class="k">Media &amp; Sarana</td><td class="c">:</td><td class="v text-block"><?= htmlspecialchars(ilmuna_ma_val($modul, 'media_pembelajaran'), ENT_QUOTES, 'UTF-8') ?></td></tr>
             <tr><td class="k">Sumber Belajar</td><td class="c">:</td><td class="v text-block"><?= htmlspecialchars(ilmuna_ma_val($modul, 'sumber_belajar'), ENT_QUOTES, 'UTF-8') ?></td></tr>
             <tr><td class="k">Status Modul</td><td class="c">:</td><td class="v"><span class="pill <?= $statusPillClass ?>"><?= htmlspecialchars($statusLabel, ENT_QUOTES, 'UTF-8') ?></span></td></tr>
@@ -1268,7 +1268,7 @@ function ilmuna_render_modul_ajar_bab_pdf_html(array $data) {
     </div>
 
     <div class="sub-sec sub-sec--gold">
-        <div class="sub-title"><span class="sub-let">D</span><span>Dimensi Profil Lulusan / Profil Pelajar Pancasila</span></div>
+        <div class="sub-title"><span class="sub-let">D</span><span>Dimensi Profil Lulusan</span></div>
         <div class="sub-body"><?= !empty($uniqueP5) ? nl2br(htmlspecialchars(implode("\n", array_keys($uniqueP5)), ENT_QUOTES, 'UTF-8')) : '-' ?></div>
     </div>
 

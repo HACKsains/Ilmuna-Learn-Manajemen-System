@@ -23,17 +23,14 @@
     };
 
     const P5_PRESETS = [
-        'Beriman, Bertakwa kepada Tuhan YME & Berakhlak Mulia',
-        'Berkebinekaan Global',
-        'Bergotong Royong',
-        'Mandiri',
-        'Bernalar Kritis',
-        'Kreatif',
-        'Ta\'addub (Berkeadaban)',
-        'Qudwah (Keteladanan)',
-        'Tawassuth (Mengambil Jalan Tengah)',
-        'Tasamuh (Toleransi)',
-        'Syura (Musyawarah)'
+        'Keimanan dan Ketakwaan terhadap Tuhan YME',
+        'Kewargaan',
+        'Penalaran Kritis',
+        'Kreativitas',
+        'Kolaborasi',
+        'Kemandirian',
+        'Kesehatan',
+        'Komunikasi'
     ];
 
     const MEDIA_PRESETS = [
@@ -53,7 +50,7 @@
         2: 'Langkah 2 dari 6 • Model Pembelajaran (Auto-Sintaks), Metode, Media & Sumber',
         3: 'Langkah 3 dari 6 • Pemahaman Bermakna & Pertanyaan Pemantik',
         4: 'Langkah 4 dari 6 • Alokasi Waktu JP & Skenario Kegiatan Pembelajaran',
-        5: 'Langkah 5 dari 6 • Asesmen, Profil Pelajar Pancasila (P5-PPRA) & Refleksi',
+        5: 'Langkah 5 dari 6 • Asesmen, Dimensi Profil Lulusan & Refleksi',
         6: 'Langkah 6 dari 6 • Glosarium, LKPD & Multi-Lampiran (QR Code PDF)'
     };
 
@@ -1359,7 +1356,7 @@
                 '</table>' +
                 '</div>' +
                 '<div class="ma-form-grid">' +
-                '<div class="ma-field"><label class="ma-label">Dimensi Profil Lulusan / P5-PPRA</label>' +
+                '<div class="ma-field"><label class="ma-label">Dimensi Profil Lulusan</label>' +
                 (p5List.length ? '<div class="ma-chip-row">' + p5List.map(function (p) { return '<span class="ma-tag ma-tag--navy">' + esc(p) + '</span>'; }).join('') + '</div>' : '<div class="ma-selected-empty">Belum ditentukan.</div>') +
                 '</div>' +
                 '<div class="ma-field"><label class="ma-label">Media &amp; Sumber Belajar Bab</label>' +
@@ -2463,12 +2460,12 @@
                 '</div>' +
                 '</div>' +
 
-                // SECTION 5: ASESMEN, P5-PPRA & REFLEKSI
+                // SECTION 5: ASESMEN, DIMENSI PROFIL LULUSAN & REFLEKSI
                 '<div class="ma-section-card">' +
-                '<div class="ma-section-card__head"><h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:medal-star-circle-bold"></iconify-icon></span> 5. Asesmen, Profil Pelajar Pancasila &amp; Refleksi</h3></div>' +
+                '<div class="ma-section-card__head"><h3 class="ma-section-card__title"><span class="ma-section-icon"><iconify-icon icon="solar:medal-star-circle-bold"></iconify-icon></span> 5. Asesmen, Dimensi Profil Lulusan &amp; Refleksi</h3></div>' +
                 '<div class="ma-section-card__body">' +
                 '<div class="ma-form-grid">' +
-                '<div class="ma-field ma-field--full"><label class="ma-label">Profil Pelajar Pancasila &amp; Rahmatan Lil Alamin</label><textarea class="ma-textarea" id="detP5"' + dis + '>' + esc(m.profil_pelajar_pancasila || '') + '</textarea></div>' +
+                '<div class="ma-field ma-field--full"><label class="ma-label">Dimensi Profil Lulusan</label>' + (ed ? '<div class="ma-chip-group" id="detP5Chips" style="margin-bottom:8px;"></div>' : '') + '<textarea class="ma-textarea" id="detP5"' + dis + '>' + esc(m.profil_pelajar_pancasila || '') + '</textarea></div>' +
                 '<div class="ma-field"><label class="ma-label">Asesmen Diagnostik</label><textarea class="ma-textarea" id="detAsDiag"' + dis + '>' + esc(m.asesmen_diagnostik || '') + '</textarea></div>' +
                 '<div class="ma-field"><label class="ma-label">Asesmen Formatif</label><textarea class="ma-textarea" id="detAsForm"' + dis + '>' + esc(m.asesmen_formatif || '') + '</textarea></div>' +
                 '<div class="ma-field"><label class="ma-label">Asesmen Sumatif</label><textarea class="ma-textarea" id="detAsSum"' + dis + '>' + esc(m.asesmen_sumatif || '') + '</textarea></div>' +
@@ -2547,6 +2544,7 @@
 
             if (ed) {
                 this.renderDetActivePertEditor();
+                this.renderPresetChipGroup('detP5Chips', P5_PRESETS, 'detP5');
             }
         },
 
@@ -3167,59 +3165,61 @@
                 }
             },
 
-            renderWizardChips() {
+            renderPresetChipGroup(containerId, presets, inputId) {
                 const self = this;
-                const buildChips = function (containerId, presets, inputId) {
-                    const el = document.getElementById(containerId);
-                    const inp = document.getElementById(inputId);
-                    if (!el) return;
-                    const sep = (inputId === 'wizP5') ? '; ' : ', ';
-                    const splitRe = (inputId === 'wizP5') ? /\s*;\s*/ : /\s*,\s*/;
-                    const currentItems = inp
-                        ? String(inp.value || '').split(splitRe).map(function (s) { return s.trim(); }).filter(Boolean)
-                        : [];
+                const el = document.getElementById(containerId);
+                const inp = document.getElementById(inputId);
+                if (!el) return;
+                const isSemi = (inputId === 'wizP5' || inputId === 'detP5');
+                const splitRe = isSemi ? /\s*;\s*/ : /\s*,\s*/;
+                const currentItems = inp
+                    ? String(inp.value || '').split(splitRe).map(function (s) { return s.trim(); }).filter(Boolean)
+                    : [];
 
-                    el.innerHTML = '';
-                    presets.forEach(function (item) {
-                        const isAct = currentItems.indexOf(item) !== -1;
-                        const btn = document.createElement('button');
-                        btn.type = 'button';
-                        btn.className = 'ma-chip-btn' + (isAct ? ' is-active' : '');
-                        btn.setAttribute('data-preset-input', inputId);
-                        btn.setAttribute('data-preset-val', item);
-                        btn.setAttribute('aria-pressed', isAct ? 'true' : 'false');
-                        btn.textContent = item;
-                        btn.addEventListener('click', function (ev) {
-                            ev.preventDefault();
-                            ev.stopPropagation();
-                            self.togglePresetChip(btn, inputId, item);
-                        });
-                        el.appendChild(btn);
+                el.innerHTML = '';
+                presets.forEach(function (item) {
+                    const isAct = currentItems.indexOf(item) !== -1;
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'ma-chip-btn' + (isAct ? ' is-active' : '');
+                    btn.setAttribute('data-preset-input', inputId);
+                    btn.setAttribute('data-preset-val', item);
+                    btn.setAttribute('aria-pressed', isAct ? 'true' : 'false');
+                    btn.textContent = item;
+                    btn.addEventListener('click', function (ev) {
+                        ev.preventDefault();
+                        ev.stopPropagation();
+                        self.togglePresetChip(btn, inputId, item);
                     });
+                    el.appendChild(btn);
+                });
 
-                    if (inp && !inp.__maChipSynced) {
-                        inp.__maChipSynced = true;
-                        inp.addEventListener('input', function () {
-                            const vals = String(inp.value || '').split(splitRe).map(function (s) { return s.trim(); }).filter(Boolean);
-                            el.querySelectorAll('.ma-chip-btn').forEach(function (b) {
-                                const v = b.getAttribute('data-preset-val') || '';
-                                const active = vals.indexOf(v) !== -1;
-                                b.classList.toggle('is-active', active);
-                                b.setAttribute('aria-pressed', active ? 'true' : 'false');
-                            });
+                if (inp && !inp.__maChipSynced) {
+                    inp.__maChipSynced = true;
+                    inp.addEventListener('input', function () {
+                        const vals = String(inp.value || '').split(splitRe).map(function (s) { return s.trim(); }).filter(Boolean);
+                        el.querySelectorAll('.ma-chip-btn').forEach(function (b) {
+                            const v = b.getAttribute('data-preset-val') || '';
+                            const active = vals.indexOf(v) !== -1;
+                            b.classList.toggle('is-active', active);
+                            b.setAttribute('aria-pressed', active ? 'true' : 'false');
                         });
-                    }
-                };
-                buildChips('wizMediaChips', MEDIA_PRESETS, 'wizMedia');
-                buildChips('wizSumberChips', SUMBER_PRESETS, 'wizSumber');
-                buildChips('wizP5Chips', P5_PRESETS, 'wizP5');
+                    });
+                }
+            },
+
+            renderWizardChips() {
+                this.renderPresetChipGroup('wizMediaChips', MEDIA_PRESETS, 'wizMedia');
+                this.renderPresetChipGroup('wizSumberChips', SUMBER_PRESETS, 'wizSumber');
+                this.renderPresetChipGroup('wizP5Chips', P5_PRESETS, 'wizP5');
             },
 
             togglePresetChip(btn, inputId, textVal) {
                 const inp = document.getElementById(inputId);
                 if (!inp) return;
-                const sep = (inputId === 'wizP5') ? '; ' : ', ';
-                const splitRe = (inputId === 'wizP5') ? /\s*;\s*/ : /\s*,\s*/;
+                const isSemi = (inputId === 'wizP5' || inputId === 'detP5');
+                const sep = isSemi ? '; ' : ', ';
+                const splitRe = isSemi ? /\s*;\s*/ : /\s*,\s*/;
                 const val = String(textVal || (btn && btn.getAttribute('data-preset-val')) || '').trim();
                 if (!val) return;
                 const items = String(inp.value || '').split(splitRe).map(function (s) { return s.trim(); }).filter(Boolean);

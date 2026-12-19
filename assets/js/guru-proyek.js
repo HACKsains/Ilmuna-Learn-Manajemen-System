@@ -18,13 +18,14 @@
     };
 
     const P5_DIMENSIONS = [
-        'Beriman, Bertakwa kepada Tuhan YME & Berakhlak Mulia',
-        'Berkebinekaan Global',
-        'Bergotong Royong',
-        'Mandiri',
-        'Bernalar Kritis',
-        'Kreatif',
-        'Rahmatan Lil Alamin (PPRA)'
+        'Keimanan dan Ketakwaan terhadap Tuhan YME',
+        'Kewargaan',
+        'Penalaran Kritis',
+        'Kreativitas',
+        'Kolaborasi',
+        'Kemandirian',
+        'Kesehatan',
+        'Komunikasi'
     ];
 
     const ROLE_PRESETS = [

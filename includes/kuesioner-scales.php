@@ -147,7 +147,7 @@ if (!function_exists('getKuesionerScaleCatalog')) {
                 'max_score'       => 4,
                 'default_left'    => 'Tidak Pernah',
                 'default_right'   => 'Selalu',
-                'description'     => 'Versi 4 tingkatan frekuensi perilaku (Selalu, Sering, Kadang-kadang, Tidak Pernah) yang ringkas untuk asesmen diri & observasi P5-PPRA.',
+                'description'     => 'Versi 4 tingkatan frekuensi perilaku (Selalu, Sering, Kadang-kadang, Tidak Pernah) yang ringkas untuk asesmen diri & observasi Dimensi Profil Lulusan.',
                 'formula'         => 'Indeks (%) = (Total Skor / (Jumlah Butir × 4)) × 100%. Reverse scoring: SL=1, SR=2, KD=3, TP=4.',
                 'use_case'        => 'Penilaian diri (self-assessment) Kurikulum Merdeka, lembar observasi profil pelajar.',
                 'options'         => [
@@ -758,7 +758,7 @@ if (!function_exists('getKuesionerPresetBlueprints')) {
             'kuesioner_karakter_moderasi' => [
                 'key'             => 'kuesioner_karakter_moderasi',
                 'jenis_instrumen' => 'Kuesioner',
-                'judul'           => 'Kuesioner Karakter Ibadah, Toleransi & Iklim Kelas (P5-PPRA)',
+                'judul'           => 'Kuesioner Karakter Ibadah, Toleransi & Iklim Kelas (Profil Lulusan)',
                 'skala_default'   => 'likert_frekuensi_4',
                 'tujuan'          => 'Evaluasi komprehensif pembiasaan karakter, kedisiplinan ibadah, penerimaan sosial (Bogardus), dan sikap moderasi (Guttman & Stapel) per kelas.',
                 'petunjuk'        => 'Isilah kuesioner ini dengan jujur sebagai bahan refleksi bersama untuk membangun budaya kelas yang inklusif, santun, dan berakhlak mulia.',

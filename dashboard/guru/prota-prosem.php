@@ -2019,10 +2019,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             ]);
             $createdDetails[] = ['id' => $pdo->lastInsertId(), 'kategori' => 'Sumatif Tengah Semester', 'jp' => 2];
 
-            // Tambahkan Proyek Penguatan Profil Pelajar Pancasila (P5/PPRA)
+            // Tambahkan Proyek Kokurikuler / Penguatan Profil Lulusan
             $insPsd->execute([
                 $idProsem, null, null, $noUrut++,
-                'Proyek', 'Proyek Penguatan Profil Pelajar Pancasila (P5 & PPRA)', 2, null
+                'Proyek', 'Proyek Penguatan Profil Lulusan (Kokurikuler)', 2, null
             ]);
             $createdDetails[] = ['id' => $pdo->lastInsertId(), 'kategori' => 'Proyek', 'jp' => 2];
 
@@ -3802,7 +3802,7 @@ if (!in_array($tabActive, ['kaldik', 'prota', 'prosem', 'distribusi'], true)) {
                     <option value="Materi KBM">Materi KBM (Tujuan Pembelajaran)</option>
                     <option value="Asesmen Sumatif">Asesmen Sumatif (AS)</option>
                     <option value="Sumatif Tengah Semester">Sumatif Tengah Semester (STS)</option>
-                    <option value="Proyek">Proyek P5 / PPRA</option>
+                    <option value="Proyek">Proyek Kokurikuler / Profil Lulusan</option>
                     <option value="Asesmen Sumatif Akhir Semester">Asesmen Sumatif Akhir Semester (ASAS)</option>
                     <option value="Remedial">Remedial / Pendalaman</option>
                 </select>

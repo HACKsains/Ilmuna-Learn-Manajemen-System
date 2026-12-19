@@ -4678,7 +4678,7 @@ include BASE_PATH . '/includes/sidebar.php';
             <button type="button" class="ma-step-pill" data-step="2" onclick="MA.wizGoStep(2)"><span class="step-num">2</span>Model &amp; Media</button>
             <button type="button" class="ma-step-pill" data-step="3" onclick="MA.wizGoStep(3)"><span class="step-num">3</span>Pemantik</button>
             <button type="button" class="ma-step-pill" data-step="4" onclick="MA.wizGoStep(4)"><span class="step-num">4</span>Kegiatan &amp; JP</button>
-            <button type="button" class="ma-step-pill" data-step="5" onclick="MA.wizGoStep(5)"><span class="step-num">5</span>Asesmen &amp; P5</button>
+            <button type="button" class="ma-step-pill" data-step="5" onclick="MA.wizGoStep(5)"><span class="step-num">5</span>Asesmen &amp; Profil Lulusan</button>
             <button type="button" class="ma-step-pill" data-step="6" onclick="MA.wizGoStep(6)"><span class="step-num">6</span>Multi-Lampiran</button>
         </div>
 
@@ -5010,13 +5010,13 @@ include BASE_PATH . '/includes/sidebar.php';
                     </div>
                 </div>
 
-                <!-- STEP 5: ASESMEN, PROFIL PELAJAR PANCASILA & REFLEKSI -->
+                <!-- STEP 5: ASESMEN, DIMENSI PROFIL LULUSAN & REFLEKSI -->
                 <div class="ma-wizard-step" data-step="5">
                     <div class="ma-form-grid">
                         <div class="ma-field ma-field--full">
-                            <label class="ma-label">Dimensi Profil Pelajar Pancasila &amp; Rahmatan Lil Alamin</label>
+                            <label class="ma-label">Dimensi Profil Lulusan</label>
                             <div class="ma-chip-group" id="wizP5Chips" style="margin-bottom:8px;"></div>
-                            <textarea class="ma-textarea" id="wizP5"></textarea>
+                            <textarea class="ma-textarea" id="wizP5" placeholder="Pilih dimensi di atas atau tuliskan Dimensi Profil Lulusan yang dikembangkan..."></textarea>
                         </div>
                         <div class="ma-field"><label class="ma-label">Asesmen Diagnostik</label><textarea class="ma-textarea" id="wizAsDiag"></textarea></div>
                         <div class="ma-field"><label class="ma-label">Asesmen Formatif</label><textarea class="ma-textarea" id="wizAsForm"></textarea></div>

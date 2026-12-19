@@ -1625,7 +1625,7 @@ include BASE_PATH . '/includes/modal-template.php';
                         <input type="text" name="jadwal_selesai" id="pryFormSelesai" class="pry-input" data-ilm-calendar="date" required readonly placeholder="YYYY-MM-DD">
                     </div>
                     <div class="pry-field pry-field--full">
-                        <label class="pry-label">Dimensi Profil Pelajar Pancasila (P5-PPRA)</label>
+                        <label class="pry-label">Dimensi Profil Lulusan</label>
                         <div class="pry-p5-picker" id="pryP5Picker"></div>
                     </div>
                     <div class="pry-field pry-field--full">
